@@ -24,7 +24,12 @@ source-repository head
   location: https://github.com/gxmas/pantry.git
 
 common shared
-  default-language: GHC2021
+  default-language:   GHC2021
+  default-extensions:
+    DerivingStrategies
+    LambdaCase
+    OverloadedStrings
+
   ghc-options:
     -Wall -Wcompat -Widentities -Wincomplete-record-updates
     -Wincomplete-uni-patterns -Wmissing-deriving-strategies
@@ -35,10 +40,16 @@ common shared
 library
   import:          shared
   hs-source-dirs:  src
-  exposed-modules: Pantry.Cli
+  exposed-modules:
+    Pantry.Cli
+    Pantry.Diagnostic
+    Pantry.Validate
+
   other-modules:   Paths_pantry
   autogen-modules: Paths_pantry
-  build-depends:   optparse-applicative ^>=0.19
+  build-depends:
+    , optparse-applicative  ^>=0.19
+    , text                  ^>=2.1
 
 executable pantry
   import:         shared
@@ -57,5 +68,6 @@ test-suite spec
     , hspec                 ^>=2.11
     , optparse-applicative
     , pantry
+    , text
 
   build-tool-depends: hspec-discover:hspec-discover
