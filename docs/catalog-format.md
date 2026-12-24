@@ -37,7 +37,8 @@ ignored.
 Listed in the order a reader decides with them. Fields not marked
 optional are required for every entry, whatever its `type`.
 
-- `name`: what you install it as. Unique within the catalog.
+- `name`: what you install it as. Unique within the catalog. Lowercase
+  letters, digits, and hyphens, so it is safe to use as a folder name.
 - `type`: `skill` | `agent` | `hook` | `script` | `library` | `cli`
   - `cli`: a program you install on your PATH and run by name.
   - `script`: a file that runs inside a project or component and isn't

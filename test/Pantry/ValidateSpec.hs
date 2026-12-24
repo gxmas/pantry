@@ -112,6 +112,7 @@ entryCases =
   , ("duplicate-name", [Want 13 11 ["alpha"]])
   , ("requires-unknown-entry", [Want 13 16 ["requires", "ghost"]])
   , ("duplicate-quoted-key", [Want 13 5 ["name"]])
+  , ("entry-name-unsafe", [Want 7 11 ["name", "../alpha"]])
   ]
 
 statusCases :: [Case]

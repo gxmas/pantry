@@ -324,11 +324,14 @@ catalog root =
   withFields "catalog" ["format", "name", "categories", "components"] root $ \fs ->
     required "format" format fs `andThen` \() ->
       Catalog
-        <$> optional "name" (located (satisfying validName "must use only lowercase letters, digits, and hyphens")) fs
+        <$> optional "name" (located safeName) fs
         <*> required "categories" categories fs
         <*> required "components" (list (const component)) fs
-  where
-    validName t = Text.all (\c -> isAsciiLower c || isDigit c || c == '-') t
+
+-- | A name safe to use as a folder name: lowercase letters, digits, and
+-- hyphens. Used for the catalog's name and for entry names.
+safeName :: Text -> Node -> Decode Text
+safeName = satisfying (Text.all (\c -> isAsciiLower c || isDigit c || c == '-')) "must use only lowercase letters, digits, and hyphens"
 
 format :: Text -> Node -> Decode ()
 format key node = text key node `andThen` \t ->
@@ -352,7 +355,7 @@ component :: Node -> Decode Component
 component node =
   withFields "entry" componentFields node $ \fs ->
     build
-      <$> required "name" (located text) fs
+      <$> required "name" (located safeName) fs
       <*> required "type" (oneOf componentTypes) fs
       <*> required "category" (located text) fs
       <*> optionalList "tags" text fs
