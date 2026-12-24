@@ -99,8 +99,13 @@ Pantry shows what will run and which catalog commit it came from.
 ## Build and distribution
 
 - Written in Haskell.
-- CI builds binaries for macOS (arm64, x86_64) and Linux (x86_64, static
-  with musl) and attaches them to each tagged release.
+- CI builds and tests on every push and pull request, on Ubuntu only.
+  GitHub often fails to provide a macOS machine, and a missing one would
+  mark the run as failing.
+- A separate release workflow, run only when a version is tagged, builds
+  binaries for macOS (arm64, x86_64) and Linux (x86_64, static with musl)
+  and attaches them to the release. A slow macOS machine there delays
+  that one release, not everyday CI.
 - A Homebrew tap installs those binaries.
 - Haskell users can also build from source with `cabal`.
 
