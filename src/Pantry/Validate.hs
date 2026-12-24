@@ -21,9 +21,12 @@ validateDir :: FilePath -> IO [Diagnostic]
 validateDir dir = do
   let file = dir </> "catalog.yaml"
       diagnostic (pos, message) = Diagnostic file pos message
+  found <- doesFileExist file
   contents <- try (BL.readFile file)
   problems <- case contents of
-    Left (_ :: IOException) -> pure [(Nothing, "cannot read catalog.yaml")]
+    Left (err :: IOException)
+      | not found -> pure [(Nothing, "no catalog.yaml here; pass the catalog's directory, e.g. pantry validate path/to/catalog")]
+      | otherwise -> pure [(Nothing, "cannot read catalog.yaml: " <> Text.pack (show err))]
     Right bytes -> do
       let shape = either id (const []) (parseCatalog bytes)
       rest <- case outlineCatalog bytes of
