@@ -8,7 +8,7 @@ remove them, or write your own.
 
 The catalog format is documented in
 [docs/catalog-format.md](docs/catalog-format.md). The default catalog lives
-in its own repo, `pantry-catalog`.
+in its own repo, [gxmas/pantry-catalog](https://github.com/gxmas/pantry-catalog).
 
 ## Why "pantry"
 
@@ -117,3 +117,7 @@ Then hooks and agents, then the remaining maintainer commands.
   location against its docs before coding the install table.
 - **Install steps per type.** A skill is a folder. A Claude Code hook also
   needs an entry in `settings.json`, which uninstall must remove.
+
+## License
+
+[MIT](LICENSE).
