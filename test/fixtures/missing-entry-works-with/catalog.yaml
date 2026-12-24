@@ -1,0 +1,11 @@
+format: 1
+name: test
+categories:
+  explanation: Help you understand things.
+  workflow: Run long work.
+components:
+  - name: alpha
+    type: skill
+    category: explanation
+    invocation: manual
+    description: Does alpha things.

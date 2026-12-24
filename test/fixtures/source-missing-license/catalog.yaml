@@ -1,0 +1,17 @@
+format: 1
+name: test
+categories:
+  explanation: Help you understand things.
+  workflow: Run long work.
+components:
+  - name: alpha
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [claude-code]
+    invocation: manual
+    description: Does alpha things.
+    source:
+      repo: https://github.com/example/plugins
+      path: skills/alpha
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
