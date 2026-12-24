@@ -8,6 +8,7 @@ documents format version 1.
 
 ```yaml
 format: 1
+name: official
 categories:
   explanation: Help you understand code, decisions, goals, or ideas.
 components:
@@ -17,6 +18,12 @@ components:
 
 - `format`: the format version. Pantry refuses a catalog whose version it
   doesn't know instead of misreading it.
+- `name`: optional. The short name the catalog suggests for itself, used
+  in `catalog/name` and as its key in the user's subscriptions. Lowercase
+  letters, digits, and hyphens. `pantry catalog add` uses the first of:
+  the name the user passes, this field, the last part of the catalog's
+  URL or path. If that name is already taken by another subscription,
+  Pantry asks for a different one.
 - `categories`: every category this catalog uses, each with a one-line
   meaning. Each catalog defines its own.
 - `components`: the entries.
@@ -112,7 +119,5 @@ Listed in the order a reader decides with them.
 
 ## Open questions
 
-- **Suggested catalog name.** `pantry catalog add` needs a short name. A
-  catalog could suggest one in its top level.
 - **`requires` across catalogs.** Version 1 only resolves names within the
   same catalog.

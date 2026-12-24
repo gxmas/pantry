@@ -44,7 +44,9 @@ Browse and install:
 
 Manage catalogs:
 
-- `pantry catalog add <name> <url|path>` / `remove` / `list`
+- `pantry catalog add <url|path> [--name <name>]` / `remove` / `list`:
+  without `--name`, Pantry uses the name the catalog suggests, then the
+  last part of its URL or path. The default catalog suggests `official`.
 - `pantry catalog update`: fetch the latest version of each catalog.
 - `pantry catalog new <path>`: start a catalog of your own.
 
