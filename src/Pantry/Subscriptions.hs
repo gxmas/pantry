@@ -8,8 +8,24 @@ module Pantry.Subscriptions
   , subscriptionsFile
   ) where
 
+import Data.Bifunctor (first)
+import Data.ByteString.Lazy qualified as BL
+import Data.List (sortOn)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
-import Pantry.Diagnostic (Diagnostic)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as Text
+import Data.YAML qualified as Y
+import Pantry.Diagnostic (Diagnostic (..))
+import Pantry.Yaml
+import System.Directory
+  ( XdgDirectory (XdgConfig)
+  , createDirectoryIfMissing
+  , doesFileExist
+  , getHomeDirectory
+  , getXdgDirectory
+  )
+import System.FilePath (isAbsolute, takeDirectory, (</>))
 
 -- | One catalog the user follows.
 data Subscription = Subscription
@@ -39,9 +55,69 @@ defaultSubscriptions =
 -- directories, and returns 'defaultSubscriptions'. Returns every problem
 -- found when the file is invalid.
 readSubscriptions :: FilePath -> IO (Either [Diagnostic] [Subscription])
-readSubscriptions = error "Pantry.Subscriptions.readSubscriptions: not implemented yet"
+readSubscriptions path = do
+  exists <- doesFileExist path
+  if not exists
+    then do
+      createDirectoryIfMissing True (takeDirectory path)
+      Text.writeFile path defaultFile
+      pure (Right defaultSubscriptions)
+    else do
+      bytes <- BL.readFile path
+      home <- getHomeDirectory
+      let toDiagnostics = map (\(pos, message) -> Diagnostic path pos message) . sortOn fst
+      pure . first toDiagnostics . fmap (sortOn subscriptionName) $
+        decodeDocument "catalogs.yaml" bytes >>= runDecode . subscriptions home
+
+-- | The text written on first run. Reads back as 'defaultSubscriptions'.
+defaultFile :: Text
+defaultFile =
+  Text.unlines
+    [ "format: 1"
+    , "catalogs:"
+    , "  official:"
+    , "    url: https://github.com/gxmas/pantry-catalog"
+    , "    ref: main"
+    ]
+
+subscriptions :: FilePath -> Node -> Decode [Subscription]
+subscriptions home root =
+  withFields "subscriptions file" ["format", "catalogs"] root $ \fs ->
+    required "format" format fs `andThen` \() -> required "catalogs" (catalogs home) fs
+
+catalogs :: FilePath -> Text -> Node -> Decode [Subscription]
+catalogs home key = \case
+  Y.Mapping _ _ m ->
+    let entries = sortOn (nodePos . fst) (Map.toList m)
+        names = [(t, nodePos k) | (k, _) <- entries, Just t <- [scalarText k]]
+     in traverse catalog entries <* sequenceA (repeatedKeys names)
+  node -> problem (nodePos node) (quoted key <> " must be a mapping")
+  where
+    catalog (k, v) = Subscription <$> safeName "catalog name" k <*> location home v
+
+-- | Exactly one of @url@ (with an optional @ref@) or @path@.
+location :: FilePath -> Node -> Decode Location
+location home node =
+  withFields "catalog" ["url", "ref", "path"] node $ \fs@(Fields start _) ->
+    inputs fs `andThen` \case
+      (Just u, ref, Nothing) -> pure (GitUrl u (locValue <$> ref))
+      (Nothing, Nothing, Just p) -> LocalPath <$> expand p
+      (Nothing, Just ref, Just p) ->
+        problem (locPos ref) (quoted "ref" <> " isn't allowed with " <> quoted "path") <* expand p
+      (Just _, _, Just p) -> problem (locPos p) ("a catalog has either " <> quoted "url" <> " or " <> quoted "path" <> ", not both")
+      (Nothing, _, Nothing) -> problem start ("a catalog needs a " <> quoted "url" <> " or a " <> quoted "path")
+  where
+    inputs fs =
+      (,,)
+        <$> optional "url" url fs
+        <*> optional "ref" (located text) fs
+        <*> optional "path" (located text) fs
+    expand (Located pos p)
+      | Just rest <- Text.stripPrefix "~/" p = pure (home </> Text.unpack rest)
+      | isAbsolute (Text.unpack p) = pure (Text.unpack p)
+      | otherwise = problem pos (quoted "path" <> " must be absolute or start with ~/, got " <> quoted p)
 
 -- | @$XDG_CONFIG_HOME/pantry/catalogs.yaml@, or the XDG default when the
 -- variable isn't set.
 subscriptionsFile :: IO FilePath
-subscriptionsFile = error "Pantry.Subscriptions.subscriptionsFile: not implemented yet"
+subscriptionsFile = (</> "catalogs.yaml") <$> getXdgDirectory XdgConfig "pantry"
