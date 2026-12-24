@@ -1,0 +1,76 @@
+format: 1
+categories:
+  explanation: Help you understand things.
+components:
+  - name: entry-1
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [codex]
+    invocation: manual
+    description: Uses license 1.
+    source:
+      license: "MIT OR Apache-2.0"
+      repo: https://github.com/example/plugins
+      path: skills/entry-1
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+  - name: entry-2
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [codex]
+    invocation: manual
+    description: Uses license 2.
+    source:
+      license: "GPL-2.0-or-later WITH Classpath-exception-2.0"
+      repo: https://github.com/example/plugins
+      path: skills/entry-2
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+  - name: entry-3
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [codex]
+    invocation: manual
+    description: Uses license 3.
+    source:
+      license: "LicenseRef-Custom-1"
+      repo: https://github.com/example/plugins
+      path: skills/entry-3
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+  - name: entry-4
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [codex]
+    invocation: manual
+    description: Uses license 4.
+    source:
+      license: "(MIT AND BSD-3-Clause) OR Apache-2.0"
+      repo: https://github.com/example/plugins
+      path: skills/entry-4
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+  - name: entry-5
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [codex]
+    invocation: manual
+    description: Uses license 5.
+    source:
+      license: "mit"
+      repo: https://github.com/example/plugins
+      path: skills/entry-5
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+  - name: entry-6
+    type: skill
+    category: explanation
+    status: ready
+    works_with: [codex]
+    invocation: manual
+    description: Uses license 6.
+    source:
+      license: "GPL-2.0+"
+      repo: https://github.com/example/plugins
+      path: skills/entry-6
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a

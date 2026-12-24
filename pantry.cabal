@@ -19,6 +19,8 @@ extra-doc-files:
   README.md
   docs/catalog-format.md
 
+extra-source-files: scripts/gen-spdx.sh
+
 source-repository head
   type:     git
   location: https://github.com/gxmas/pantry.git
@@ -44,9 +46,13 @@ library
     Pantry.Cli
     Pantry.Catalog
     Pantry.Diagnostic
+    Pantry.Spdx
     Pantry.Validate
 
-  other-modules:   Paths_pantry
+  other-modules:
+    Pantry.Spdx.Data
+    Paths_pantry
+
   autogen-modules: Paths_pantry
   build-depends:
     , bytestring            ^>=0.12

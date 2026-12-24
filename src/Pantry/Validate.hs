@@ -86,11 +86,7 @@ checkFiles dir outline = concat <$> traverse check (outlineEntries outline)
             pure $
               if not exists
                 then [at path ("path " <> shown path <> " is not a directory in the catalog")]
-                else
-                  [ at path ("path " <> shown path <> " has a source but no LICENSE file")
-                  | entryHasSource e
-                  , not hasLicense
-                  ]
+                else [at path ("path " <> shown path <> " has no LICENSE file") | not hasLicense]
     shown = quoted . Text.pack . locValue
 
 -- | True when a relative path is absolute or climbs above its start.

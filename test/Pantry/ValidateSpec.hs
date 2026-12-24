@@ -70,6 +70,8 @@ validFixtures =
   , "path-dotdot-inside"
   , "requires-planned-entry"
   , "referenced-without-commit-is-planned"
+  , "planned-empty-works-with"
+  , "spdx-expressions"
   ]
 
 topLevelCases :: [Case]

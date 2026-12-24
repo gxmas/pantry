@@ -10,3 +10,9 @@ components:
     works_with: []
     invocation: manual
     description: Does alpha things.
+    status: ready
+    source:
+      license: MIT
+      repo: https://github.com/example/plugins
+      path: skills/alpha
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a

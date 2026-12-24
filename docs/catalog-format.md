@@ -25,12 +25,17 @@ components:
   URL or path. If that name is already taken by another subscription,
   Pantry asks for a different one.
 - `categories`: every category this catalog uses, each with a one-line
-  meaning. Each catalog defines its own.
-- `components`: the entries.
+  meaning. Each catalog defines its own. May be empty.
+- `components`: the entries. May be empty.
+
+`format`, `categories` and `components` are required. Unknown fields are
+errors at every level, so a typo like `cateogry:` is caught instead of
+ignored.
 
 ## Entry fields
 
-Listed in the order a reader decides with them.
+Listed in the order a reader decides with them. Fields not marked
+optional are required for every entry, whatever its `type`.
 
 - `name`: what you install it as. Unique within the catalog.
 - `type`: `skill` | `agent` | `hook` | `script` | `library` | `cli`
@@ -40,7 +45,9 @@ Listed in the order a reader decides with them.
 - `category`: one key from `categories`.
 - `tags`: optional. Extra labels for themes that cut across categories.
 - `path`: optional. Directory holding the files, relative to the
-  catalog's root, e.g. `components/teach`. Install copies from here.
+  catalog's root, e.g. `components/teach`. Install copies from here. It
+  must stay inside the catalog: no absolute paths, and no `..` that
+  climbs above the catalog's root. It must hold a `LICENSE` file.
   Together with `source.commit`, it sets how an entry installs:
   - stored: has `path`. Install reads the catalog. Local edits allowed.
   - referenced: no `path`, has `source.commit`. Install fetches upstream
@@ -49,26 +56,33 @@ Listed in the order a reader decides with them.
 - `status`: `ready` (installs and works) | `needs-work` (installs, but has
   known problems; see `caveats`). Required for stored and referenced
   entries, omitted for planned ones.
-- `works_with`: tools it runs in today: `claude-code`, `codex`, `cursor`.
-  For planned entries, the tools upstream runs in.
+- `works_with`: a list of the tools it runs in today: `claude-code`,
+  `codex`, `cursor`. For planned entries, the tools upstream runs in.
+  Stored and referenced entries must name at least one tool. Planned
+  entries may leave the list empty.
 - `invocation`: `manual` (you start it, e.g. `/sharpen`) | `auto` (the
   model starts it when the request matches).
 - `description`: what you get, in one line.
 - `use_when`: optional. Requests or situations it's meant for.
 - `requires`: optional. Other entries in the same catalog it needs
-  installed.
+  installed. A required entry may be planned.
 - `includes`: optional. Hooks and scripts that ship inside this entry and
-  aren't installed on their own, as `{type, name}` pairs.
+  aren't installed on their own, as `{type, name}` pairs, where `type` is
+  `hook` or `script`.
 - `caveats`: optional. What a reader should know before installing.
 - `source`: optional. Omit for entries written in the catalog itself,
   which use the catalog's license.
   - `license`: the license the upstream item is under, as an
-    [SPDX identifier](https://spdx.org/licenses/), e.g. `MIT`.
-  - `repo`: full URL of the upstream repo, including its host.
+    [SPDX license expression](https://spdx.org/licenses/), e.g. `MIT` or
+    `MIT OR Apache-2.0`. Identifiers must be on the SPDX license list, or
+    use `LicenseRef-`. Pantry bundles a copy of the list, refreshed with
+    `scripts/gen-spdx.sh`.
+  - `repo`: full URL of the upstream repo, including its scheme and
+    host, e.g. `https://github.com/cursor/plugins`.
   - `path`: upstream directory, relative to that repo's root.
-  - `commit`: optional. For stored entries, the upstream commit the copy
-    started from. For referenced entries, the commit install fetches.
-    Omit for planned.
+  - `commit`: optional. A full 40-character lowercase commit hash. For
+    stored entries, the upstream commit the copy started from. For
+    referenced entries, the commit install fetches. Omit for planned.
   - `name`: optional. Upstream name, when it differs from `name`.
   - `note`: optional. Why the copy differs from upstream, and rework
     still to do.
@@ -112,10 +126,12 @@ Listed in the order a reader decides with them.
   at `source.commit` and the copy, and `source.note` says why.
 - **Provenance stays out of the reader's way.** It lives in `source`,
   after the fields a reader decides with.
-- **Each stored copy carries its license file.** Licenses like MIT require
-  the holder's copyright notice to ship with every copy, and that notice
-  differs per project. So a stored entry keeps the upstream license file
-  as `LICENSE` in its `path`, and installing it installs the notice.
+- **Each stored entry carries its license file.** Licenses like MIT
+  require the holder's copyright notice to ship with every copy, and that
+  notice differs per project. So a stored entry keeps a `LICENSE` in its
+  `path`: the upstream license file for a copy, or the catalog's license
+  for an entry written in the catalog. Install copies only the entry's
+  folder, so the notice goes with it.
 
 ## Open questions
 

@@ -32,13 +32,14 @@ import Data.ByteString.Lazy qualified as BL
 import Data.Char (isAsciiLower, isDigit, isHexDigit)
 import Data.Foldable (sequenceA_)
 import Data.List (find, isPrefixOf, sortOn)
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 import Data.YAML qualified as Y
 import Pantry.Diagnostic (Pos (..))
+import Pantry.Spdx (checkLicenseExpression, spdxListVersion)
 
 -- | A value and where it appears in @catalog.yaml@.
 data Located a = Located
@@ -156,7 +157,6 @@ data EntryOutline = EntryOutline
   , entryCategory :: Maybe (Located Text)
   , entryRequires :: [Located Text]
   , entryPath :: Maybe (Located FilePath)
-  , entryHasSource :: Bool
   }
   deriving stock (Eq, Show)
 
@@ -179,7 +179,6 @@ outlineCatalog bytes = case Y.decodeNode' Y.failsafeSchemaResolver False False b
         , entryCategory = get "category" (located text)
         , entryRequires = mapMaybe (succeeded . located text "requires") (items (field "requires" node))
         , entryPath = get "path" (located (\k n -> Text.unpack <$> text k n))
-        , entryHasSource = isJust (field "source" node)
         }
       where
         get key decode = field key node >>= succeeded . decode key
@@ -342,8 +341,7 @@ component node =
       <*> required "type" (oneOf componentTypes) fs
       <*> required "category" (located text) fs
       <*> optionalList "tags" text fs
-      <*> availability fs
-      <*> required "works_with" (list (oneOf tools)) fs
+      <*> (((,) <$> availability fs <*> required "works_with" (located (list (oneOf tools))) fs) `andThen` toolsFor)
       <*> required "invocation" (oneOf invocations) fs
       <*> required "description" text fs
       <*> optionalList "use_when" text fs
@@ -351,8 +349,16 @@ component node =
       <*> optionalList "includes" (const include) fs
       <*> optional "caveats" text fs
   where
-    build name ty category tags (avail, src) works invocation description useWhen requires includes caveats =
+    build name ty category tags ((avail, src), works) invocation description useWhen requires includes caveats =
       Component name ty category tags avail works invocation description useWhen requires includes caveats src
+
+-- | Stored and referenced entries can be installed, so they must name a
+-- tool to install them into. Planned entries may leave the list empty.
+toolsFor :: ((Availability, Maybe Source), Located [Tool]) -> Decode ((Availability, Maybe Source), [Tool])
+toolsFor (avail, Located pos works) = case (fst avail, works) of
+  (Planned, _) -> pure (avail, works)
+  (_, []) -> problem pos (quoted "works_with" <> " must name at least one tool for an entry that can be installed")
+  _ -> pure (avail, works)
 
 componentFields :: [Text]
 componentFields =
@@ -386,7 +392,7 @@ source :: Node -> Decode (Source, Maybe CommitHash)
 source node =
   withFields "source" ["license", "repo", "path", "commit", "name", "note"] node $ \fs ->
     (\license repo path commit name note -> (Source license repo path name note, commit))
-      <$> required "license" text fs
+      <$> required "license" spdxLicense fs
       <*> required "repo" (satisfying isUrl "must be a full URL such as https://github.com/owner/repo") fs
       <*> required "path" text fs
       <*> optional "commit" (\k n -> CommitHash <$> satisfying isCommit "must be a full 40-character lowercase commit hash" k n) fs
@@ -399,6 +405,13 @@ source node =
         not (Text.null scheme)
           && Text.all (\c -> isAsciiLower c || isDigit c || c `elem` ("+.-" :: String)) scheme
           && not (Text.null (Text.takeWhile (/= '/') (Text.drop 3 rest)))
+
+-- | An SPDX license expression made of known identifiers.
+spdxLicense :: Text -> Node -> Decode Text
+spdxLicense key node = text key node `andThen` \t ->
+  case checkLicenseExpression t of
+    Right () -> pure t
+    Left reason -> problem (nodePos node) (quoted key <> ": " <> reason <> " (SPDX license list " <> spdxListVersion <> ")")
 
 include :: Node -> Decode Include
 include node =
