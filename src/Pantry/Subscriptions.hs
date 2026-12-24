@@ -113,7 +113,7 @@ location home node =
   where
     inputs fs =
       (,,)
-        <$> optional "url" url fs
+        <$> optional "url" gitUrl fs
         <*> optional "ref" (located text) fs
         <*> optional "path" (located text) fs
     expand (Located pos p)

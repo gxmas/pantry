@@ -45,6 +45,7 @@ library
   exposed-modules:
     Pantry.Cli
     Pantry.Catalog
+    Pantry.Catalogs
     Pantry.Diagnostic
     Pantry.Spdx
     Pantry.Subscriptions

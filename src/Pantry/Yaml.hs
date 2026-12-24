@@ -35,6 +35,8 @@ module Pantry.Yaml
   , format
   , withFormat
   , url
+  , gitUrl
+  , isGitUrl
   ) where
 
 import Data.ByteString.Lazy qualified as BL
@@ -220,9 +222,20 @@ withFormat fs@(Fields start _) body = case lookupField "format" fs of
 -- @https://github.com/owner/repo@.
 url :: Text -> Node -> Decode Text
 url = satisfying isUrl "must be a full URL such as https://github.com/owner/repo"
-  where
-    isUrl t = case Text.breakOn "://" t of
-      (scheme, rest) ->
-        not (Text.null scheme)
-          && Text.all (\c -> isAsciiLower c || isDigit c || c `elem` ("+.-" :: String)) scheme
-          && not (Text.null (Text.takeWhile (/= '/') (Text.drop 3 rest)))
+
+-- | A git repository: a full URL, or @file:///absolute/path@ for a
+-- repository on this machine.
+gitUrl :: Text -> Node -> Decode Text
+gitUrl = satisfying isGitUrl "must be a full URL such as https://github.com/owner/repo, or file:///absolute/path"
+
+-- | True for a full URL with a scheme and a host, or a @file:///@ URL
+-- with a path.
+isGitUrl :: Text -> Bool
+isGitUrl t = isUrl t || maybe False (not . Text.null) (Text.stripPrefix "file:///" t)
+
+isUrl :: Text -> Bool
+isUrl t = case Text.breakOn "://" t of
+  (scheme, rest) ->
+    not (Text.null scheme)
+      && Text.all (\c -> isAsciiLower c || isDigit c || c `elem` ("+.-" :: String)) scheme
+      && not (Text.null (Text.takeWhile (/= '/') (Text.drop 3 rest)))

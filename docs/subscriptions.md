@@ -35,7 +35,9 @@ catalogs:
   `name` a catalog suggests for itself.
 - Each catalog has exactly one of:
   - `url`: a git repository, as a full URL with scheme and host, e.g.
-    `https://github.com/gxmas/pantry-catalog`. Pantry fetches it with git.
+    `https://github.com/gxmas/pantry-catalog`. The one URL without a host
+    is a local repository, written `file:///absolute/path`. Pantry fetches
+    the repository with git.
     `ref` is optional: the branch or tag to follow. Without it, Pantry
     follows the repository's default branch.
   - `path`: a catalog directory on this machine, absolute or starting with
@@ -70,6 +72,80 @@ catalogs:
 
 Removing `official` leaves the file in place, so it doesn't come back.
 Deleting the whole file resets to this default.
+
+## Adding, removing, and updating catalogs
+
+`pantry catalog add`, `remove`, and `update` change this file and the two
+beside it. [The command-line reference](cli.md#pantry-catalog-add) gives
+their options and output.
+
+### Adding
+
+`pantry catalog add LOCATION` takes a URL or a directory.
+
+- A URL is anything containing `://`. It follows the `url` rules above.
+- Anything else is a directory. A relative directory is made absolute
+  against the current directory, and `~/` is expanded.
+- `--ref` sets the branch or tag to follow. It isn't allowed with a
+  directory.
+
+Pantry checks the catalog before adding it:
+
+1. For a URL, Pantry clones the repository at the latest commit of the
+   ref into the cache. For a directory, Pantry reads it in place.
+2. Pantry runs the same checks as `pantry validate`. When the catalog has
+   problems, Pantry adds nothing, deletes the clone, and reports them.
+3. Pantry picks the name from the first of these that exists: `--name`,
+   the catalog's own `name`, and the last part of the URL or directory,
+   without a trailing `.git`. The name must use lowercase letters,
+   digits, and hyphens. When it doesn't, or when another catalog already
+   has that name, Pantry adds nothing and asks for `--name`.
+4. Pantry adds the catalog to the subscriptions file and, for a URL,
+   records the fetched commit in the state file.
+
+The subscriptions file gets a new block at its end, indented like the
+catalogs already there, so the rest of the file, comments included, stays
+as it was. When `catalogs` is written in flow style (`{...}`) or isn't the
+last key in the file, Pantry rewrites the whole file instead, which drops
+its comments.
+
+### Removing
+
+`pantry catalog remove NAME` deletes the catalog's lines from the
+subscriptions file, its commit from the state file, and its folder from
+the cache. The rest of the subscriptions file stays as it was. When the
+removed catalog was the last one, or the file uses flow style, Pantry
+rewrites the whole file instead, with `catalogs: {}` when none are left.
+
+### Updating
+
+`pantry catalog update` updates every catalog that has a `url`.
+`pantry catalog update NAME...` updates only those. For each one:
+
+1. Pantry fetches the latest commit of its ref.
+2. Pantry runs the same checks as `pantry validate` on it.
+3. When the catalog passes, Pantry records the new commit. When it has
+   problems, Pantry keeps the commit it had and reports the problems, so
+   a bad push to a catalog doesn't break your setup.
+
+A catalog with a `path` has nothing to fetch, and Pantry says so. When its
+cache folder is missing, Pantry clones the catalog again.
+
+## The state file
+
+`$XDG_STATE_HOME/pantry/catalogs.yaml`, or `~/.local/state/pantry/catalogs.yaml`
+when the variable isn't set. Pantry writes it whole each time. Don't edit
+it.
+
+```yaml
+format: 1
+catalogs:
+  official:
+    commit: 3f9c2a7d0b1e4f5a6c8d9e0f1a2b3c4d5e6f7a8b
+```
+
+It lists each catalog with a `url` that Pantry has fetched, and the full
+commit hash fetched. A missing file means nothing has been fetched.
 
 ## When Pantry goes online
 
