@@ -79,9 +79,11 @@ test-suite spec
   main-is:            Spec.hs
   other-modules:
     Pantry.CliSpec
+    Pantry.SubscriptionsSpec
     Pantry.ValidateSpec
 
   build-depends:
+    , bytestring            ^>=0.12
     , directory             ^>=1.3
     , filepath              ^>=1.5
     , hspec                 ^>=2.11
