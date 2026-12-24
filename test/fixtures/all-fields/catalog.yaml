@@ -1,0 +1,76 @@
+# A catalog that uses every field.
+format: 1
+name: full-catalog-2
+categories:
+  explanation: Help you understand things.
+  workflow: Run long work.
+components:
+  - name: alpha
+    type: skill
+    category: workflow
+    tags: [explanation, extras]
+    path: components/alpha
+    status: needs-work
+    works_with: [claude-code, codex, cursor]
+    invocation: auto
+    description: Does alpha things, with ünïcödé.
+    use_when: ["do alpha", "run alpha"]
+    requires: [beta, gamma]
+    includes:
+      - {type: hook, name: alpha-check}
+      - {type: script, name: hook.py}
+    caveats: Only tested on small repos.
+    source:
+      license: Apache-2.0
+      repo: https://github.com/example/plugins
+      path: skills/alpha
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+      name: upstream-alpha
+      note: Local copy trims the intro.
+
+  - name: beta
+    type: agent
+    category: workflow
+    path: components/beta
+    status: ready
+    works_with: [claude-code]
+    invocation: manual
+    description: Written in this catalog, no source.
+
+  - name: gamma
+    type: hook
+    category: workflow
+    status: ready
+    works_with: [codex]
+    invocation: auto
+    description: Referenced from upstream at a pinned commit.
+    source:
+      license: MIT
+      repo: https://github.com/example/plugins
+      path: hooks/gamma
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a
+
+  - name: delta
+    type: script
+    category: explanation
+    works_with: [cursor]
+    invocation: manual
+    description: Planned, upstream runs in Cursor.
+    source:
+      license: MIT
+      repo: https://github.com/example/plugins
+      path: scripts/delta
+
+  - name: epsilon
+    type: library
+    category: explanation
+    works_with: [claude-code]
+    invocation: manual
+    description: Planned library with no source.
+
+  - name: zeta
+    type: cli
+    category: workflow
+    works_with: [claude-code]
+    invocation: manual
+    description: Planned CLI with no source.

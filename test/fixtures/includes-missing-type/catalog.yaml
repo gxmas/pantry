@@ -1,0 +1,14 @@
+format: 1
+name: test
+categories:
+  explanation: Help you understand things.
+  workflow: Run long work.
+components:
+  - name: alpha
+    type: skill
+    category: explanation
+    works_with: [claude-code]
+    invocation: manual
+    description: Does alpha things.
+    includes:
+      - name: helper

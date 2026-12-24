@@ -1,0 +1,28 @@
+format: 1
+owner: me
+name: test
+categories:
+  explanation: Help you understand things.
+  workflow: Run long work.
+components:
+  - name: alpha
+    type: widget
+    category: cooking
+    path: components/gone
+    status: ready
+    works_with: [claude-code, vim]
+    invocation: manual
+    description: Alpha.
+    flavor: sweet
+  - name: alpha
+    type: skill
+    category: explanation
+    works_with: [codex]
+    invocation: auto
+    description: Beta.
+    requires: [ghost]
+  - type: skill
+    category: workflow
+    works_with: [codex]
+    invocation: auto
+    description: Nameless.
