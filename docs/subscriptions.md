@@ -25,7 +25,10 @@ catalogs:
     path: ~/code/my-catalog
 ```
 
-- `format`: required. Must be `1`.
+- `format`: required. Must be `1`. When it's missing, Pantry reports that
+  and checks the rest as format 1. When it's another value, Pantry reports
+  only that, since a newer format may hold fields this version doesn't
+  know.
 - `catalogs`: required. A mapping from catalog name to its location. May be
   empty. Order doesn't matter.
 - A catalog name uses lowercase letters, digits, and hyphens, like the
@@ -39,6 +42,15 @@ catalogs:
     `~/`. Pantry reads it in place, with no fetching, so every edit shows
     up right away. `ref` isn't allowed with `path`.
 - Unknown fields are errors at every level, and so is a key written twice.
+
+Some details the rules above imply:
+
+- A URL in scp form, such as `git@github.com:owner/repo`, isn't a full
+  URL. Write `ssh://git@github.com/owner/repo` instead.
+- Only `~/` is expanded. `~other/x` is a relative path, so it's an error.
+- A `ref` next to a `path`, a bad catalog name, an unknown field, and a
+  repeated key are each reported at the key. Other bad values are
+  reported at the value.
 
 Pantry checks this file whenever it reads it, and reports problems in the
 same `file:line:column: error: message` form as `pantry validate`.

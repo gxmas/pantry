@@ -178,7 +178,7 @@ outlineCatalog bytes = case decodeDocument "catalog.yaml" bytes of
 catalog :: Node -> Decode Catalog
 catalog root =
   withFields "catalog" ["format", "name", "categories", "components"] root $ \fs ->
-    required "format" format fs `andThen` \() ->
+    withFormat fs $
       Catalog
         <$> optional "name" (located safeName) fs
         <*> required "categories" categories fs

@@ -83,7 +83,7 @@ defaultFile =
 subscriptions :: FilePath -> Node -> Decode [Subscription]
 subscriptions home root =
   withFields "subscriptions file" ["format", "catalogs"] root $ \fs ->
-    required "format" format fs `andThen` \() -> required "catalogs" (catalogs home) fs
+    withFormat fs (required "catalogs" (catalogs home) fs)
 
 catalogs :: FilePath -> Text -> Node -> Decode [Subscription]
 catalogs home key = \case
@@ -98,12 +98,16 @@ catalogs home key = \case
 -- | Exactly one of @url@ (with an optional @ref@) or @path@.
 location :: FilePath -> Node -> Decode Location
 location home node =
-  withFields "catalog" ["url", "ref", "path"] node $ \fs@(Fields start _) ->
+  withFields "catalog" ["url", "ref", "path"] node $ \fs@(Fields start entries) ->
     inputs fs `andThen` \case
       (Just u, ref, Nothing) -> pure (GitUrl u (locValue <$> ref))
       (Nothing, Nothing, Just p) -> LocalPath <$> expand p
       (Nothing, Just ref, Just p) ->
-        problem (locPos ref) (quoted "ref" <> " isn't allowed with " <> quoted "path") <* expand p
+        -- Point at the key, as for an unknown field.
+        let refKey = case [kp | ("ref", kp, _) <- entries] of
+              kp : _ -> kp
+              [] -> locPos ref
+         in problem refKey (quoted "ref" <> " isn't allowed with " <> quoted "path") <* expand p
       (Just _, _, Just p) -> problem (locPos p) ("a catalog has either " <> quoted "url" <> " or " <> quoted "path" <> ", not both")
       (Nothing, _, Nothing) -> problem start ("a catalog needs a " <> quoted "url" <> " or a " <> quoted "path")
   where

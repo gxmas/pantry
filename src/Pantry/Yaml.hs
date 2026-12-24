@@ -33,6 +33,7 @@ module Pantry.Yaml
   , satisfying
   , safeName
   , format
+  , withFormat
   , url
   ) where
 
@@ -204,6 +205,16 @@ format key node = text key node `andThen` \t ->
   if t == "1"
     then pure ()
     else problem (nodePos node) ("unsupported " <> quoted key <> " " <> quoted t <> " (this version of pantry reads format 1)")
+
+-- | Check the mapping's @format@ field, then run the decoder. A missing
+-- @format@ is reported and the rest still checked, since the file is
+-- most likely format 1 with the line left out. An unsupported @format@
+-- stops there, because a newer format may hold fields this version
+-- doesn't know.
+withFormat :: Fields -> Decode a -> Decode a
+withFormat fs@(Fields start _) body = case lookupField "format" fs of
+  Nothing -> problem start ("missing required field " <> quoted "format") *> body
+  Just node -> format "format" node `andThen` \() -> body
 
 -- | A full URL with a scheme and a host, such as
 -- @https://github.com/owner/repo@.

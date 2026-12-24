@@ -17,7 +17,9 @@ components:
 ```
 
 - `format`: the format version. Pantry refuses a catalog whose version it
-  doesn't know instead of misreading it.
+  doesn't know instead of misreading it, and reports nothing else about
+  it. When `format` is missing, Pantry reports that and checks the rest as
+  format 1.
 - `name`: optional. The short name the catalog suggests for itself, used
   in `catalog/name` and as its key in the user's subscriptions. Lowercase
   letters, digits, and hyphens. `pantry catalog add` uses the first of:

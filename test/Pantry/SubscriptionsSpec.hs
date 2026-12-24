@@ -406,10 +406,10 @@ spec = do
       rejects
         ["catalogs:", "  Bad:", "    path: /tmp/a"]
         [Want 1 1 ["format"], Want 2 3 ["Bad"]]
-    it "reports a bad format together with a bad catalog" $
+    it "reports only an unsupported format, since a newer format may differ" $
       rejects
         ["format: 2", "catalogs:", "  mine:", "    path: rel"]
-        [Want 1 9 ["format", "2"], Want 4 11 ["rel"]]
+        [Want 1 9 ["format", "2"]]
 
   describe "subscriptionsFile" $ do
     it "is under XDG_CONFIG_HOME when it is set" $
