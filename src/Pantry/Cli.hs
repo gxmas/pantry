@@ -1,16 +1,22 @@
 -- | Command-line interface: argument parsing and dispatch.
 module Pantry.Cli
   ( main
-  , parserInfo
+  , parseArgs
   , versionString
   ) where
 
 import Data.Version (showVersion)
 import Options.Applicative
 import Paths_pantry (version)
+import System.Environment (getArgs)
 
 main :: IO ()
-main = execParser parserInfo
+main = getArgs >>= handleParseResult . parseArgs
+
+-- | Parse the command line. With no arguments, show the help text.
+parseArgs :: [String] -> ParserResult ()
+parseArgs [] = Failure (parserFailure defaultPrefs parserInfo (ShowHelpText Nothing) mempty)
+parseArgs args = execParserPure defaultPrefs parserInfo args
 
 parserInfo :: ParserInfo ()
 parserInfo =
