@@ -1,8 +1,8 @@
 # Subscriptions
 
-The catalogs you use are listed in one file you can edit by hand. Pantry
-keeps what it fetched apart from that list, so the list can be copied or
-synced between machines and everything else rebuilt from it.
+The catalogs you follow are listed in one file, which you can edit by
+hand. Pantry keeps what it fetched in separate files.
+[Design](design.md#your-files) explains the split.
 
 | File | Holds | Written by |
 |---|---|---|

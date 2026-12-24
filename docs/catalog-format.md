@@ -1,8 +1,10 @@
 # Catalog format
 
 A catalog is a directory holding a `catalog.yaml` and the folders of its
-stored components. It can live in a git repo or a local folder. This page
-documents format version 1.
+stored components. It can live in a git repository or a local folder. This
+page documents format version 1. [Design](design.md) explains why the
+format works this way, and [Write a catalog](write-a-catalog.md) walks
+through writing one.
 
 ## Top level
 
@@ -57,7 +59,7 @@ optional are required for every entry, whatever its `type`.
     at that commit, unchanged.
   - planned: neither. Listed but not installable yet.
 - `status`: `ready` (installs and works) | `needs-work` (installs, but has
-  known problems; see `caveats`). Required for stored and referenced
+  known problems, described in `caveats`). Required for stored and referenced
   entries, omitted for planned ones.
 - `works_with`: a list of the tools it runs in today: `claude-code`,
   `codex`, `cursor`. For planned entries, the tools upstream runs in.
@@ -105,38 +107,3 @@ optional are required for every entry, whatever its `type`.
     - {type: hook, name: self-review-check}
     - {type: script, name: hook.py}
 ```
-
-## Design decisions
-
-- **One flat list.** All entries sit under `components` with a `type`
-  field. Every type has the same fields, a reader can filter by `type`, and
-  a new type needs no format change. Split by type only if types start to
-  need their own fields.
-- **One entry per thing you install.** A hook or script that only ships
-  inside a skill goes in that skill's `includes`, not in its own entry.
-  This keeps `name` unique.
-- **Categories are defined once per catalog.** Readers see the full menu,
-  and entries can't invent new ones. `tags` cover themes that cut across
-  categories.
-- **How an entry installs comes from its fields.** `path` and
-  `source.commit` decide whether an entry is stored, referenced, or
-  planned. No separate field records it, so the two can't disagree.
-- **`status` says whether it works.** Whether an entry can be installed at
-  all comes from the fields above, so `status` only covers quality.
-- **The copy is the record of local changes.** Most components are prose,
-  and local edits are small. Patch files would need updating with every
-  upstream change and add little. The edits are the diff between upstream
-  at `source.commit` and the copy, and `source.note` says why.
-- **Provenance stays out of the reader's way.** It lives in `source`,
-  after the fields a reader decides with.
-- **Each stored entry carries its license file.** Licenses like MIT
-  require the holder's copyright notice to ship with every copy, and that
-  notice differs per project. So a stored entry keeps a `LICENSE` in its
-  `path`: the upstream license file for a copy, or the catalog's license
-  for an entry written in the catalog. Install copies only the entry's
-  folder, so the notice goes with it.
-
-## Open questions
-
-- **`requires` across catalogs.** Version 1 only resolves names within the
-  same catalog.

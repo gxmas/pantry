@@ -2,116 +2,50 @@
 
 Pantry installs reusable components from catalogs you choose. A component
 can be a skill, an agent, a hook, a script, a library, or a CLI, from any
-source: GitHub, GitLab, another host, or the catalog itself. Pantry starts with a default catalog, and you can add others,
-remove them, or write your own.
+source: GitHub, GitLab, another host, or the catalog itself. Pantry starts
+with a [default catalog](https://github.com/gxmas/pantry-catalog), and you
+can add others, remove them, or write your own.
 
-The catalog format is documented in
-[docs/catalog-format.md](docs/catalog-format.md). The default catalog lives
-in its own repo, [gxmas/pantry-catalog](https://github.com/gxmas/pantry-catalog).
+## Status
 
-## Why "pantry"
+Pantry is early. Today it can:
 
-A pantry holds many kinds of ingredients, stocked from many suppliers, that
-you combine into your own work. The name also follows Haskell Stack's
-[Pantry](https://github.com/commercialhaskell/pantry) library, which records
-where each package comes from and pins it to an exact version. A Stack Git
-dependency is a repo, a commit, and a subdirectory. A catalog entry's
-`source` block records the same three things.
+- check a catalog with `pantry validate`, reporting every problem with its
+  line and column
+- show the catalogs you follow with `pantry catalog list`
 
-## Concepts
+It can't install anything yet. See the [roadmap](#roadmap).
 
-- **Catalog:** a `catalog.yaml` plus the folders of its stored components,
-  in a git repo or a local folder.
-- **Subscriptions:** the catalogs you use, each with a short name, a
-  location, and a ref to follow. The default catalog is the first one, and
-  you can remove it.
-- **Install record:** what Pantry installed, where, from which catalog and
-  catalog commit, with a hash of the files. It lets Pantry update and
-  uninstall cleanly and spot your local edits before overwriting them.
+## Documentation
 
-## Commands (planned)
+- [Getting started](docs/getting-started.md): build Pantry and check your
+  first catalog.
+- [Write a catalog](docs/write-a-catalog.md)
+- [Command-line reference](docs/cli.md)
+- [Catalog format](docs/catalog-format.md)
+- [Subscriptions file](docs/subscriptions.md)
+- [Design](docs/design.md): why Pantry works the way it does.
 
-Browse and install:
+## Roadmap
 
-- `pantry list` / `search` / `show <name>`: filter by type, category, tool,
-  and status.
-- `pantry install <name>`: resolves `requires` and places the files where
-  each tool expects them.
-- `pantry status`: what's installed, out of date, or edited locally, and
-  which folders Pantry chose for each tool.
-- `pantry update` / `uninstall`
+The first version, in order:
 
-Manage catalogs:
+1. `pantry validate`. Done.
+2. `pantry catalog list`. Done.
+3. `pantry catalog add`, `remove`, and `update`, which fetch catalogs with
+   git.
+4. `pantry list` and `pantry show <name>`, across all your catalogs.
+5. `pantry install` and `uninstall` for skills in Claude Code and Codex,
+   with a record of what was installed.
+6. `pantry site`, which builds a browse page for a catalog.
 
-- `pantry catalog add <url|path> [--name <name>]` / `remove` / `list`:
-  without `--name`, Pantry uses the name the catalog suggests, then the
-  last part of its URL or path. The default catalog suggests `official`.
-- `pantry catalog update`: fetch the latest version of each catalog.
-- `pantry catalog new <path>`: start a catalog of your own.
-
-Maintain a catalog you own:
-
-- `pantry entry add` / `edit` / `remove`
-- `pantry vendor <repo> <path>`: copy an upstream component at a commit,
-  with its `LICENSE`, and write its entry.
-- `pantry validate`: check the catalog. Run it in the catalog's CI.
-- `pantry drift`: show the diff between upstream at `source.commit` and
-  each stored copy.
-- `pantry watch`: report when upstream moved past the pin. Updating is a
-  three-way merge of the old upstream, the copy, and the new upstream.
-- `pantry site`: build a static browse page for the catalog.
-
-## Names across catalogs
-
-A bare `name` works when exactly one catalog has it. When two catalogs use
-the same name, write `catalog/name`. Pantry asks instead of picking by
-priority, so it never chooses silently.
-
-## Where things go
-
-Pantry installs into the folder each tool actually reads, user-wide by
-default:
-
-1. The tool's own variable if set: `CLAUDE_CONFIG_DIR` for Claude Code,
-   `CODEX_HOME` for Codex.
-2. Otherwise the tool's default: `~/.claude` or `~/.codex`.
-3. If the default doesn't exist but `$XDG_CONFIG_HOME/claude` (or
-   `/codex`) does, Pantry warns and doesn't install, since the tool likely
-   can't see that folder.
-
-Pantry's own files follow the XDG base directories:
-
-- `$XDG_CONFIG_HOME/pantry/`: settings, the subscriptions file, and the
-  table of install folders per tool and type.
-- `$XDG_STATE_HOME/pantry/`: the commit fetched for each catalog, and the
-  install record.
-- `$XDG_CACHE_HOME/pantry/`: fetched catalogs and upstream checkouts.
-
-[docs/subscriptions.md](docs/subscriptions.md) describes the subscriptions
-file and when Pantry goes online.
-
-## Trust
-
-Adding a catalog means trusting its authors. Skills are instructions the
-model follows, and hooks run code on your machine. Before installing,
-Pantry shows what will run and which catalog commit it came from.
-
-## Build and distribution
-
-- Written in Haskell.
-- CI builds and tests on every push and pull request, on Ubuntu only.
-  GitHub often fails to provide a macOS machine, and a missing one would
-  mark the run as failing.
-- A separate release workflow, run only when a version is tagged, builds
-  binaries for macOS (arm64, x86_64) and Linux (x86_64, static with musl)
-  and attaches them to the release. A slow macOS machine there delays
-  that one release, not everyday CI.
-- A Homebrew tap installs those binaries.
-- Haskell users can also build from source with `cabal`.
+After that: hooks and agents, `pantry status`, and commands for catalog
+maintainers: `pantry vendor`, `pantry drift`, and `pantry watch`. A tagged
+release will publish binaries for macOS and Linux and a Homebrew tap.
 
 ## Development
 
-Needs GHC 9.10.3 and cabal 3.14 or later, for example through `ghcup`.
+You need GHC 9.10.3 and cabal 3.14 or later, for example through `ghcup`.
 
 ```sh
 cabal build
@@ -119,22 +53,9 @@ cabal test
 cabal run pantry -- --help
 ```
 
-## First version
-
-1. `validate`
-2. `list` / `show` and `catalog add` / `remove` / `list` / `update`
-3. `install` / `uninstall` for skills in Claude Code and Codex, with the
-   install record.
-4. `site`
-
-Then hooks and agents, then the remaining maintainer commands.
-
-## Open questions
-
-- **Codex's skills folder.** Confirm Codex's current user-wide skills
-  location against its docs before coding the install table.
-- **Install steps per type.** A skill is a folder. A Claude Code hook also
-  needs an entry in `settings.json`, which uninstall must remove.
+A change that adds or changes behavior updates the docs in the same
+commit. [docs/README.md](docs/README.md#keeping-these-docs-current) lists
+which page each kind of change goes in.
 
 ## License
 

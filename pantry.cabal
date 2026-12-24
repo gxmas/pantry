@@ -17,7 +17,7 @@ build-type:      Simple
 tested-with:     GHC ==9.10.3
 extra-doc-files:
   README.md
-  docs/catalog-format.md
+  docs/*.md
 
 extra-source-files: scripts/gen-spdx.sh
 
