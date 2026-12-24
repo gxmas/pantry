@@ -1,9 +1,8 @@
 # Pantry
 
-Pantry installs reusable components for coding agents from catalogs you
-choose. A component can be a skill, an agent, a hook, a script, a library,
-or a CLI, from any source: GitHub, GitLab, another host, or the catalog
-itself. Pantry starts with a default catalog, and you can add others,
+Pantry installs reusable components from catalogs you choose. A component
+can be a skill, an agent, a hook, a script, a library, or a CLI, from any
+source: GitHub, GitLab, another host, or the catalog itself. Pantry starts with a default catalog, and you can add others,
 remove them, or write your own.
 
 The catalog format is documented in
