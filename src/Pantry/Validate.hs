@@ -6,6 +6,7 @@ module Pantry.Validate
 import Control.Exception (IOException, try)
 import Data.ByteString.Lazy qualified as BL
 import Data.List (sortOn)
+import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -23,9 +24,12 @@ validateDir dir = do
   contents <- try (BL.readFile file)
   problems <- case contents of
     Left (_ :: IOException) -> pure [(Nothing, "cannot read catalog.yaml")]
-    Right bytes -> case parseCatalog bytes of
-      Left parseProblems -> pure parseProblems
-      Right cat -> (checkCatalog cat <>) <$> checkFiles dir cat
+    Right bytes -> do
+      let shape = either id (const []) (parseCatalog bytes)
+      rest <- case outlineCatalog bytes of
+        Nothing -> pure []
+        Just outline -> (checkEntries outline <>) <$> checkFiles dir outline
+      pure (shape <> rest)
   pure (map diagnostic (sortOn fst problems))
 
 type Problem = (Maybe Pos, Text)
@@ -37,14 +41,14 @@ quoted :: Text -> Text
 quoted t = "\"" <> t <> "\""
 
 -- | Checks that span entries.
-checkCatalog :: Catalog -> [Problem]
-checkCatalog cat = duplicateNames <> unknownCategories <> unknownRequires
+checkEntries :: Outline -> [Problem]
+checkEntries outline = duplicateNames <> unknownCategories <> unknownRequires
   where
-    components = catalogComponents cat
-    names = Set.fromList (map (locValue . componentName) components)
-    categories = Set.fromList (map locValue (catalogCategories cat))
+    entries = outlineEntries outline
+    entryNames = mapMaybe entryName entries
+    names = Set.fromList (map locValue entryNames)
 
-    duplicateNames = go Set.empty (map componentName components)
+    duplicateNames = go Set.empty entryNames
       where
         go _ [] = []
         go seen (n : rest)
@@ -52,39 +56,42 @@ checkCatalog cat = duplicateNames <> unknownCategories <> unknownRequires
               at n ("duplicate component name " <> quoted (locValue n)) : go seen rest
           | otherwise = go (Set.insert (locValue n) seen) rest
 
-    unknownCategories =
-      [ at c ("unknown category " <> quoted (locValue c) <> ", not listed in categories")
-      | c <- map componentCategory components
-      , locValue c `Set.notMember` categories
-      ]
+    unknownCategories = case outlineCategories outline of
+      Nothing -> []
+      Just known ->
+        [ at c ("unknown category " <> quoted (locValue c) <> ", not listed in categories")
+        | c <- mapMaybe entryCategory entries
+        , locValue c `notElem` known
+        ]
 
     unknownRequires =
       [ at r ("requires " <> quoted (locValue r) <> ", which is not in this catalog")
-      | r <- concatMap componentRequires components
+      | r <- concatMap entryRequires entries
       , locValue r `Set.notMember` names
       ]
 
 -- | Checks that read the disk: each stored entry's path.
-checkFiles :: FilePath -> Catalog -> IO [Problem]
-checkFiles dir cat = concat <$> traverse check (catalogComponents cat)
+checkFiles :: FilePath -> Outline -> IO [Problem]
+checkFiles dir outline = concat <$> traverse check (outlineEntries outline)
   where
-    check c = case componentAvailability c of
-      Stored {storedPath = path}
+    check e = case entryPath e of
+      Nothing -> pure []
+      Just path
         | escapes (locValue path) ->
-            pure [at path ("path " <> quoted (Text.pack (locValue path)) <> " must stay inside the catalog directory")]
+            pure [at path ("path " <> shown path <> " must stay inside the catalog directory")]
         | otherwise -> do
             let target = dir </> locValue path
             exists <- doesDirectoryExist target
             hasLicense <- doesFileExist (target </> "LICENSE")
             pure $
               if not exists
-                then [at path ("path " <> quoted (Text.pack (locValue path)) <> " is not a directory in the catalog")]
+                then [at path ("path " <> shown path <> " is not a directory in the catalog")]
                 else
-                  [ at path ("path " <> quoted (Text.pack (locValue path)) <> " has a source but no LICENSE file")
-                  | Just _ <- [componentSource c]
+                  [ at path ("path " <> shown path <> " has a source but no LICENSE file")
+                  | entryHasSource e
                   , not hasLicense
                   ]
-      _ -> pure []
+    shown = quoted . Text.pack . locValue
 
 -- | True when a relative path is absolute or climbs above its start.
 escapes :: FilePath -> Bool

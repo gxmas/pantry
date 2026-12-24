@@ -21,12 +21,18 @@ module Pantry.Catalog
 
     -- * Parsing
   , parseCatalog
+
+    -- * Outline
+  , Outline (..)
+  , EntryOutline (..)
+  , outlineCatalog
   ) where
 
 import Data.ByteString.Lazy qualified as BL
 import Data.Char (isAsciiLower, isDigit, isHexDigit)
 import Data.Foldable (sequenceA_)
 import Data.List (find, isPrefixOf, sortOn)
+import Data.Maybe (isJust, mapMaybe)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -134,6 +140,61 @@ parseCatalog bytes = case Y.decodeNode' Y.failsafeSchemaResolver False False byt
   Right [] -> Left [(Nothing, "catalog.yaml is empty")]
   Right _ -> Left [(Nothing, "catalog.yaml must hold a single YAML document")]
 
+-- | The parts of a catalog that the checks across entries and on disk
+-- need. 'outlineCatalog' reads them from each entry on its own, so
+-- those checks still run when other fields are broken.
+data Outline = Outline
+  { outlineCategories :: Maybe [Text]
+  -- ^ 'Nothing' when @categories@ itself is broken.
+  , outlineEntries :: [EntryOutline]
+  }
+  deriving stock (Eq, Show)
+
+-- | Fields of one entry, each 'Nothing' or empty when missing or broken.
+data EntryOutline = EntryOutline
+  { entryName :: Maybe (Located Text)
+  , entryCategory :: Maybe (Located Text)
+  , entryRequires :: [Located Text]
+  , entryPath :: Maybe (Located FilePath)
+  , entryHasSource :: Bool
+  }
+  deriving stock (Eq, Show)
+
+-- | Read the outline. 'Nothing' when the YAML doesn't parse or the
+-- format isn't 1, since then nothing else can be read safely.
+outlineCatalog :: BL.ByteString -> Maybe Outline
+outlineCatalog bytes = case Y.decodeNode' Y.failsafeSchemaResolver False False bytes of
+  Right [Y.Doc root]
+    | (field "format" root >>= scalarText) == Just "1" ->
+        Just
+          Outline
+            { outlineCategories = map locValue <$> (field "categories" root >>= succeeded . categories "categories")
+            , outlineEntries = map entry (items (field "components" root))
+            }
+  _ -> Nothing
+  where
+    entry node =
+      EntryOutline
+        { entryName = get "name" (located text)
+        , entryCategory = get "category" (located text)
+        , entryRequires = mapMaybe (succeeded . located text "requires") (items (field "requires" node))
+        , entryPath = get "path" (located (\k n -> Text.unpack <$> text k n))
+        , entryHasSource = isJust (field "source" node)
+        }
+      where
+        get key decode = field key node >>= succeeded . decode key
+    succeeded = either (const Nothing) Just . runDecode
+    items = \case
+      Just (Y.Sequence _ _ xs) -> xs
+      _ -> []
+
+-- | A field of a mapping node, if the node is a mapping and has it.
+field :: Text -> Node -> Maybe Node
+field key = \case
+  Y.Mapping _ _ m -> lookup key [(t, v) | (k, v) <- Map.toList m, Just t <- [scalarText k]]
+  Y.Anchor _ _ n -> field key n
+  _ -> Nothing
+
 -- | The mapping key that starts at this position.
 keyAt :: BL.ByteString -> Y.Pos -> Text
 keyAt bytes pos =
@@ -189,7 +250,12 @@ withFields what allowed node decode = case node of
         keyed (k, v) = [(t, nodePos k, v) | Just t <- [scalarText k]]
         badKeys = [problem (nodePos k) (what <> " keys must be strings") | (k, _) <- Map.toList m, scalarText k == Nothing]
         unknown = [problem kp ("unknown field " <> quoted k) | (k, kp, _) <- entries, k `notElem` allowed]
-     in decode (Fields (toPos p) entries) <* sequenceA_ (badKeys <> unknown)
+        -- A nested block mapping starts at its line's first column, so
+        -- point at its first key instead.
+        start = case entries of
+          (_, kp, _) : _ -> kp
+          [] -> toPos p
+     in decode (Fields start entries) <* sequenceA_ (badKeys <> unknown)
   _ -> problem (nodePos node) (what <> " must be a mapping")
 
 lookupField :: Text -> Fields -> Maybe Node
