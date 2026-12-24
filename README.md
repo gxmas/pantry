@@ -98,7 +98,17 @@ Pantry shows what will run and which catalog commit it came from.
 - CI builds binaries for macOS (arm64, x86_64) and Linux (x86_64, static
   with musl) and attaches them to each tagged release.
 - A Homebrew tap installs those binaries.
-- Haskell users can also build from source with `cabal` or `stack`.
+- Haskell users can also build from source with `cabal`.
+
+## Development
+
+Needs GHC 9.10.3 and cabal 3.14 or later, for example through `ghcup`.
+
+```sh
+cabal build
+cabal test
+cabal run pantry -- --help
+```
 
 ## First version
 

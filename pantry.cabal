@@ -1,0 +1,61 @@
+cabal-version:   3.8
+name:            pantry
+version:         0.1.0.0
+synopsis:        Install components from catalogs you choose
+description:
+  Pantry installs skills, agents, hooks, scripts, libraries, and CLIs
+  from catalogs you choose, from any source.
+
+homepage:        https://github.com/gxmas/pantry
+bug-reports:     https://github.com/gxmas/pantry/issues
+license:         MIT
+license-file:    LICENSE
+author:          Geoffrey Noel
+maintainer:      noel.geoff@gmail.com
+category:        Development
+build-type:      Simple
+tested-with:     GHC ==9.10.3
+extra-doc-files:
+  README.md
+  docs/catalog-format.md
+
+source-repository head
+  type:     git
+  location: https://github.com/gxmas/pantry.git
+
+common shared
+  default-language: GHC2021
+  ghc-options:
+    -Wall -Wcompat -Widentities -Wincomplete-record-updates
+    -Wincomplete-uni-patterns -Wmissing-deriving-strategies
+    -Wredundant-constraints -Wunused-packages
+
+  build-depends:    base ^>=4.20
+
+library
+  import:          shared
+  hs-source-dirs:  src
+  exposed-modules: Pantry.Cli
+  other-modules:   Paths_pantry
+  autogen-modules: Paths_pantry
+  build-depends:   optparse-applicative ^>=0.19
+
+executable pantry
+  import:         shared
+  hs-source-dirs: app
+  main-is:        Main.hs
+  build-depends:  pantry
+  ghc-options:    -threaded -rtsopts
+
+test-suite spec
+  import:             shared
+  type:               exitcode-stdio-1.0
+  hs-source-dirs:     test
+  main-is:            Spec.hs
+  other-modules:      Pantry.CliSpec
+  build-depends:
+    , hspec                 ^>=2.11
+    , optparse-applicative
+    , pantry
+
+  build-tool-depends: hspec-discover:hspec-discover
