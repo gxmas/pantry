@@ -15,6 +15,8 @@ import Pantry.Validate (validateDir)
 import System.Directory
   ( createDirectory
   , createDirectoryIfMissing
+  , createDirectoryLink
+  , createFileLink
   , getTemporaryDirectory
   , removeFile
   , removePathForcibly
@@ -87,6 +89,7 @@ topLevelCases =
   , ("components-not-a-list", [Want 6 13 ["components"]])
   , ("root-not-a-mapping", [Want 1 1 []])
   , ("comments-shift-positions", [Want 12 11 ["type", "widget"]])
+  , ("duplicate-quoted-category", [Want 6 3 ["explanation"]])
   ]
 
 entryCases :: [Case]
@@ -108,6 +111,7 @@ entryCases =
   , ("unknown-entry-field", [Want 13 5 ["license"]])
   , ("duplicate-name", [Want 13 11 ["alpha"]])
   , ("requires-unknown-entry", [Want 13 16 ["requires", "ghost"]])
+  , ("duplicate-quoted-key", [Want 13 5 ["name"]])
   ]
 
 statusCases :: [Case]
@@ -144,6 +148,26 @@ sourceCases =
   , ("source-invalid-license", [Want 15 16 ["license", "NOT-A-LICENSE-1.0"]])
   , ("unknown-source-field", [Want 19 7 ["url"]])
   ]
+
+-- | A one-entry catalog whose stored entry has the given path, on line 10.
+storedCatalog :: FilePath -> String
+storedCatalog path =
+  unlines
+    [ "format: 1"
+    , "name: test"
+    , "categories:"
+    , "  explanation: Help you understand things."
+    , "  workflow: Run long work."
+    , "components:"
+    , "  - name: alpha"
+    , "    type: skill"
+    , "    category: explanation"
+    , "    path: " <> path
+    , "    status: ready"
+    , "    works_with: [claude-code]"
+    , "    invocation: manual"
+    , "    description: Does alpha things."
+    ]
 
 -- | Run an action with a fresh empty directory, removed afterwards.
 withScratchDir :: (FilePath -> IO a) -> IO a
@@ -223,6 +247,38 @@ spec = do
             , "    description: Does alpha things."
             ]
         checkDir catalog [Want 10 11 ["path", Text.pack component]]
+    it "rejects a path that is a symlink to a directory outside the catalog" $
+      withScratchDir $ \scratch -> do
+        let catalog = scratch </> "catalog"
+            outside = scratch </> "outside"
+        createDirectoryIfMissing True (catalog </> "components")
+        createDirectoryIfMissing True outside
+        writeFile (outside </> "LICENSE") "MIT\n"
+        createDirectoryLink outside (catalog </> "components" </> "alpha")
+        writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
+        checkDir catalog [Want 10 11 ["path", "components/alpha"]]
+
+    it "rejects a component holding a symlink to a file outside the catalog" $
+      withScratchDir $ \scratch -> do
+        let catalog = scratch </> "catalog"
+            component = catalog </> "components" </> "alpha"
+        createDirectoryIfMissing True (component </> "sub")
+        writeFile (component </> "LICENSE") "MIT\n"
+        writeFile (scratch </> "secret") "secret\n"
+        createFileLink (scratch </> "secret") (component </> "sub" </> "SKILL.md")
+        writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
+        checkDir catalog [Want 10 11 ["path", "sub/SKILL.md"]]
+
+    it "accepts a symlink that stays inside the catalog" $
+      withScratchDir $ \scratch -> do
+        let catalog = scratch </> "catalog"
+            component = catalog </> "components" </> "alpha"
+        createDirectoryIfMissing True component
+        writeFile (catalog </> "shared.md") "shared\n"
+        writeFile (component </> "LICENSE") "MIT\n"
+        createFileLink (".." </> ".." </> "shared.md") (component </> "SKILL.md")
+        writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
+        validateDir catalog `shouldReturn` []
   describe "includes" $ mapM_ checkFixture includesCases
   describe "source" $ mapM_ checkFixture sourceCases
 

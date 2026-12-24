@@ -5,14 +5,14 @@ module Pantry.Validate
 
 import Control.Exception (IOException, try)
 import Data.ByteString.Lazy qualified as BL
-import Data.List (sortOn)
+import Data.List (isPrefixOf, sortOn)
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
 import Pantry.Diagnostic (Diagnostic (..), Pos)
-import System.Directory (doesDirectoryExist, doesFileExist)
+import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
 import System.FilePath (isAbsolute, splitDirectories, (</>))
 
 -- | Read @catalog.yaml@ in the given directory and return every problem
@@ -72,22 +72,58 @@ checkEntries outline = duplicateNames <> unknownCategories <> unknownRequires
 
 -- | Checks that read the disk: each stored entry's path.
 checkFiles :: FilePath -> Outline -> IO [Problem]
-checkFiles dir outline = concat <$> traverse check (outlineEntries outline)
+checkFiles dir outline = do
+  root <- canonicalizePath dir
+  concat <$> traverse (check root) (outlineEntries outline)
   where
-    check e = case entryPath e of
+    check root e = case entryPath e of
       Nothing -> pure []
       Just path
-        | escapes (locValue path) ->
-            pure [at path ("path " <> shown path <> " must stay inside the catalog directory")]
+        | escapes (locValue path) -> pure [at path (shown path <> " must stay inside the catalog directory")]
         | otherwise -> do
             let target = dir </> locValue path
             exists <- doesDirectoryExist target
-            hasLicense <- doesFileExist (target </> "LICENSE")
-            pure $
-              if not exists
-                then [at path ("path " <> shown path <> " is not a directory in the catalog")]
-                else [at path ("path " <> shown path <> " has no LICENSE file") | not hasLicense]
-    shown = quoted . Text.pack . locValue
+            if not exists
+              then pure [at path (shown path <> " is not a directory in the catalog")]
+              else do
+                inside <- isInside root target
+                if not inside
+                  then pure [at path (shown path <> " is a symlink that leads outside the catalog directory")]
+                  else do
+                    outward <- outwardLinks root target
+                    hasLicense <- doesFileExist (target </> "LICENSE")
+                    pure $
+                      [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink that leads outside the catalog directory")
+                      | link <- outward
+                      ]
+                        <> [at path (shown path <> " has no LICENSE file") | not hasLicense]
+    shown p = "path " <> quoted (Text.pack (locValue p))
+
+-- | True when the path, with symlinks resolved, is the root or under it.
+-- The root must already be canonical.
+isInside :: FilePath -> FilePath -> IO Bool
+isInside root path = do
+  real <- canonicalizePath path
+  pure (splitDirectories root `isPrefixOf` splitDirectories real)
+
+-- | Symlinks under a directory whose targets resolve outside the root,
+-- relative to that directory. Doesn't descend into symlinked directories.
+outwardLinks :: FilePath -> FilePath -> IO [FilePath]
+outwardLinks root top = go ""
+  where
+    go rel = do
+      names <- listDirectory (top </> rel)
+      concat <$> traverse (visit . (rel </>)) names
+    visit rel = do
+      let full = top </> rel
+      link <- pathIsSymbolicLink full
+      if link
+        then do
+          inside <- isInside root full
+          pure [rel | not inside]
+        else do
+          isDir <- doesDirectoryExist full
+          if isDir then go rel else pure []
 
 -- | True when a relative path is absolute or climbs above its start.
 escapes :: FilePath -> Bool

@@ -190,7 +190,7 @@ outlineCatalog bytes = case Y.decodeNode' Y.failsafeSchemaResolver False False b
 -- | A field of a mapping node, if the node is a mapping and has it.
 field :: Text -> Node -> Maybe Node
 field key = \case
-  Y.Mapping _ _ m -> lookup key [(t, v) | (k, v) <- Map.toList m, Just t <- [scalarText k]]
+  Y.Mapping _ _ m -> lookup key [(t, v) | (k, v) <- sortOn (nodePos . fst) (Map.toList m), Just t <- [scalarText k]]
   Y.Anchor _ _ n -> field key n
   _ -> Nothing
 
@@ -249,13 +249,25 @@ withFields what allowed node decode = case node of
         keyed (k, v) = [(t, nodePos k, v) | Just t <- [scalarText k]]
         badKeys = [problem (nodePos k) (what <> " keys must be strings") | (k, _) <- Map.toList m, scalarText k == Nothing]
         unknown = [problem kp ("unknown field " <> quoted k) | (k, kp, _) <- entries, k `notElem` allowed]
+        repeated = repeatedKeys [(k, kp) | (k, kp, _) <- entries]
         -- A nested block mapping starts at its line's first column, so
         -- point at its first key instead.
         start = case entries of
           (_, kp, _) : _ -> kp
           [] -> toPos p
-     in decode (Fields start entries) <* sequenceA_ (badKeys <> unknown)
+     in decode (Fields start entries) <* sequenceA_ (badKeys <> unknown <> repeated)
   _ -> problem (nodePos node) (what <> " must be a mapping")
+
+-- | Problems for keys that repeat an earlier key, given keys in file
+-- order. HsYAML catches most repeats, but not a plain key repeated as a
+-- quoted one (@name@ and @"name"@), which the failsafe schema keeps apart.
+repeatedKeys :: [(Text, Pos)] -> [Decode ()]
+repeatedKeys = go []
+  where
+    go _ [] = []
+    go seen ((k, kp) : rest)
+      | k `elem` seen = problem kp ("duplicate key " <> quoted k) : go seen rest
+      | otherwise = go (k : seen) rest
 
 lookupField :: Text -> Fields -> Maybe Node
 lookupField key (Fields _ fs) = (\(_, _, v) -> v) <$> find (\(k, _, _) -> k == key) fs
@@ -326,7 +338,10 @@ format key node = text key node `andThen` \t ->
 
 categories :: Text -> Node -> Decode [Located Text]
 categories key = \case
-  Y.Mapping _ _ m -> traverse category (sortOn (nodePos . fst) (Map.toList m))
+  Y.Mapping _ _ m ->
+    let entries = sortOn (nodePos . fst) (Map.toList m)
+     in traverse category entries
+          <* sequenceA_ (repeatedKeys [(t, nodePos k) | (k, _) <- entries, Just t <- [scalarText k]])
   node -> problem (nodePos node) (quoted key <> " must be a mapping")
   where
     category (k, v) = located text "category" k <* text "category description" v
