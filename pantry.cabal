@@ -48,6 +48,7 @@ library
     Pantry.Diagnostic
     Pantry.Spdx
     Pantry.Validate
+    Pantry.Yaml
 
   other-modules:
     Pantry.Spdx.Data

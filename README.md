@@ -81,10 +81,14 @@ default:
 
 Pantry's own files follow the XDG base directories:
 
-- `$XDG_CONFIG_HOME/pantry/`: settings, subscriptions, and the table of
-  install folders per tool and type.
-- `$XDG_STATE_HOME/pantry/`: the install record.
+- `$XDG_CONFIG_HOME/pantry/`: settings, the subscriptions file, and the
+  table of install folders per tool and type.
+- `$XDG_STATE_HOME/pantry/`: the commit fetched for each catalog, and the
+  install record.
 - `$XDG_CACHE_HOME/pantry/`: fetched catalogs and upstream checkouts.
+
+[docs/subscriptions.md](docs/subscriptions.md) describes the subscriptions
+file and when Pantry goes online.
 
 ## Trust
 
