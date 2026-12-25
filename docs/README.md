@@ -6,7 +6,7 @@ why Pantry works the way it does.
 
 ## Tutorial
 
-- [Getting started](getting-started.md): build Pantry, write a catalog,
+- [Getting started](getting-started.md): install Pantry, write a catalog,
   let `pantry validate` find a mistake in it, follow the catalog, and
   install a skill from it.
 

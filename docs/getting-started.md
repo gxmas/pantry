@@ -1,34 +1,27 @@
 # Getting started: write a catalog and install from it
 
-In this tutorial you build Pantry from source, write a catalog with one
-skill in it, and let `pantry validate` find a mistake in it. Then you
-fetch the default catalog, follow your own, browse the entries of both,
-and install your skill into Claude Code. It takes about fifteen minutes,
-most of it the first build.
+In this tutorial you install Pantry, write a catalog with one skill in
+it, and let `pantry validate` find a mistake in it. Then you fetch the
+default catalog, follow your own, browse the entries of both, and install
+your skill into Claude Code. It takes about ten minutes.
 
-You need GHC 9.10.3, cabal 3.14 or later, and git. `ghcup` installs the
-first two.
+You need git and Claude Code. On macOS, you also need
+[Homebrew](https://brew.sh).
 
-## Build Pantry
+## Install Pantry
 
-1. Clone the repository and build it:
-
-   ```sh
-   git clone https://github.com/gxmas/pantry.git
-   cd pantry
-   cabal build
-   ```
-
-   The first build downloads and compiles the dependencies. Later builds
-   take seconds.
-
-2. Make a `pantry` command for this shell session:
+1. Install Pantry with Homebrew:
 
    ```sh
-   alias pantry="$(cabal list-bin pantry)"
+   brew install gxmas/pantry/pantry
    ```
 
-3. Check that it runs:
+   On Linux without Homebrew, download
+   `pantry-0.1.0-x86_64-linux.tar.gz` from the
+   [latest release](https://github.com/gxmas/pantry/releases/latest),
+   unpack it, and put `pantry` on your PATH.
+
+2. Check that it runs:
 
    ```sh
    pantry --version
@@ -44,10 +37,10 @@ first two.
 
 A catalog is a directory with a `catalog.yaml` in it.
 
-1. Go back to the directory above `pantry` and create a catalog directory:
+1. Go to your home directory and create a catalog directory:
 
    ```sh
-   cd ..
+   cd ~
    mkdir my-catalog
    ```
 
@@ -149,10 +142,10 @@ default catalog.
    fetched:
 
    ```
-   official: updated to cec9076
+   official: updated to 5ac8ead
    ```
 
-   You likely see a newer commit than the `cec9076` in this tutorial.
+   You likely see a newer commit than the `5ac8ead` in this tutorial.
 
 3. Follow the catalog you wrote:
 
@@ -177,7 +170,7 @@ default catalog.
 
    ```
    mine      /home/you/my-catalog
-   official  https://github.com/gxmas/pantry-catalog (main) at cec9076
+   official  https://github.com/gxmas/pantry-catalog (main) at 5ac8ead
    ```
 
 ## Browse the entries

@@ -45,7 +45,7 @@ It installs only skills so far. See the [roadmap](#roadmap).
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): build Pantry, write a
+- [Getting started](docs/getting-started.md): install Pantry, write a
   catalog, follow it, and install from it.
 - [Write a catalog](docs/write-a-catalog.md)
 - [Manage your catalogs](docs/manage-catalogs.md)
