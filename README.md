@@ -69,6 +69,8 @@ The first version, in order:
 5. `pantry install` and `uninstall` for skills in Claude Code and Codex,
    with a record of what was installed. Done.
 6. `pantry site`, which builds a browse page for a catalog. Done.
+7. `pantry status` and `pantry upgrade`, which find and install newer
+   versions of installed skills. Done.
 
 After that: hooks and agents, and commands for catalog maintainers: `pantry vendor`, `pantry drift`, and `pantry watch`.
 
