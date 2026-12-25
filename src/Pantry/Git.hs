@@ -1,0 +1,60 @@
+-- | The few git commands Pantry runs, through the @git@ program.
+module Pantry.Git
+  ( GitError (..)
+  , clone
+  , fetch
+  , checkout
+  , revParse
+  ) where
+
+import Control.Exception (IOException, try)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..))
+import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
+
+data GitError
+  = -- | @git@ couldn't be started.
+    GitNotFound
+  | -- | git exited with an error. Holds what it printed.
+    GitError Text
+  deriving stock (Eq, Show)
+
+-- | Clone the latest commit of a branch or tag, or of the default branch,
+-- into a new directory.
+clone :: Text -> Maybe Text -> FilePath -> IO (Either GitError ())
+clone url ref dest =
+  const () <$$> git (["clone", "--quiet", "--depth", "1"] <> maybe [] (\r -> ["--branch", Text.unpack r]) ref <> ["--", Text.unpack url, dest])
+
+-- | Fetch the latest commit of a branch or tag, or of the remote's default
+-- branch, from this URL. Returns the fetched commit.
+fetch :: FilePath -> Text -> Maybe Text -> IO (Either GitError Text)
+fetch dir url ref = do
+  r <- git ["-C", dir, "fetch", "--quiet", "--depth", "1", "--", Text.unpack url, maybe "HEAD" Text.unpack ref]
+  either (pure . Left) (const (revParse dir "FETCH_HEAD")) r
+
+-- | Check out a commit, detached.
+checkout :: FilePath -> Text -> IO (Either GitError ())
+checkout dir commit = const () <$$> git ["-C", dir, "checkout", "--quiet", "--detach", Text.unpack commit]
+
+-- | The full commit hash a name points at.
+revParse :: FilePath -> Text -> IO (Either GitError Text)
+revParse dir name = Text.strip <$$> git ["-C", dir, "rev-parse", "--verify", "--quiet", Text.unpack name <> "^{commit}"]
+
+git :: [String] -> IO (Either GitError Text)
+git args = do
+  env <- getEnvironment
+  -- Never stop to ask for a password, and ignore the user's settings that
+  -- could change the output.
+  let env' = ("GIT_TERMINAL_PROMPT", "0") : ("LC_ALL", "C") : filter ((`notElem` ["GIT_TERMINAL_PROMPT", "LC_ALL", "GIT_DIR", "GIT_WORK_TREE"]) . fst) env
+  result <- try (readCreateProcessWithExitCode (proc "git" args) {env = Just env'} "")
+  pure $ case result of
+    Left (_ :: IOException) -> Left GitNotFound
+    Right (ExitSuccess, out, _) -> Right (Text.pack out)
+    Right (ExitFailure _, out, err) ->
+      Left (GitError (Text.strip (Text.pack (if null err then out else err))))
+
+(<$$>) :: (Functor f, Functor g) => (a -> b) -> f (g a) -> f (g b)
+(<$$>) = fmap . fmap
+infixl 4 <$$>

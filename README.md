@@ -33,7 +33,7 @@ The first version, in order:
 1. `pantry validate`. Done.
 2. `pantry catalog list`. Done.
 3. `pantry catalog add`, `remove`, and `update`, which fetch catalogs with
-   git.
+   git. Done.
 4. `pantry list` and `pantry show <name>`, across all your catalogs.
 5. `pantry install` and `uninstall` for skills in Claude Code and Codex,
    with a record of what was installed.

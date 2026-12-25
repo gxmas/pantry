@@ -74,9 +74,11 @@ per line, sorted by name:
 NAME  LOCATION
 ```
 
-- `LOCATION` is the URL followed by the ref in parentheses, such as
-  `https://github.com/gxmas/pantry-catalog (main)`, or the absolute path
-  of a local catalog.
+- For a catalog with a `url`, `LOCATION` is the URL, the ref in
+  parentheses when there is one, and `at COMMIT` with the first 7
+  characters of the fetched commit, or `not fetched`. For example:
+  `https://github.com/gxmas/pantry-catalog (main) at cec9076`.
+- For a catalog with a `path`, `LOCATION` is the absolute path.
 - The names are padded to the same width.
 
 When the subscriptions file doesn't exist, the command creates it with
@@ -89,11 +91,119 @@ the `official` catalog first. Doesn't use the network.
 | 0 | The catalogs were listed. |
 | 1 | The subscriptions file has problems, printed in the same form as `pantry validate`. |
 
+## `pantry catalog add`
+
+```
+pantry catalog add LOCATION [--name NAME] [--ref REF]
+```
+
+Checks a catalog and adds it to the [subscriptions file](subscriptions.md).
+[Adding](subscriptions.md#adding) gives the steps and how the name is
+picked.
+
+| Argument or option | Meaning |
+|---|---|
+| `LOCATION` | A git URL, such as `https://github.com/owner/repo` or `file:///absolute/path`, or a catalog directory. Anything containing `://` is a URL. |
+| `--name NAME` | The name to give the catalog. Lowercase letters, digits, and hyphens. |
+| `--ref REF` | The branch or tag to follow. Only with a URL. |
+
+For a URL, Pantry clones the repository with `git`, which must be
+installed.
+
+### Output
+
+On success, one line on standard output:
+
+```
+added NAME: LOCATION
+```
+
+`LOCATION` has the same form as in `pantry catalog list`.
+
+On failure, Pantry changes nothing and prints one of these on standard
+error:
+
+- `error: the catalog has problems, so Pantry didn't add it:`, followed
+  by the problems in the same form as `pantry validate`. For a URL, each
+  problem names the file under the URL.
+- `error: a catalog named "NAME" already exists; choose another name with --name`
+- `error: "NAME" isn't a valid catalog name; use lowercase letters, digits, and hyphens, and choose one with --name`
+- `error: not a full URL: ...` or `error: --ref isn't allowed with a directory`
+- `error: git failed: MESSAGE`, with what git printed.
+- `error: git isn't installed; Pantry needs it to fetch catalogs`
+- The subscriptions file's problems, in the same form as `pantry validate`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The catalog was added. |
+| 1 | Nothing was added. |
+
+## `pantry catalog remove`
+
+```
+pantry catalog remove NAME
+```
+
+Removes the catalog from the subscriptions file, the state file, and the
+cache. [Removing](subscriptions.md#removing) gives the details. Doesn't
+use the network.
+
+On success, prints `removed NAME`. When no catalog has that name, prints
+`error: no catalog named "NAME"; see pantry catalog list` on standard
+error.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The catalog was removed. |
+| 1 | Nothing was removed. |
+
+## `pantry catalog update`
+
+```
+pantry catalog update [NAME...]
+```
+
+Fetches the latest commit of each named catalog, or of every catalog
+when no name is given, and checks it.
+[Updating](subscriptions.md#updating) gives the details. When a name is
+unknown, Pantry fetches nothing and prints
+`error: no catalog named "NAME"; see pantry catalog list` on standard
+error.
+
+### Output
+
+One line per catalog on standard output, sorted by name. `OLD` and `NEW`
+are the first 7 characters of a commit.
+
+| Line | Meaning |
+|---|---|
+| `NAME: updated OLD -> NEW` | The catalog moved to a new commit. |
+| `NAME: updated to NEW` | The first fetch of this catalog. |
+| `NAME: up to date at OLD` | No new commit. |
+| `NAME: kept OLD; the latest commit has problems:` | The latest commit failed the checks. Pantry kept `OLD`. The problems follow, one per line. |
+| `NAME: not updated; the latest commit has problems:` | The same, for a catalog never fetched before. |
+| `NAME: a local directory, nothing to fetch` | The catalog has a `path`. |
+| `NAME: git failed: MESSAGE` | The fetch failed. |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Every catalog was updated, up to date, or local. |
+| 1 | At least one catalog was kept back or failed, or a name was unknown. |
+
 ## Files
 
 | Path | Used by | Access |
 |---|---|---|
 | `DIR/catalog.yaml` | `validate` | read |
-| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | `catalog list` | read, created on first run |
+| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | `catalog` commands | read, created on first run; written by `add` and `remove` |
+| `$XDG_STATE_HOME/pantry/catalogs.yaml` | `catalog` commands | read by `list`; written by `add`, `remove`, and `update` |
+| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | `catalog add`, `remove`, and `update` | one git clone per catalog with a `url` |
 
-When `XDG_CONFIG_HOME` isn't set, Pantry uses `~/.config`.
+When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
+Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.

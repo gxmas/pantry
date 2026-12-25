@@ -122,7 +122,7 @@ file, and the fetched copies go in a cache. You can copy or sync the
 subscriptions file between machines, and Pantry rebuilds everything else
 from it.
 
-Only `pantry catalog add` and `pantry catalog update` will go online.
+Only `pantry catalog add` and `pantry catalog update` go online.
 Everything else reads the recorded commit, so it works offline and gives
 the same answer until the next update, the way `apt update` separates
 fetching from installing.

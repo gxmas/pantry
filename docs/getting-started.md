@@ -131,8 +131,24 @@ A catalog is a directory with a `catalog.yaml` in it.
    the default catalog in it, and lists it:
 
    ```
-   official  https://github.com/gxmas/pantry-catalog (main)
+   official  https://github.com/gxmas/pantry-catalog (main) not fetched
    ```
+
+1. Fetch the catalogs:
+
+   ```sh
+   pantry catalog update
+   ```
+
+   Pantry clones the default catalog, checks it, and prints the commit it
+   fetched:
+
+   ```
+   official: updated to cec9076
+   ```
+
+   The commit you see is likely newer. Run `pantry catalog list` again,
+   and the line ends with `at` and the same commit.
 
 ## Next steps
 

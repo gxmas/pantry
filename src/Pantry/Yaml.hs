@@ -32,6 +32,7 @@ module Pantry.Yaml
   , oneOf
   , satisfying
   , safeName
+  , isSafeName
   , format
   , withFormat
   , url
@@ -200,7 +201,11 @@ satisfying ok rule key node = text key node `andThen` \t ->
 -- | A name safe to use as a folder name: lowercase letters, digits, and
 -- hyphens. Used for the catalog's name and for entry names.
 safeName :: Text -> Node -> Decode Text
-safeName = satisfying (Text.all (\c -> isAsciiLower c || isDigit c || c == '-')) "must use only lowercase letters, digits, and hyphens"
+safeName = satisfying isSafeName "must use only lowercase letters, digits, and hyphens"
+
+-- | Lowercase letters, digits, and hyphens, and not empty.
+isSafeName :: Text -> Bool
+isSafeName t = not (Text.null t) && Text.all (\c -> isAsciiLower c || isDigit c || c == '-') t
 
 format :: Text -> Node -> Decode ()
 format key node = text key node `andThen` \t ->
@@ -231,11 +236,16 @@ gitUrl = satisfying isGitUrl "must be a full URL such as https://github.com/owne
 -- | True for a full URL with a scheme and a host, or a @file:///@ URL
 -- with a path.
 isGitUrl :: Text -> Bool
-isGitUrl t = isUrl t || maybe False (not . Text.null) (Text.stripPrefix "file:///" t)
+isGitUrl t = isUrl t || (noSpace t && maybe False (not . Text.null) (Text.stripPrefix "file:///" t))
+
+-- | No whitespace or control characters anywhere.
+noSpace :: Text -> Bool
+noSpace = Text.all (\c -> c > ' ' && c /= '\DEL')
 
 isUrl :: Text -> Bool
 isUrl t = case Text.breakOn "://" t of
   (scheme, rest) ->
-    not (Text.null scheme)
+    noSpace t
+      && not (Text.null scheme)
       && Text.all (\c -> isAsciiLower c || isDigit c || c `elem` ("+.-" :: String)) scheme
       && not (Text.null (Text.takeWhile (/= '/') (Text.drop 3 rest)))

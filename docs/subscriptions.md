@@ -36,8 +36,8 @@ catalogs:
 - Each catalog has exactly one of:
   - `url`: a git repository, as a full URL with scheme and host, e.g.
     `https://github.com/gxmas/pantry-catalog`. The one URL without a host
-    is a local repository, written `file:///absolute/path`. Pantry fetches
-    the repository with git.
+    is a local repository, written `file:///absolute/path`. A URL can't
+    contain spaces. Pantry fetches the repository with git.
     `ref` is optional: the branch or tag to follow. Without it, Pantry
     follows the repository's default branch.
   - `path`: a catalog directory on this machine, absolute or starting with

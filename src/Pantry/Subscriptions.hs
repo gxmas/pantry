@@ -5,7 +5,13 @@ module Pantry.Subscriptions
   , Location (..)
   , defaultSubscriptions
   , readSubscriptions
+  , parseSubscriptions
   , subscriptionsFile
+
+    -- * Editing the file
+  , renderSubscriptionsFile
+  , appendSubscription
+  , deleteSubscription
   ) where
 
 import Data.Bifunctor (first)
@@ -65,20 +71,127 @@ readSubscriptions path = do
     else do
       bytes <- BL.readFile path
       home <- getHomeDirectory
-      let toDiagnostics = map (\(pos, message) -> Diagnostic path pos message) . sortOn fst
-      pure . first toDiagnostics . fmap (sortOn subscriptionName) $
-        decodeDocument "catalogs.yaml" bytes >>= runDecode . subscriptions home
+      pure (parseSubscriptions path home bytes)
+
+-- | Parse the contents of a subscriptions file, sorted by name. The first
+-- argument is the file's path, for diagnostics. The second is the home
+-- directory, for expanding @~/@.
+parseSubscriptions :: FilePath -> FilePath -> BL.ByteString -> Either [Diagnostic] [Subscription]
+parseSubscriptions path home bytes =
+  first toDiagnostics . fmap (sortOn subscriptionName) $
+    decodeDocument "catalogs.yaml" bytes >>= runDecode . subscriptions home
+  where
+    toDiagnostics = map (\(pos, message) -> Diagnostic path pos message) . sortOn fst
 
 -- | The text written on first run. Reads back as 'defaultSubscriptions'.
 defaultFile :: Text
-defaultFile =
-  Text.unlines
-    [ "format: 1"
-    , "catalogs:"
-    , "  official:"
-    , "    url: https://github.com/gxmas/pantry-catalog"
-    , "    ref: main"
-    ]
+defaultFile = renderSubscriptionsFile defaultSubscriptions
+
+-- | A whole subscriptions file holding these catalogs, with
+-- @catalogs: {}@ when there are none.
+renderSubscriptionsFile :: [Subscription] -> Text
+renderSubscriptionsFile [] = "format: 1\ncatalogs: {}\n"
+renderSubscriptionsFile subs =
+  Text.unlines ("format: 1" : "catalogs:" : concatMap (renderBlock 2 2) subs)
+
+-- | The lines for one catalog, with the catalog name indented by the first
+-- number and its fields by the first plus the second.
+renderBlock :: Int -> Int -> Subscription -> [Text]
+renderBlock indent step (Subscription name loc) =
+  (pad indent <> scalar name <> ":") : map ((pad (indent + step) <>) . pair) fields
+  where
+    pad n = Text.replicate n " "
+    pair (k, v) = k <> ": " <> scalar v
+    fields = case loc of
+      GitUrl u ref -> ("url", u) : [("ref", r) | Just r <- [ref]]
+      LocalPath p -> [("path", Text.pack p)]
+
+-- | A YAML scalar for this text: plain when that reads back the same,
+-- double-quoted otherwise.
+scalar :: Text -> Text
+scalar t
+  | plainSafe = t
+  | otherwise = "\"" <> Text.concatMap escape t <> "\""
+  where
+    plainSafe =
+      not (Text.null t)
+        && Text.all (\c -> c > ' ' && c < '\DEL' && c `notElem` ("\"'#,[]{}&*!|>%@`\\" :: String)) t
+        && not (Text.isPrefixOf "-" t || Text.isPrefixOf "?" t || Text.isPrefixOf ":" t)
+        && not (Text.isSuffixOf ":" t)
+        && not (": " `Text.isInfixOf` t)
+    escape = \case
+      '"' -> "\\\""
+      '\\' -> "\\\\"
+      '\n' -> "\\n"
+      '\t' -> "\\t"
+      c -> Text.singleton c
+
+-- | Add a catalog at the end of the @catalogs@ block, leaving every other
+-- line as it was. 'Nothing' when the file's layout doesn't allow it:
+-- @catalogs@ isn't the last top-level key, or is written in flow style.
+-- The caller checks the result by parsing it.
+appendSubscription :: Subscription -> Text -> Maybe Text
+appendSubscription sub file = do
+  (before, header, body) <- catalogsBlock file
+  let entries = filter (not . ignorable) body
+  indent <- case entries of
+    l : _ -> Just (indentOf l)
+    [] -> Nothing
+  let step = case [indentOf l - indent | l <- entries, indentOf l > indent] of
+        d : _ -> d
+        [] -> 2
+      kept = dropWhileEnd' (Text.null . Text.strip) body
+  pure (Text.unlines (before <> [header] <> kept <> renderBlock indent step sub))
+
+-- | Remove a catalog's lines from the @catalogs@ block, leaving every
+-- other line as it was. 'Nothing' when the layout doesn't allow it or the
+-- catalog isn't found as a block entry. The caller checks the result by
+-- parsing it.
+deleteSubscription :: Text -> Text -> Maybe Text
+deleteSubscription name file = do
+  (before, header, body) <- catalogsBlock file
+  indent <- case filter (not . ignorable) body of
+    l : _ -> Just (indentOf l)
+    [] -> Nothing
+  let isEntry l = not (ignorable l) && indentOf l == indent
+      isTarget l = isEntry l && keyOf l `elem` [name, "\"" <> name <> "\"", "'" <> name <> "'"]
+      (pre, rest) = break isTarget body
+  case rest of
+    [] -> Nothing
+    _ : after ->
+      let (inside, post) = break (\l -> not (Text.null (Text.strip l)) && indentOf l <= indent) after
+          -- Keep blank and comment lines that end the block, so they stay
+          -- with what follows.
+          trailing = reverse (takeWhile ignorable (reverse inside))
+       in pure (Text.unlines (before <> [header] <> pre <> trailing <> post))
+  where
+    keyOf l = Text.strip (fst (Text.breakOn ":" l))
+
+-- | Split the file around @catalogs@: the lines before its key, the key's
+-- line, and the lines after it. 'Nothing' unless @catalogs@ is the last
+-- top-level key and has nothing after its colon but an optional comment.
+catalogsBlock :: Text -> Maybe ([Text], Text, [Text])
+catalogsBlock file = do
+  let ls = Text.lines file
+      topLevel l = not (Text.null l) && not (" " `Text.isPrefixOf` l) && not (ignorable l)
+      (before, rest) = break (\l -> topLevel l && "catalogs:" `Text.isPrefixOf` l) ls
+  header : body <- Just rest
+  let afterColon = Text.strip (Text.drop (Text.length "catalogs:") header)
+  if (Text.null afterColon || "#" `Text.isPrefixOf` afterColon)
+    && not (any topLevel body)
+    && not (any (\l -> "\t" `Text.isPrefixOf` l) body)
+    then Just (before, header, body)
+    else Nothing
+
+-- | A blank line or a comment.
+ignorable :: Text -> Bool
+ignorable l = let s = Text.strip l in Text.null s || "#" `Text.isPrefixOf` s
+
+indentOf :: Text -> Int
+indentOf = Text.length . Text.takeWhile (== ' ')
+
+dropWhileEnd' :: (a -> Bool) -> [a] -> [a]
+dropWhileEnd' p = reverse . dropWhile p . reverse
 
 subscriptions :: FilePath -> Node -> Decode [Subscription]
 subscriptions home root =
