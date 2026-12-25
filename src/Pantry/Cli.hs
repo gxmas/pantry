@@ -15,6 +15,7 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Data.Version (showVersion)
 import Options.Applicative
+import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
 import Pantry.Catalog (Component (..), Located (..), Tool (..))
 import Pantry.Entries
@@ -229,12 +230,15 @@ renderInstallProblem = \case
     NoCatalog c -> renderError (UnknownCatalog c)
     _ -> line ("no entry named \"" <> arg <> "\"; see pantry list")
   IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
-  NotASkill n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills for now")
+  NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills and agents for now")
   DoesntWorkWith n t -> line (n <> " doesn't work with " <> toolText t)
   CantInstallInto t -> line ("Pantry can't install into " <> toolText t <> " yet")
   NoTool n -> line (n <> ": no tool to install into; Pantry found neither Claude Code nor Codex")
   NoSkillMd n -> line (n <> " has no SKILL.md")
   NameMismatch n other -> line (n <> ": SKILL.md is named \"" <> other <> "\", not \"" <> snd (Text.breakOnEnd "/" n) <> "\"")
+  NoAgentFile n f t -> line (n <> " has no " <> Text.pack f <> ", which " <> toolText t <> " needs")
+  BadAgentFile n f t why -> line (n <> ": " <> Text.pack f <> " isn't an agent " <> toolLabel t <> " loads: " <> agentProblemText why)
+  AgentNameMismatch n f other expected -> line (n <> ": " <> Text.pack f <> " is named \"" <> other <> "\", not \"" <> expected <> "\"")
   MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which aren't installed for " <> toolText t)
   NoLicense n up -> line (n <> ": no license file in " <> up <> " or the folders above it")
   FolderNotOurs f -> line (Text.pack f <> " exists and Pantry didn't install it; use --force to replace it")

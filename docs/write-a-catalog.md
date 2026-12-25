@@ -88,6 +88,44 @@ Use a stored entry when you change a component, or write your own.
    - Use `source.note` to say why the copy differs.
    - For a component you wrote, leave out `source`.
 
+### Add an agent
+
+An agent is one file per tool: `agent.md` for Claude Code and
+`agent.toml` for Codex.
+[Agent files](catalog-format.md#agent-files) gives what each must hold.
+
+To keep a copy in the catalog:
+
+1. Put the files in a folder, such as `components/code-reviewer/`, with
+   a `LICENSE` file. Add only the files for the tools you list in
+   `works_with`.
+2. Set `name` in each file to the entry's name.
+3. Add the entry with `type: agent` and `path`, as for a stored skill.
+
+To point at an agent that is one file upstream, set `source.path` to
+that file. A `.md` file needs `works_with: [claude-code]`, and a `.toml`
+file needs `works_with: [codex]`. When the `name` inside the file
+differs from the entry's name, set `source.name` to it:
+
+```yaml
+  - name: code-reviewer
+    type: agent
+    category: review
+    status: ready
+    works_with: [claude-code]
+    invocation: auto
+    description: Reviews your changes for bugs before you commit.
+    source:
+      license: MIT
+      repo: https://github.com/example/agents
+      path: agents/review-bot.md
+      commit: 0123456789abcdef0123456789abcdef01234567
+      name: review-bot
+```
+
+Pantry checks the upstream file when someone installs it, not when you
+run `pantry validate`.
+
 ### List something you plan to add (planned)
 
 Leave out `path`, `status`, and `source.commit`. The entry shows up in the

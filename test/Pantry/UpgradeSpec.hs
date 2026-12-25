@@ -19,7 +19,7 @@ import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Pantry.Catalog (Tool (..))
+import Pantry.Catalog (ComponentType (..), Tool (..))
 import Pantry.Catalogs
 import Pantry.InstallFixtures
 import Pantry.Install
@@ -164,7 +164,7 @@ rows = map Text.stripEnd . Text.lines
 
 inst :: Text -> Text -> Tool -> Installed
 inst entry catalog tool =
-  Installed entry catalog Nothing tool ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing
+  Installed entry catalog Nothing tool ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill
 
 st :: Text -> Text -> Tool -> Update -> [FileChange] -> InstallStatus
 st entry catalog tool = InstallStatus (inst entry catalog tool)
@@ -237,7 +237,7 @@ recordSpec = describe "the install record" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "tidy" "official" (Just commit) Codex "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit)
+        `shouldReturn` [ Installed "tidy" "official" (Just commit) Codex "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill
                        ]
 
 -- ---------------------------------------------------------------------
@@ -556,10 +556,11 @@ statusUnavailableSpec = describe "installStatus when the install can't be made f
             sc
             "official"
             [ ("catalog.yaml", catalogYaml ((stored "restate") {eType = "agent"} : drop 1 simpleEntries))
-            , ("components/restate/agent.md", "agent\n")
+            , ("components/restate/agent.md", "---\nname: restate\ndescription: Restates.\n---\nBody\n")
+            , ("components/restate/agent.toml", "name = \"restate\"\ndescription = \"Restates.\"\ndeveloper_instructions = \"Body\"\n")
             ]
     )
-    NoLongerASkill
+    (NoLongerA Skill)
 
   scenario
     "the entry no longer works with the tool"
@@ -658,7 +659,7 @@ renderStatusSpec = describe "renderStatus" $ do
       , (CatalogHasProblems, "catalog has problems")
       , (EntryRemoved, "entry removed")
       , (NowPlanned, "now planned")
-      , (NoLongerASkill, "no longer a skill")
+      , (NoLongerA Skill, "no longer a skill")
       , (NoLongerWorksWith Codex, "no longer works with codex")
       , (NoLongerWorksWith ClaudeCode, "no longer works with claude-code")
       ]

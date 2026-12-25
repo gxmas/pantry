@@ -60,7 +60,8 @@ optional are required for every entry, whatever its `type`.
   because install would copy what the link points to. It must hold a
   `LICENSE` file. For a
   `skill`, it must also hold a `SKILL.md`. When that file's frontmatter
-  sets `name`, the `name` must equal the entry's `name`.
+  sets `name`, the `name` must equal the entry's `name`. For an `agent`,
+  see [Agent files](#agent-files).
   Together with `source.commit`, it sets how an entry installs:
   - stored: has `path`. Install reads the catalog. Local edits allowed.
   - referenced: no `path`, has `source.commit`. Install fetches upstream
@@ -95,7 +96,9 @@ optional are required for every entry, whatever its `type`.
     host, such as `https://github.com/cursor/plugins`. The scheme must be
     `https`, `http`, `ssh`, `git`, or `file`.
   - `path`: upstream directory, relative to that repo's root. `.` means
-    the root itself. No absolute paths, and no `..`.
+    the root itself. No absolute paths, and no `..`. For a referenced
+    `agent`, it can name one file instead. See
+    [Agent files](#agent-files).
   - `commit`: optional. A full 40-character lowercase commit hash. For
     stored entries, the upstream commit the copy started from. For
     referenced entries, the commit install fetches. Omit for planned.
@@ -118,3 +121,80 @@ optional are required for every entry, whatever its `type`.
     - {type: hook, name: self-review-check}
     - {type: script, name: hook.py}
 ```
+
+## Agent files
+
+An agent is one file per tool, in that tool's format. Pantry installs
+the file unchanged and doesn't convert one format into the other.
+
+| Tool | File | Format |
+|---|---|---|
+| `claude-code` | `agent.md` | Markdown. The frontmatter starts on the first line, between `---` lines, and sets `name` and `description`. The body is the agent's instructions. |
+| `codex` | `agent.toml` | TOML that sets `name`, `description`, and `developer_instructions`, each a string. |
+
+Both tools know the agent by the `name` inside the file, not by the
+file's name.
+
+A stored agent's folder holds `LICENSE` and the files for its
+`works_with`. `pantry validate` checks that:
+
+- `agent.md` is there exactly when `works_with` lists `claude-code`, and
+  `agent.toml` exactly when it lists `codex`.
+- Each file is one its tool loads: it parses, and sets each field the
+  table names.
+- The `name` in each file equals the entry's `name`.
+
+A referenced agent's `source.path` names one of these:
+
+- A folder laid out like a stored agent's, with `agent.md`,
+  `agent.toml`, or both.
+- One file. A path ending in `.md` is a Claude Code agent, so
+  `works_with` must be `[claude-code]`. A path ending in `.toml` is a
+  Codex agent, so `works_with` must be `[codex]`.
+
+Pantry checks a referenced agent's files when it installs them, with the
+same rules, except for the name. The `name` in each file must equal
+`source.name` when the entry sets it, and the entry's `name` otherwise,
+because Pantry can't rename an upstream agent.
+
+## Example: agents
+
+A stored agent for both tools:
+
+```yaml
+- name: code-reviewer
+  type: agent
+  category: review
+  path: components/code-reviewer
+  status: ready
+  works_with: [claude-code, codex]
+  invocation: auto
+  description: Reviews your changes for bugs before you commit.
+```
+
+```
+components/code-reviewer/
+  agent.md
+  agent.toml
+  LICENSE
+```
+
+A referenced agent that is one file upstream, with another name there:
+
+```yaml
+- name: code-reviewer
+  type: agent
+  category: review
+  status: ready
+  works_with: [claude-code]
+  invocation: auto
+  description: Reviews your changes for bugs before you commit.
+  source:
+    license: MIT
+    repo: https://github.com/example/agents
+    path: agents/review-bot.md
+    commit: 0123456789abcdef0123456789abcdef01234567
+    name: review-bot
+```
+
+The agent shows up in Claude Code as `review-bot`.

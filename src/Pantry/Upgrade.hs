@@ -42,7 +42,8 @@ data Unavailable
   | -- | The catalog has no entry with this name.
     EntryRemoved
   | NowPlanned
-  | NoLongerASkill
+  | -- | The entry's @type@ is no longer the install's, which this holds.
+    NoLongerA ComponentType
   | -- | The entry's @works_with@ no longer lists the install's tool.
     NoLongerWorksWith Tool
   deriving stock (Eq, Show)
@@ -111,7 +112,7 @@ unavailableText = \case
   CatalogHasProblems -> "catalog has problems"
   EntryRemoved -> "entry removed"
   NowPlanned -> "now planned"
-  NoLongerASkill -> "no longer a skill"
+  NoLongerA t -> "no longer " <> article t <> " " <> typeText t
   NoLongerWorksWith t -> "no longer works with " <> toolText t
 
 -- | What @pantry upgrade@ was given.
@@ -193,7 +194,7 @@ planUpgrade dirs req =
           else Left allProblems
   where
     planGroup records entries requested (entry, installs) = do
-      let folders = [ToolFolder (installedTool i) (takeDirectory (installedFolder i)) | i <- installs]
+      let folders = [ToolFolder (installedTool i) (takeDirectory (installedFolder i)) (takeDirectory (installedFolder i)) | i <- installs]
           -- Folders were checked against the record before this, so the
           -- install check that refuses changed folders is skipped.
           request = InstallRequest [] Nothing True
@@ -278,6 +279,11 @@ renderUpgradePlan = Text.concat . map (\item -> Text.unlines (planBlock "upgrade
 
 -- Helpers -------------------------------------------------------------------
 
+-- | Returns @an@ before a type that starts with a vowel, such as
+-- @agent@, and @a@ otherwise.
+article :: ComponentType -> Text
+article t = if Text.take 1 (typeText t) `elem` ["a", "e", "i", "o", "u"] then "an" else "a"
+
 -- | Returns every install with its state and its entry, when the catalog
 -- has one, and every entry of every catalog.
 statusesWithEntries :: Dirs -> IO (Either CatalogError ([(InstallStatus, Maybe Entry)], [Entry]))
@@ -318,7 +324,7 @@ statusOne dirs names entries skipped i = do
           e : _ -> available e
     available e
       | Planned <- componentAvailability c = Left NowPlanned
-      | componentType c /= Skill = Left NoLongerASkill
+      | componentType c /= installedType i = Left (NoLongerA (installedType i))
       | installedTool i `notElem` componentWorksWith c = Left (NoLongerWorksWith (installedTool i))
       | otherwise = Right e
       where
@@ -331,7 +337,7 @@ statusOne dirs names entries skipped i = do
         cachedSource dirs entry >>= \case
           Nothing -> pure UpdateUnknown
           Just origin -> do
-            files <- expectedFiles origin
+            files <- expectedFiles origin (installedType i) (installedTool i)
             pure (if files == installedFiles i then UpToDate else UpdateAvailable)
 
 entryKey :: Entry -> (Text, Text)

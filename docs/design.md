@@ -201,6 +201,40 @@ and refuses a skill whose `name` differs. Otherwise `pantry list` would
 show one name and you'd type another. `restate` in the default catalog
 is a stored copy for this reason: upstream calls it `in-your-own-words`.
 
+## How agents install
+
+Claude Code and Codex both have agents, but in different formats.
+Claude Code reads a Markdown file with frontmatter, and Codex reads a
+TOML file. So an agent entry holds one file per tool, `agent.md` and
+`agent.toml`, and Pantry installs each into its own tool. Pantry doesn't
+convert one format into the other. The tools' settings don't map one to
+one, so a converted file would hold guesses, and the installed file
+wouldn't be what the author wrote.
+
+Each agent gets a folder, such as `~/.claude/agents/code-reviewer/`,
+holding the agent file and `LICENSE`. Both tools search their agents
+folder and its subfolders, and read only their own file type: Claude
+Code reads `.md` files and skips those without a `name`, and Codex reads
+`.toml` files. Claude Code's documentation says so. For Codex, its
+source does: `collect_agent_role_files` in
+`codex-rs/agent-roles/src/discovery.rs`. A folder per agent keeps the
+license next to the copy, and lets Pantry record, check, and remove an
+agent the way it does a skill.
+
+Upstream repositories usually keep agents as single files in one shared
+folder. So a referenced agent's `source.path` can name one file, and its
+extension says which tool it's for. Copying the agent into the catalog
+would work too, but someone would have to keep that copy in step with
+upstream by hand.
+
+Both tools skip an agent file they can't load, without an error. An
+agent that installed fine would then never show up. So `pantry validate`
+checks stored agents, and `pantry install` checks referenced ones, the
+way each tool reads them. Both tools know an agent by the `name` inside
+the file. Pantry installs upstream files unchanged and can't rename one,
+so a referenced agent's `name` must equal `source.name`, and the install
+plan shows that name.
+
 ## What install promises
 
 - **Uninstall removes only what install wrote.** The install record keeps
@@ -344,8 +378,10 @@ machine that stopped starting, shows up there before the next release.
 
 - **`requires` across catalogs.** Format 1 only resolves names within the
   same catalog.
-- **Install steps per type.** A skill is a folder. A Claude Code hook also
-  needs an entry in `settings.json`, which uninstall must remove.
+- **Hooks.** A hook is a script plus an entry in a settings file:
+  `~/.claude/settings.json` for Claude Code, which also holds your other
+  settings, and `~/.codex/hooks.json` for Codex. Install must add exactly
+  one entry there, and uninstall must remove exactly that entry.
 - **Project installs.** Both tools also read skills from the project,
   in `.claude/skills` and `.agents/skills`. Pantry installs user-wide only.
 - **Editing the subscriptions file during `catalog add`.** Pantry reads

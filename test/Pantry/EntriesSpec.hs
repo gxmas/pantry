@@ -270,7 +270,7 @@ loadSpec = describe "loadEntries" $ do
 
   it "reads a stored entry of a url catalog" $ withEnv $ \env -> do
     let yaml = catalogDoc [storedEntry "beta" "agent" "workflow" "needs-work" "codex"]
-    (repo, _) <- mkRepo env "stor" [("catalog.yaml", yaml), licenseFile "beta"]
+    (repo, _) <- mkRepo env "stor" [("catalog.yaml", yaml), licenseFile "beta", ("components/beta/agent.toml", "name = \"beta\"\ndescription = \"Beta.\"\ndeveloper_instructions = \"Body\"\n")]
     writeSubs env ["format: 1", "catalogs: {}"]
     addAs env "stor" repo
     (entries, skipped) <- load env

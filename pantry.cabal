@@ -43,6 +43,7 @@ library
   import:          shared
   hs-source-dirs:  src
   exposed-modules:
+    Pantry.Agent
     Pantry.Cli
     Pantry.Catalog
     Pantry.Catalogs
@@ -74,6 +75,7 @@ library
     , optparse-applicative  ^>=0.19
     , process               ^>=1.6
     , text                  ^>=2.1
+    , toml-parser           ^>=2.0
 
 executable pantry
   import:         shared
@@ -88,14 +90,19 @@ test-suite spec
   hs-source-dirs:     test
   main-is:            Spec.hs
   other-modules:
+    Pantry.AgentFixtures
+    Pantry.AgentSpec
     Pantry.CatalogsSpec
     Pantry.EntriesSpec
     Pantry.InstallFixtures
+    Pantry.InstallAgentSpec
     Pantry.InstallSpec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.UpgradeAgentSpec
     Pantry.UpgradeSpec
+    Pantry.ValidateAgentSpec
     Pantry.ValidateSkillSpec
     Pantry.ValidateSpec
 

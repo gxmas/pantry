@@ -126,7 +126,7 @@ spec = describe "validate: stored skills" $ do
     it "an agent without a SKILL.md" $
       hasProblems
         [entryBlock "foo" "agent"]
-        [("components/foo/LICENSE", "MIT License\n"), ("components/foo/agent.md", "x\n")]
+        [("components/foo/LICENSE", "MIT License\n"), ("components/foo/agent.md", "---\nname: foo\ndescription: About foo.\n---\nBody\n")]
         `shouldReturn` False
 
     it "a referenced skill, which has no folder in the catalog" $

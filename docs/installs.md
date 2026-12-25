@@ -1,25 +1,29 @@
 # Installs
 
-`pantry install` copies a skill into the folder each tool reads, and
-records what it copied. `pantry status` compares each install with its
+`pantry install` copies a skill or an agent into the folder each tool
+reads, and records what it copied. `pantry status` compares each install with its
 catalog, `pantry upgrade` installs newer versions, and `pantry uninstall`
 removes only what Pantry recorded.
 [The command-line reference](cli.md#pantry-install) gives the options and
 output. [Design](design.md#where-installs-go) explains the choices.
 
-Pantry installs skills only. Other types come later.
+Pantry installs skills and agents. Other types come later.
 
-## Where skills go
+<a id="where-skills-go"></a>
 
-Pantry installs user-wide, into one folder per tool:
+## Where installs go
 
-| Tool | Skills folder | Pantry installs there when |
-|---|---|---|
-| `claude-code` | `$CLAUDE_CONFIG_DIR/skills/`, or `~/.claude/skills/` when `CLAUDE_CONFIG_DIR` isn't set | `$CLAUDE_CONFIG_DIR` or `~/.claude` exists |
-| `codex` | `~/.agents/skills/` | `$CODEX_HOME` or `~/.codex` exists |
+Pantry installs user-wide, into one folder per tool and type:
 
-Each skill goes in `SKILLS_FOLDER/ENTRY/`, named after the entry. Pantry
-creates the skills folder when it's missing.
+| Tool | Skills folder | Agents folder | Pantry installs there when |
+|---|---|---|---|
+| `claude-code` | `$CLAUDE_CONFIG_DIR/skills/`, or `~/.claude/skills/` when `CLAUDE_CONFIG_DIR` isn't set | `$CLAUDE_CONFIG_DIR/agents/`, or `~/.claude/agents/` | `$CLAUDE_CONFIG_DIR` or `~/.claude` exists |
+| `codex` | `~/.agents/skills/` | `$CODEX_HOME/agents/`, or `~/.codex/agents/` when `CODEX_HOME` isn't set | `$CODEX_HOME` or `~/.codex` exists |
+
+Each install goes in its own folder, `FOLDER/ENTRY/`, named after the
+entry. Pantry creates the skills or agents folder when it's missing.
+Both tools also read agents from subfolders of their agents folder, so
+each agent can have a folder of its own.
 
 Some cases have their own rules:
 
@@ -61,21 +65,41 @@ The installed folder always holds a license file:
 A license file is a file named `LICENSE`, `LICENSE.md`, `LICENSE.txt`,
 `COPYING`, `COPYING.md`, or `COPYING.txt`.
 
+An agent's folder holds only two files: the tool's agent file and
+`LICENSE`.
+
+- Claude Code's folder gets `agent.md`, and Codex's gets `agent.toml`.
+  Pantry copies nothing else from the entry's folder.
+- When a referenced agent's `source.path` names one file, such as
+  `agents/review-bot.md`, Pantry fetches that file and installs it as
+  `agent.md` or `agent.toml`. Only the file's name changes.
+- Pantry copies the license file as `LICENSE`, found the same way as for
+  a skill: in the folder that holds the agent file, or in the nearest
+  folder above it.
+
 ## Checks before Pantry installs
 
 Pantry installs nothing, and reports why, when any of these is true:
 
-- The entry is planned, or its `type` isn't `skill`.
+- The entry is planned, or its `type` is neither `skill` nor `agent`.
 - No tool is left to install into.
-- The folder has no `SKILL.md`.
+- A skill's folder has no `SKILL.md`.
+- An agent has no file for a tool Pantry installs it into: `agent.md`
+  for Claude Code, or `agent.toml` for Codex.
+- An agent file isn't one its tool loads, as
+  [Agent files](catalog-format.md#agent-files) describes. Both tools
+  skip such a file without saying so.
+- An agent file sets a `name` other than the entry's `source.name`, when
+  the entry sets one, or the entry's name otherwise.
 - The folder contains a symlink, or `source.path` goes through one.
   Pantry never copies what a link points to.
 - `SKILL.md` sets a `name` other than the entry's name. Both tools use
   that `name` as the command you type.
-- The entry `requires` a skill from its catalog that isn't installed
+- The entry `requires` an entry from its catalog that isn't installed
   for the same tool, and isn't named in the same command. Pantry lists
-  the missing entries. Required entries that are planned, or that aren't
-  skills, don't count, because Pantry can't install them yet.
+  the missing entries. Required entries that are planned, or that are
+  neither skills nor agents, don't count, because Pantry can't install
+  them yet.
 - The target folder exists and Pantry didn't install it. `--force`
   replaces the folder.
 - The target folder holds an install of the same entry name from
@@ -110,13 +134,14 @@ Pantry first looks for the entry:
   [`pantry list`](cli.md#catalogs-that-list-and-show-skip).
 - When the catalog has no entry with that name, the state is
   `entry removed`.
-- When the entry is planned, isn't a skill, or no longer lists the
-  install's tool in `works_with`, the state says so.
+- When the entry is planned, has a different `type` than the install,
+  or no longer lists the install's tool in `works_with`, the state says
+  so.
 
 Otherwise Pantry decides whether the catalog has a newer version:
 
 - **Stored entry.** Pantry lists the files `pantry install` would copy
-  now, with their SHA-256 hashes, and compares them with the record. Any
+  into the install's folder now, with their SHA-256 hashes, and compares them with the record. Any
   difference is an update. A catalog commit that doesn't touch the
   entry's folder isn't one.
 - **Referenced entry.** Pantry compares the entry's `source.commit` with
@@ -182,6 +207,7 @@ Pantry writes the whole file each time. Don't edit it.
 format: 1
 installs:
   - entry: "sharpen"
+    type: skill
     catalog: "official"
     catalog_commit: 902a16f2841e2264a29270a5add8bfa4c3d52a35
     source_commit: bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7
@@ -193,6 +219,8 @@ installs:
 ```
 
 - Each install is one entry in one tool's folder.
+- `type` is `skill` or `agent`. Records written by Pantry 0.2.0 and
+  earlier have none, and Pantry reads them as `skill`.
 - `catalog_commit` is the catalog's recorded commit at install time. A
   `path` catalog has none.
 - `source_commit` is the upstream commit Pantry fetched, for a referenced

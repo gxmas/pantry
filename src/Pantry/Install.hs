@@ -1,5 +1,5 @@
--- | Installing skills into Claude Code and Codex, and removing them. See
--- docs/installs.md.
+-- | Installing skills and agents into Claude Code and Codex, and removing
+-- them. See docs/installs.md.
 module Pantry.Install
   ( -- * Where tools read skills
     Env (..)
@@ -49,12 +49,13 @@ import Data.Either (lefts, rights)
 import Data.List (find, inits, isPrefixOf, nub, sort, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
 import Data.Text.IO qualified as Text
 import Data.YAML qualified as Y
+import Pantry.Agent (AgentProblem (..), agentFile, agentFileTool, readAgent)
 import Pantry.Catalog
 import Pantry.Catalogs (CatalogError (..), Dirs (..))
 import Pantry.Entries
@@ -88,11 +89,13 @@ getEnv =
   where
     var name = (\v -> if v == Just "" then Nothing else v) <$> lookupEnv name
 
--- | A tool Pantry found, and the skills folder to install into.
+-- | A tool Pantry found, and the folders to install into.
 data ToolFolder = ToolFolder
   { folderTool :: Tool
   , folderSkills :: FilePath
   -- ^ Such as @~/.claude/skills@. May not exist yet.
+  , folderAgents :: FilePath
+  -- ^ Such as @~/.claude/agents@. May not exist yet.
   }
   deriving stock (Eq, Show)
 
@@ -109,7 +112,7 @@ toolFolders env = do
   claude <- case envClaudeConfigDir env of
     Just dir -> do
       exists <- doesDirectoryExist dir
-      pure (if exists then Right (Just (dir </> "skills")) else Right Nothing)
+      pure (if exists then Right (Just dir) else Right Nothing)
     Nothing -> do
       let dir = home </> ".claude"
           xdg = fromMaybe (home </> ".config") (envXdgConfigHome env) </> "claude"
@@ -117,16 +120,17 @@ toolFolders env = do
       xdgExists <- doesDirectoryExist xdg
       pure $
         if exists
-          then Right (Just (dir </> "skills"))
+          then Right (Just dir)
           else if xdgExists then Left ClaudeXdgOnly else Right Nothing
   codex <- or <$> mapM doesDirectoryExist (maybe [] pure (envCodexHome env) <> [home </> ".codex"])
   pure
-    ( [ToolFolder ClaudeCode f | Right (Just f) <- [claude]]
-        <> [ToolFolder Codex (home </> ".agents" </> "skills") | codex]
+    ( [ToolFolder ClaudeCode (dir </> "skills") (dir </> "agents") | Right (Just dir) <- [claude]]
+        <> [ToolFolder Codex (home </> ".agents" </> "skills") (codexHome </> "agents") | codex]
     , [w | Left w <- [claude]]
     )
   where
     home = envHome env
+    codexHome = fromMaybe (home </> ".codex") (envCodexHome env)
 
 -- | What @pantry install@ was given.
 data InstallRequest = InstallRequest
@@ -156,7 +160,8 @@ data InstallProblem
     LoadFailed CatalogError
   | LookupFailed Text Lookup
   | IsPlanned Text
-  | NotASkill Text ComponentType
+  | -- | The entry's type is neither skill nor agent.
+    NotInstallable Text ComponentType
   | -- | @--tool@ names a tool the entry doesn't list in @works_with@.
     DoesntWorkWith Text Tool
   | -- | @--tool cursor@.
@@ -169,6 +174,15 @@ data InstallProblem
     HasSymlink Text FilePath
   | -- | The entry's name, the @name@ in @SKILL.md@.
     NameMismatch Text Text
+  | -- | An agent has no file for a tool it installs into: the entry's
+    -- name, the file, such as @agent.md@, and the tool.
+    NoAgentFile Text FilePath Tool
+  | -- | The tool wouldn't load the agent file: the entry's name, the file,
+    -- the tool, and why.
+    BadAgentFile Text FilePath Tool AgentProblem
+  | -- | The entry's name, the file, the @name@ it sets, and the name it
+    -- must set: @source.name@ when the entry sets it, else the entry's.
+    AgentNameMismatch Text FilePath Text Text
   | -- | The entry's name, the tool, and the missing entries, bare.
     MissingRequires Text Tool [Text]
   | -- | The entry's name, and @source.path@.
@@ -228,7 +242,7 @@ planInstall dirs env req =
 planOne :: Dirs -> InstallRequest -> [ToolFolder] -> [Installed] -> [Entry] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
 planOne dirs req folders records everything requested entry@(Entry ref c)
   | Planned <- componentAvailability c = pure (Left [IsPlanned q])
-  | componentType c /= Skill = pure (Left [NotASkill q (componentType c)])
+  | componentType c `notElem` [Skill, Agent] = pure (Left [NotInstallable q (componentType c)])
   | Just t <- installTool req, t `notElem` componentWorksWith c = pure (Left [DoesntWorkWith q t])
   | null targets = pure (Left [NoTool q])
   | otherwise =
@@ -236,11 +250,16 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
         Left problem' -> pure (Left [problem'])
         Right source -> do
           links <- symlinkProblems source
-          skillProblems <- if null links then checkSkill source else pure []
+          fileProblems <-
+            if null links
+              then case componentType c of
+                Agent -> concat <$> mapM (checkAgent source . folderTool) targets
+                _ -> checkSkill source
+              else pure []
           license <- findLicense source
           folderProblems <- concat <$> mapM checkFolder targets
           let licenseProblems = [NoLicense q (sourceLabel c) | isNothing license]
-              problems = links <> skillProblems <> licenseProblems <> requireProblems <> folderProblems
+              problems = links <> fileProblems <> licenseProblems <> requireProblems <> folderProblems
           pure $
             if null problems
               then Right (PlanItem entry [folderFor t | t <- targets] (map folderTool targets))
@@ -254,7 +273,25 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
       , folderTool t `elem` componentWorksWith c
       , maybe True (== folderTool t) (installTool req)
       ]
-    folderFor t = folderSkills t </> Text.unpack name
+    folderFor t = (if componentType c == Agent then folderAgents t else folderSkills t) </> Text.unpack name
+    -- Pantry can't rename an upstream agent, so its name is source.name.
+    agentName = case componentAvailability c of
+      Referenced {} -> fromMaybe name (sourceName =<< componentSource c)
+      _ -> name
+    checkAgent source tool = case agentSource source tool of
+      Nothing -> pure [NoAgentFile q (fromMaybe "" (agentFile tool)) tool]
+      Just file -> do
+        let shown = takeFileName file
+        exists <- doesFileExist file
+        if not exists
+          then pure [NoAgentFile q shown tool]
+          else do
+            contents <- Text.decodeUtf8Lenient <$> BS.readFile file
+            pure $ case readAgent tool contents of
+              Left why -> [BadAgentFile q shown tool why]
+              Right set
+                | set /= agentName -> [AgentNameMismatch q shown set agentName]
+                | otherwise -> []
     checkSkill source = do
       let file = sourceFolder source </> "SKILL.md"
       exists <- doesFileExist file
@@ -273,14 +310,14 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
       not (installable r)
         || any (\i -> installedEntry i == r && installedCatalog i == refName ref && installedTool i == tool) records
         || any (\e -> refName (entryCatalog e) == refName ref && locValue (componentName (entryComponent e)) == r) requested
-    -- A required entry that is planned or isn't a skill can't be
-    -- installed yet, so it doesn't block this one.
+    -- A required entry that is planned, or is neither a skill nor an
+    -- agent, can't be installed yet, so it doesn't block this one.
     installable r =
       any
         ( \e ->
             refName (entryCatalog e) == refName ref
               && locValue (componentName (entryComponent e)) == r
-              && componentType (entryComponent e) == Skill
+              && componentType (entryComponent e) `elem` [Skill, Agent]
               && not (isPlanned (entryComponent e))
         )
         everything
@@ -290,7 +327,7 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
     -- Never copy what a link points to. A link on the way to the folder
     -- is reported as source.path.
     symlinkProblems source = do
-      inside <- isUnder (_sourceTop source) (sourceFolder source)
+      inside <- isUnder (_sourceTop source) (fromMaybe (sourceFolder source) (sourceFile source))
       if not inside
         then pure [HasSymlink q (Text.unpack (sourceLabel c))]
         else do
@@ -326,10 +363,17 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
             let tmp = tmpFor folder
             createDirectoryIfMissing True (takeDirectory folder)
             removePathForcibly tmp
-            copyTree (sourceFolder source) tmp
-            case license of
-              Just (path, False) -> copyFile path (tmp </> "LICENSE")
-              _ -> pure ()
+            case componentType c of
+              Agent -> do
+                createDirectory tmp
+                forM_ ((,) <$> agentSource source tool <*> agentFile tool) $ \(from, to) ->
+                  copyFile from (tmp </> to)
+                forM_ license $ \(path, _) -> copyFile path (tmp </> "LICENSE")
+              _ -> do
+                copyTree (sourceFolder source) tmp
+                case license of
+                  Just (path, False) -> copyFile path (tmp </> "LICENSE")
+                  _ -> pure ()
             files <- hashTree tmp
             pure
               ( tmp
@@ -343,6 +387,7 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                   , installedSourceCommit = case componentAvailability c of
                       Referenced {referencedCommit = h} -> Just (commitHashText h)
                       _ -> Nothing
+                  , installedType = componentType c
                   }
               )
         pure $ case r of
@@ -372,13 +417,15 @@ renderPlan :: [PlanItem] -> Text
 renderPlan = Text.concat . map (Text.unlines . planBlock "install" Nothing)
 
 -- | One entry's lines in a plan: the verb and the entry, where it comes
--- from, followed by @, was OLD@ when an old commit is given, and where it
--- goes.
+-- from, followed by @, was OLD@ when an old commit is given, where it
+-- goes, and the agent's name when a referenced agent's @source.name@
+-- differs from the entry's.
 planBlock :: Text -> Maybe Text -> PlanItem -> [Text]
 planBlock verb was (PlanItem entry@(Entry ref c) folders tools) =
   (verb <> " " <> qualified entry)
     : ("  from: " <> from <> maybe "" ((", was " <>) . Text.take 7) was)
     : zipWith into [0 :: Int ..] (zip folders tools)
+    <> agentNameLine
     <> caveats
   where
     from = case componentAvailability c of
@@ -395,6 +442,9 @@ planBlock verb was (PlanItem entry@(Entry ref c) folders tools) =
       Referenced {referencedStatus = NeedsWork} -> caveatLine
       _ -> []
     caveatLine = ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
+    agentNameLine = case (componentType c, componentAvailability c, sourceName =<< componentSource c) of
+      (Agent, Referenced {}, Just other) | other /= locValue (componentName c) -> ["  agent name: " <> other]
+      _ -> []
 
 -- | One entry installed in one tool's folder.
 data Installed = Installed
@@ -409,6 +459,9 @@ data Installed = Installed
   , installedSourceCommit :: Maybe Text
   -- ^ The upstream commit fetched, for a referenced entry. 'Nothing' for
   -- a stored entry, and for installs recorded by Pantry 0.1.0.
+  , installedType :: ComponentType
+  -- ^ 'Skill' or 'Agent'. 'Skill' for installs recorded by Pantry 0.2.0
+  -- and earlier.
   }
   deriving stock (Eq, Show)
 
@@ -430,7 +483,7 @@ readInstalls dirs = do
       withFields "install record" ["format", "installs"] root $ \fs ->
         withFormat fs (fromMaybe [] <$> optional "installs" (list install) fs)
     install key node =
-      withFields key ["entry", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files"] node $ \fs ->
+      withFields key ["entry", "type", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files"] node $ \fs ->
         Installed
           <$> required "entry" text fs
           <*> required "catalog" text fs
@@ -439,6 +492,11 @@ readInstalls dirs = do
           <*> required "folder" (\k n -> Text.unpack <$> text k n) fs
           <*> required "files" files fs
           <*> optional "source_commit" text fs
+          <*> (fromMaybe Skill <$> optional "type" installType fs)
+    installType key node = text key node `andThen` \t ->
+      case [x | x <- [Skill, Agent], typeText x == t] of
+        x : _ -> pure x
+        [] -> problem (nodePos node) (quoted key <> " must be skill or agent")
     tool key node = text key node `andThen` \t ->
       case [x | x <- [minBound .. maxBound], toolText x == t] of
         x : _ -> pure x
@@ -530,19 +588,22 @@ uninstall dirs req = do
 -- | Where an entry's files come from.
 data Origin = Origin
   { sourceFolder :: FilePath
-  -- ^ The folder to copy.
+  -- ^ The folder to copy, or the folder holding 'sourceFile'.
   , _sourceTop :: FilePath
   -- ^ The highest folder to look in for a license file: the catalog's or
   -- the upstream repository's root.
+  , sourceFile :: Maybe FilePath
+  -- ^ The one file a referenced agent's @source.path@ names.
   }
 
 -- | Find an entry's folder, fetching upstream for a referenced entry.
 locateSource :: Dirs -> Entry -> IO (Either InstallProblem Origin)
 locateSource dirs entry@(Entry ref c) = case componentAvailability c of
-  Stored {storedPath = p} -> pure (Right (Origin (refDir ref </> locValue p) (refDir ref)))
+  Stored {storedPath = p} -> pure (Right (Origin (refDir ref </> locValue p) (refDir ref) Nothing))
   Referenced {referencedCommit = h} | Just src <- componentSource c -> do
     let commit = commitHashText h
         (dest, path) = upstreamPaths dirs src commit
+        single = singleFile c
     ready <- doesDirectoryExist dest
     fetched <-
       if ready
@@ -551,7 +612,7 @@ locateSource dirs entry@(Entry ref c) = case componentAvailability c of
           createDirectoryIfMissing True (takeDirectory dest)
           let tmp = dest <> ".tmp"
           removePathForcibly tmp
-          r <- Git.fetchFolder (sourceRepo src) commit (sparsePatterns path) tmp
+          r <- Git.fetchFolder (sourceRepo src) commit (sparsePatterns single path) tmp
           case r of
             Right () -> renameDirectory tmp dest >> pure (Right ())
             Left err -> removePathForcibly tmp >> pure (Left err)
@@ -561,13 +622,13 @@ locateSource dirs entry@(Entry ref c) = case componentAvailability c of
       Right () -> do
         let folder = if null path then dest else dest </> path
             parents = [joinPath ds | ds <- drop 1 (inits (splitDirectories path))]
-        exists <- doesDirectoryExist folder
+        exists <- if single then doesFileExist folder else doesDirectoryExist folder
         -- Sparse checkout leaves out a folder reached through a symlink,
         -- so ask git about the folders on the way.
         links <- if exists then pure (Right []) else Git.symlinksAt dest parents
         pure $
           if exists
-            then Right (Origin folder dest)
+            then Right (originAt single folder dest)
             else if either (const False) (not . null) links
               then Left (HasSymlink (qualified entry) (Text.unpack (sourcePath src)))
               else Left (FetchFailed (qualified entry) (GitFailed (Text.pack path <> " isn't in " <> sourceRepo src <> " at " <> commit)))
@@ -588,37 +649,76 @@ upstreamPaths dirs src commit = (dest, path)
 -- the upstream copy isn't there, or for a planned entry.
 cachedSource :: Dirs -> Entry -> IO (Maybe Origin)
 cachedSource dirs (Entry ref c) = case componentAvailability c of
-  Stored {storedPath = p} -> pure (Just (Origin (refDir ref </> locValue p) (refDir ref)))
+  Stored {storedPath = p} -> pure (Just (Origin (refDir ref </> locValue p) (refDir ref) Nothing))
   Referenced {referencedCommit = h} | Just src <- componentSource c -> do
     let (dest, path) = upstreamPaths dirs src (commitHashText h)
         folder = if null path then dest else dest </> path
-    exists <- doesDirectoryExist folder
-    pure (if exists then Just (Origin folder dest) else Nothing)
+        single = singleFile c
+    exists <- if single then doesFileExist folder else doesDirectoryExist folder
+    pure (if exists then Just (originAt single folder dest) else Nothing)
   _ -> pure Nothing
 
--- | Lists the files @pantry install@ would copy from this folder, with
--- their SHA-256 hashes: the folder's files without a top @.git@, and the
--- nearest license file above it as @LICENSE@ when the folder has none.
-expectedFiles :: Origin -> IO (Map FilePath Text)
-expectedFiles origin@(Origin folder _) = do
-  entries <- listTree True folder
-  files <- Map.fromList <$> mapM (hashEntry folder) entries
+-- | Lists the files @pantry install@ would copy into a tool's folder,
+-- with their SHA-256 hashes. For a skill: the folder's files without a
+-- top @.git@, and the nearest license file above it as @LICENSE@ when
+-- the folder has none. For an agent: the tool's 'agentFile' and
+-- @LICENSE@, each when there is one.
+expectedFiles :: Origin -> ComponentType -> Tool -> IO (Map FilePath Text)
+expectedFiles origin ty tool = do
   license <- findLicense origin
-  case license of
-    Just (path, False) -> (\h -> Map.insert "LICENSE" h files) . hexHash <$> BS.readFile path
-    _ -> pure files
+  case ty of
+    Agent -> do
+      agent <- case (,) <$> agentFile tool <*> agentSource origin tool of
+        Just (name, path) -> do
+          exists <- doesFileExist path
+          if exists then (\h -> [(name, h)]) . hexHash <$> BS.readFile path else pure []
+        Nothing -> pure []
+      licensed <- case license of
+        Just (path, _) -> (\h -> [("LICENSE", h)]) . hexHash <$> BS.readFile path
+        Nothing -> pure []
+      pure (Map.fromList (agent <> licensed))
+    _ -> do
+      let folder = sourceFolder origin
+      entries <- listTree True folder
+      files <- Map.fromList <$> mapM (hashEntry folder) entries
+      case license of
+        Just (path, False) -> (\h -> Map.insert "LICENSE" h files) . hexHash <$> BS.readFile path
+        _ -> pure files
 
 -- | The folder itself, and the license files in it and above it.
-sparsePatterns :: FilePath -> [String]
-sparsePatterns "" = ["/*"]
-sparsePatterns path =
-  ("/" <> path <> "/")
+-- With the flag set, the path is one file, and the license files are
+-- those in its folder and above.
+sparsePatterns :: Bool -> FilePath -> [String]
+sparsePatterns False "" = ["/*"]
+sparsePatterns single path =
+  ("/" <> path <> if single then "" else "/")
     : [ "/" <> concatMap (<> "/") ancestor <> file
-      | ancestor <- inits' (splitDirectories path)
+      | ancestor <- inits' (splitDirectories (if single then takeDirectory path else path))
+      , ancestor /= ["."]
       , file <- licenseNames
       ]
   where
     inits' xs = [take n xs | n <- [0 .. length xs]]
+
+-- | True for a referenced agent whose @source.path@ names one file.
+singleFile :: Component -> Bool
+singleFile c =
+  componentType c == Agent
+    && any (isJust . agentFileTool . Text.unpack . sourcePath) (componentSource c)
+
+-- | Returns an 'Origin' for a fetched folder, or for one fetched file.
+originAt :: Bool -> FilePath -> FilePath -> Origin
+originAt single path top
+  | single = Origin (takeDirectory path) top (Just path)
+  | otherwise = Origin path top Nothing
+
+-- | Returns the file to install into a tool's agents folder: the one
+-- file @source.path@ names, when it is for that tool, or the tool's
+-- 'agentFile' in the folder. 'Nothing' when there is none for the tool.
+agentSource :: Origin -> Tool -> Maybe FilePath
+agentSource origin tool = case sourceFile origin of
+  Just f -> if agentFileTool f == Just tool then Just f else Nothing
+  Nothing -> (sourceFolder origin </>) <$> agentFile tool
 
 licenseNames :: [FilePath]
 licenseNames = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md", "COPYING.txt"]
@@ -626,7 +726,7 @@ licenseNames = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md",
 -- | The nearest license file: in the folder, or above it up to the top.
 -- The flag is 'True' when the file is in the folder itself.
 findLicense :: Origin -> IO (Maybe (FilePath, Bool))
-findLicense (Origin folder top) = go folder True
+findLicense (Origin folder top _) = go folder True
   where
     go dir inside = do
       hits <- filterM doesFileExist [dir </> n | n <- licenseNames]
@@ -736,6 +836,7 @@ renderRecord installs =
     key i = (installedCatalog i, installedEntry i, fromEnum (installedTool i))
     one i =
       [ "  - entry: " <> str (installedEntry i)
+      , "    type: " <> typeText (installedType i)
       , "    catalog: " <> str (installedCatalog i)
       ]
         <> ["    catalog_commit: " <> c | Just c <- [installedCatalogCommit i]]

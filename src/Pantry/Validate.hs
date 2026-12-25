@@ -7,13 +7,14 @@ import Control.Exception (IOException, try)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.List (isPrefixOf, sort, sortOn)
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
 import Data.Text.Encoding qualified as Text
 import Pantry.Diagnostic (Diagnostic (..), Pos)
+import Pantry.Agent (agentFile, agentProblemText, readAgent, toolLabel)
 import Pantry.Skill (skillName)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
 import System.FilePath (isAbsolute, splitDirectories, (</>))
@@ -98,7 +99,10 @@ checkFiles dir outline = do
                   else do
                     links <- symlinksUnder target
                     hasLicense <- doesFileExist (target </> "LICENSE")
-                    skill <- if entryType e == Just "skill" then checkSkill e path target else pure []
+                    skill <- case entryType e of
+                      Just "skill" -> checkSkill e path target
+                      Just "agent" -> checkAgent e path target
+                      _ -> pure []
                     pure $
                       [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink; install doesn't copy symlinks")
                       | link <- links
@@ -119,6 +123,28 @@ checkFiles dir outline = do
               | set /= locValue name ->
                   [at name ("SKILL.md in " <> shown path <> " sets name " <> quoted set <> "; it must match the entry's name " <> quoted (locValue name))]
             _ -> []
+    -- An agent's folder holds the file of each tool in works_with and no
+    -- other, and each file is one its tool loads, named after the entry.
+    checkAgent e path target = concat <$> mapM one [ClaudeCode, Codex]
+      where
+        listed tool = toolName tool `elem` fromMaybe [] (entryWorksWith e)
+        one tool = case agentFile tool of
+          Nothing -> pure []
+          Just file -> do
+            exists <- doesFileExist (target </> file)
+            case (exists, listed tool) of
+              (False, True) -> pure [at path (shown path <> " has no " <> Text.pack file <> ", which works_with " <> toolName tool <> " needs")]
+              (True, False) -> pure [at path (shown path <> " has " <> Text.pack file <> ", but works_with doesn't list " <> toolName tool)]
+              (False, False) -> pure []
+              (True, True) -> do
+                contents <- Text.decodeUtf8Lenient <$> BS.readFile (target </> file)
+                pure $ case (readAgent tool contents, entryName e) of
+                  (Left why, _) ->
+                    [at path (Text.pack file <> " in " <> shown path <> " isn't an agent " <> toolLabel tool <> " loads: " <> agentProblemText why)]
+                  (Right set, Just name)
+                    | set /= locValue name ->
+                        [at name (Text.pack file <> " in " <> shown path <> " sets name " <> quoted set <> "; it must match the entry's name " <> quoted (locValue name))]
+                  _ -> []
     shown p = "path " <> quoted (Text.pack (locValue p))
 
 -- | True when the path, with symlinks resolved, is the root or under it.

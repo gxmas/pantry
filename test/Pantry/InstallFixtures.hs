@@ -331,7 +331,7 @@ standard sc = do
   let es =
         [ stored "restate"
         , (stored "claude-only") {eTools = ["claude-code"]}
-        , (stored "agenty") {eType = "agent"}
+        , (stored "hooky") {eType = "hook"}
         , planned "planned-thing"
         , (stored "cursory") {eTools = ["cursor", "claude-code"]}
         , (stored "cursor-only") {eTools = ["cursor"]}

@@ -20,6 +20,8 @@ why Pantry works the way it does.
 - [Install skills](install-skills.md): install into one tool or both,
   replace a folder, keep skills current, and remove skills, including
   ones you changed.
+- [Install agents](install-agents.md): install an agent, and find it in
+  each tool.
 - [Release a new version](release.md): for maintainers. Tag a release,
   build the arm64 macOS binary on a Mac, and update the Homebrew tap.
 

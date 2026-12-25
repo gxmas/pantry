@@ -10,6 +10,7 @@ module Pantry.Catalog
   , Component (..)
   , ComponentType (..)
   , Tool (..)
+  , toolName
   , Invocation (..)
   , Availability (..)
   , Status (..)
@@ -152,6 +153,8 @@ data EntryOutline = EntryOutline
   , entryRequires :: [Located Text]
   , entryPath :: Maybe (Located FilePath)
   , entryType :: Maybe Text
+  , entryWorksWith :: Maybe [Text]
+  -- ^ 'Nothing' when @works_with@ is missing or isn't a list of text.
   }
   deriving stock (Eq, Show)
 
@@ -175,6 +178,7 @@ outlineCatalog bytes = case decodeDocument "catalog.yaml" bytes of
         , entryRequires = mapMaybe (succeeded . located text "requires") (items (field "requires" node))
         , entryPath = get "path" (located (\k n -> Text.unpack <$> text k n))
         , entryType = get "type" text
+        , entryWorksWith = get "works_with" (list (const (text "works_with")))
         }
       where
         get key decode = field key node >>= succeeded . decode key
@@ -218,7 +222,7 @@ categoryList key = \case
 component :: Node -> Decode Component
 component node =
   withFields "entry" componentFields node $ \fs ->
-    build
+    ( build
       <$> required "name" (located safeName) fs
       <*> required "type" (oneOf componentTypes) fs
       <*> required "category" (located text) fs
@@ -230,9 +234,32 @@ component node =
       <*> optionalList "requires" (located text) fs
       <*> optionalList "includes" (const include) fs
       <*> optional "caveats" text fs
+    )
+      `andThen` singleFileTools fs
   where
     build name ty category tags ((avail, src), works) invocation description useWhen requires includes caveats =
       Component name ty category tags avail works invocation description useWhen requires includes caveats src
+
+-- | A referenced agent whose @source.path@ names one file installs into
+-- the one tool that file is for, so @works_with@ must name exactly it.
+singleFileTools :: Fields -> Component -> Decode Component
+singleFileTools (Fields entryPos fieldList) c = case (componentType c, componentAvailability c, componentSource c) of
+  (Agent, Referenced {}, Just src)
+    | Just (ext, tool) <- fileTool (sourcePath src)
+    , componentWorksWith c /= [tool] ->
+        problem worksWithPos
+          ( quoted "source.path" <> " names a " <> ext <> " file, so " <> quoted "works_with"
+              <> " must be [" <> toolName tool <> "]"
+          )
+  _ -> pure c
+  where
+    fileTool path
+      | ".md" `Text.isSuffixOf` path = Just (".md", ClaudeCode)
+      | ".toml" `Text.isSuffixOf` path = Just (".toml", Codex)
+      | otherwise = Nothing
+    worksWithPos = case [n | (k, _, n) <- fieldList, k == "works_with"] of
+      n : _ -> nodePos n
+      [] -> entryPos
 
 -- | Stored and referenced entries can be installed, so they must name a
 -- tool to install them into. Planned entries may leave the list empty.
@@ -318,7 +345,14 @@ componentTypes =
   [("skill", Skill), ("agent", Agent), ("hook", Hook), ("script", Script), ("library", Library), ("cli", Cli)]
 
 tools :: [(Text, Tool)]
-tools = [("claude-code", ClaudeCode), ("codex", Codex), ("cursor", Cursor)]
+tools = [(toolName t, t) | t <- [minBound .. maxBound]]
+
+-- | Returns the tool's name in @works_with@, such as @claude-code@.
+toolName :: Tool -> Text
+toolName = \case
+  ClaudeCode -> "claude-code"
+  Codex -> "codex"
+  Cursor -> "cursor"
 
 invocations :: [(Text, Invocation)]
 invocations = [("manual", Manual), ("auto", Auto)]

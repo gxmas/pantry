@@ -12,10 +12,10 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry catalog update`](#pantry-catalog-update) | Fetches the latest commit of your catalogs. |
 | [`pantry list`](#pantry-list) | Lists the entries in your catalogs. |
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
-| [`pantry install`](#pantry-install) | Installs skills into Claude Code and Codex. |
-| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills. |
-| [`pantry status`](#pantry-status) | Shows which installed skills have an update or changed. |
-| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills. |
+| [`pantry install`](#pantry-install) | Installs skills and agents into Claude Code and Codex. |
+| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills and agents. |
+| [`pantry status`](#pantry-status) | Shows which installs have an update or changed. |
+| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills and agents. |
 | [`pantry site`](#pantry-site) | Builds a browse page for a catalog. |
 
 `validate` prints problems on standard output. The other commands print
@@ -396,6 +396,9 @@ install official/restate
   `REPO PATH at COMMIT` for a referenced entry. `COMMIT` is the first 7
   characters of the commit.
 - `into` lists each target folder and its tool, one per line.
+- For a referenced agent whose `source.name` differs from the entry's
+  name, an `agent name:` line follows, such as `agent name: review-bot`.
+  The agent shows up in the tool under that name.
 - For an entry with status `needs-work`, a `caveats:` line follows.
 
 Then Pantry asks `Install? [y/N] ` and reads one line. Only `y` or `yes`
@@ -413,7 +416,7 @@ When a check fails, Pantry installs nothing, for any entry, and prints
 one line per problem on standard error:
 
 - `error: NAME is planned, so it can't be installed yet`
-- `error: NAME is a TYPE; Pantry installs only skills for now`
+- `error: NAME is a TYPE; Pantry installs only skills and agents for now`
 - `error: NAME doesn't work with TOOL`
 - `error: Pantry can't install into cursor yet`
 - `error: NAME: no tool to install into; Pantry found neither Claude Code nor Codex`
@@ -424,6 +427,20 @@ one line per problem on standard error:
   `LINK` is the path inside the folder, or `source.path` when the link is
   on the way to the folder.
 - `error: NAME: SKILL.md is named "OTHER", not "ENTRY"`
+- `error: NAME has no FILE, which TOOL needs`, where `FILE` is
+  `agent.md` for `claude-code` or `agent.toml` for `codex`.
+- `error: NAME: FILE isn't an agent TOOL loads: REASON`, where `TOOL` is
+  `Claude Code` or `Codex`. `REASON` is one of:
+  - `its frontmatter doesn't start on the first line`
+  - `its frontmatter isn't valid YAML`
+  - `it isn't valid TOML: MESSAGE`
+  - `it has no FIELD`, where `FIELD` is `name`, `description`, or
+    `developer_instructions`. A field that is empty or isn't a string
+    counts as missing. In `agent.md`, a value YAML reads as a number,
+    a boolean, or null isn't a string: write `name: "123"`, not
+    `name: 123`.
+- `error: NAME: FILE is named "OTHER", not "EXPECTED"`. `EXPECTED` is the
+  entry's `source.name` when it sets one, and the entry's name otherwise.
 - `error: NAME requires A, B, which aren't installed for TOOL`
 - `error: NAME: no license file in UPSTREAM or the folders above it`
 - `error: FOLDER exists and Pantry didn't install it; use --force to replace it`
@@ -521,7 +538,7 @@ official/sharpen  claude-code  changed
 | `catalog has problems` | The entry's catalog is a `path` catalog that fails the checks of `pantry validate`. |
 | `entry removed` | The catalog no longer has the entry. |
 | `now planned` | The entry is planned, so it can't be installed. |
-| `no longer a skill` | The entry's `type` isn't `skill` anymore. |
+| `no longer a TYPE` | The entry's `type` isn't the install's anymore, such as `no longer a skill`. |
 | `no longer works with TOOL` | The entry's `works_with` no longer lists the tool. |
 
 A state about the catalog or the entry comes with `, changed` when the
@@ -609,7 +626,7 @@ one line per problem on standard error:
   one line per tool, with `no longer works with TOOL`.
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
 - The errors of [`pantry install`](#pantry-install) for the checks it
-  runs on the new version, such as a missing `SKILL.md`, a missing
+  runs on the new version, such as a missing `SKILL.md` or agent file, a missing
   license, a symlink, or `requires`.
 
 ### Exit codes
@@ -726,7 +743,7 @@ with 1.
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
 | `$XDG_STATE_HOME/pantry/installed.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
 | `$XDG_CACHE_HOME/pantry/sources/` | upstream folders fetched for referenced entries | `install` | `install` |
-| Each tool's skills folder | installed skills, as [Installs](installs.md#where-skills-go) describes | `install` and `uninstall` | `install` and `uninstall` |
+| Each tool's skills and agents folders | installed skills and agents, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 
 When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
 Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.
