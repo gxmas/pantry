@@ -226,33 +226,36 @@ pickAll req statuses = (mempty, notes, picked)
               | otherwise -> ([], [(e, i)])
             (_, Nothing) -> ([], [])
 
--- | With names: each named install, where any problem is an error.
+-- | Picks each named install to upgrade. Any problem is an error, except a
+-- tool the entry no longer lists, which gets a 'ToolDropped' note while
+-- the entry's other tools upgrade. When the entry lists none of its
+-- installed tools, each one is a 'CantUpgrade' error.
 pickNamed :: UpgradeRequest -> [(InstallStatus, Maybe Entry)] -> [Text] -> ([UpgradeProblem], [UpgradeNote], [(Entry, Installed)])
 pickNamed req statuses names = (concat problems, concat notes, concat picked)
   where
     (problems, notes, picked) = unzip3 (map one (nub names))
-    one arg =
-      let matching = case Text.breakOn "/" arg of
-            (cat, rest)
-              | Just e <- Text.stripPrefix "/" rest -> [x | x@(st, _) <- statuses, installedCatalog (statusInstall st) == cat, installedEntry (statusInstall st) == e]
-              | otherwise -> [x | x@(st, _) <- statuses, installedEntry (statusInstall st) == arg]
-          catalogs = sort (nub [installedCatalog (statusInstall st) | (st, _) <- matching])
-       in if null matching
-            then ([UpgradeNotInstalled arg], [], [])
-            else
-              if length catalogs > 1
-                then ([UpgradeAmbiguous arg [c <> "/" <> arg | c <- catalogs]], [], [])
-                else
-                  let results = map install matching
-                      entryName = case matching of
-                        (st, _) : _ -> installedCatalog (statusInstall st) <> "/" <> installedEntry (statusInstall st)
-                        [] -> arg
-                      chosen = concat [ps | (_, _, ps) <- results]
-                      upToDate = all (\(st, _) -> statusUpdate st == UpToDate) matching
-                   in ( concat [ps | (ps, _, _) <- results]
-                      , concat [ns | (_, ns, _) <- results] <> [AlreadyUpToDate entryName | upToDate]
-                      , chosen
-                      )
+    one arg
+      | null matching = ([UpgradeNotInstalled arg], [], [])
+      | length catalogs > 1 = ([UpgradeAmbiguous arg [c <> "/" <> arg | c <- catalogs]], [], [])
+      -- Nothing can be upgraded, so a note would hide that the request failed.
+      | length droppedTools == length matching = ([CantUpgrade entryName (NoLongerWorksWith t) | t <- droppedTools], [], [])
+      | otherwise =
+          ( concat [ps | (ps, _, _) <- results]
+          , concat [ns | (_, ns, _) <- results] <> [AlreadyUpToDate entryName | upToDate]
+          , concat [ps | (_, _, ps) <- results]
+          )
+      where
+        matching = case Text.breakOn "/" arg of
+          (cat, rest)
+            | Just e <- Text.stripPrefix "/" rest -> [x | x@(st, _) <- statuses, installedCatalog (statusInstall st) == cat, installedEntry (statusInstall st) == e]
+            | otherwise -> [x | x@(st, _) <- statuses, installedEntry (statusInstall st) == arg]
+        catalogs = sort (nub [installedCatalog (statusInstall st) | (st, _) <- matching])
+        entryName = case matching of
+          (st, _) : _ -> installedCatalog (statusInstall st) <> "/" <> installedEntry (statusInstall st)
+          [] -> arg
+        droppedTools = [t | (st, _) <- matching, Unavailable (NoLongerWorksWith t) <- [statusUpdate st]]
+        results = map install matching
+        upToDate = all (\(st, _) -> statusUpdate st == UpToDate) matching
     install (st, entry) =
       let i = statusInstall st
           entryName = installedCatalog i <> "/" <> installedEntry i

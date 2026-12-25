@@ -514,7 +514,8 @@ official/sharpen  claude-code  changed
 | `update available` | The catalog has a newer version. `pantry upgrade` installs it. |
 | `changed` | Files in the folder changed, were added, or were deleted since Pantry installed it. |
 | `update available, changed` | Both. `pantry upgrade` needs `--force`. |
-| `unknown` | Pantry can't tell whether the catalog has a newer version, because the install predates `source_commit` and the upstream copy is gone from the cache. `pantry upgrade` installs the catalog's version. |
+| `unknown` | Pantry can't tell whether the catalog has a newer version. The install predates `source_commit`, and the upstream copy at the catalog's commit isn't in Pantry's cache, usually because the catalog moved to a commit Pantry hasn't fetched. `pantry upgrade` installs the catalog's version. |
+| `unknown, changed` | Both. `pantry upgrade` needs `--force`. |
 | `catalog removed` | You no longer follow the entry's catalog. |
 | `catalog not fetched` | The catalog isn't fetched, or its fetched copy is missing. Run `pantry catalog update`. |
 | `catalog has problems` | The entry's catalog is a `path` catalog that fails the checks of `pantry validate`. |
@@ -590,7 +591,8 @@ These lines go to standard output and don't stop the upgrade:
 
 These notes go to standard error and don't stop the upgrade:
 
-- `note: NAME no longer works with TOOL; left FOLDER as it is`
+- `note: NAME no longer works with TOOL; left FOLDER as it is`, for a tool
+  the entry no longer lists. Pantry still upgrades the entry's other tools.
 - `note: skipped NAME for TOOL: FOLDER changed since Pantry installed it; name it with --force to replace it`.
   Only without `NAME`. A named entry with changed files is an error.
 - `note: skipped NAME: STATE`, for an install whose state is about its
@@ -602,7 +604,9 @@ one line per problem on standard error:
 - `error: NAME isn't installed`
 - `error: "ENTRY" is installed from more than one catalog; name one of: A/ENTRY, B/ENTRY`
 - `error: NAME can't be upgraded: STATE`, where `STATE` is one of the
-  states about the catalog or the entry, such as `catalog removed`.
+  states about the catalog or the entry, such as `catalog removed`. A
+  named entry that works with none of the tools it's installed for gets
+  one line per tool, with `no longer works with TOOL`.
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
 - The errors of [`pantry install`](#pantry-install) for the checks it
   runs on the new version, such as a missing `SKILL.md`, a missing

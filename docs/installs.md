@@ -123,8 +123,10 @@ Otherwise Pantry decides whether the catalog has a newer version:
   the install's `source_commit`. A different commit is an update.
 - **Referenced entry installed before Pantry recorded `source_commit`.**
   Pantry compares file hashes, as for a stored entry, using the upstream
-  copy in `$XDG_CACHE_HOME/pantry/sources/`. When that copy is gone, the
-  state is `unknown`.
+  copy at the entry's `source.commit` in `$XDG_CACHE_HOME/pantry/sources/`.
+  When that copy isn't there, the state is `unknown`. That happens after
+  the catalog moves to an upstream commit Pantry hasn't fetched, because
+  `pantry catalog update` fetches only the catalog.
 
 Separately, Pantry compares the folder with the record, the same way
 `pantry uninstall` does. Any changed, added, or deleted file makes the
@@ -140,7 +142,9 @@ with these differences:
   tools the record lists for it, not every tool it finds. Use
   `pantry install` to add a tool.
 - When the entry no longer lists a tool in `works_with`, Pantry leaves
-  that tool's folder as it is and prints a note.
+  that tool's folder as it is and prints a note. When you name an entry
+  that lists none of the tools it's installed for, Pantry reports an
+  error, because nothing can be upgraded.
 - The folder must be an install of the same entry from the same catalog.
   When its files changed, `--force` replaces it.
 - Pantry runs every check of `pantry install` on the new version, so a

@@ -379,6 +379,42 @@ statusSpec = describe "installStatus" $ do
         statusOf sc "official/tidy" ClaudeCode
           `shouldReturn` (UpdateUnknown, [FileChanged "notes.md"])
 
+    it "is unknown when the catalog moves to an upstream commit Pantry hasn't fetched" $
+      withScene $ \sc -> do
+        std <- standard sc
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/tidy"])
+        stripSourceCommit sc
+        _ <- repin sc std
+        statusOf sc "official/tidy" ClaudeCode `shouldReturn` (UpdateUnknown, [])
+
+    it "upgrades that install without names, with no old commit" $
+      withScene $ \sc -> do
+        std <- standard sc
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/tidy"])
+        stripSourceCommit sc
+        c2 <- repin sc std
+        (notes, items) <- planUp sc (upReq [])
+        notes `shouldBe` []
+        map upgradeName items `shouldBe` ["tidy"]
+        map upgradeWas items `shouldBe` [Nothing]
+        (_, installed) <- upgradeOk sc (upReq [])
+        map installedSourceCommit installed `shouldBe` [Just c2]
+
+    it "skips that install without names when its files changed" $
+      withScene $ \sc -> do
+        std <- standard sc
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/tidy"])
+        stripSourceCommit sc
+        _ <- repin sc std
+        writeUtf8 (claudeSkills sc </> "tidy" </> "notes.md") "mine\n"
+        statusOf sc "official/tidy" ClaudeCode
+          `shouldReturn` (UpdateUnknown, [FileChanged "notes.md"])
+        planUp sc (upReq [])
+          `shouldReturn` ([SkippedChanged "official/tidy" ClaudeCode (claudeSkills sc </> "tidy")], [])
+
     it "is not unknown when the record has source_commit, even with the cache deleted" $
       withScene $ \sc -> do
         void (standard sc)
@@ -1036,6 +1072,37 @@ planToolsSpec = describe "tools" $ do
       writeUtf8 (codexSkills sc </> "restate" </> "SKILL.md") "mine\n"
       _ <- upgradeOk sc (upReq ["official/restate"])
       readUtf8 (codexSkills sc </> "restate" </> "SKILL.md") `shouldReturn` "mine\n"
+
+  it "fails for a named entry that works with none of the tools it's installed for" $
+    withScene $ \sc -> do
+      _ <- simple sc
+      env <- withTools sc
+      _ <- installOk sc env (onTool Codex ["official/restate"])
+      _ <-
+        bump
+          sc
+          "official"
+          [ ("catalog.yaml", catalogYaml ((stored "restate") {eTools = ["claude-code"]} : drop 1 simpleEntries))
+          , ("components/restate/SKILL.md", newRestateSkill)
+          ]
+      planUpProblems sc (upReq ["official/restate"])
+        `shouldReturn` [CantUpgrade "official/restate" (NoLongerWorksWith Codex)]
+      readUtf8 (codexSkills sc </> "restate" </> "SKILL.md") `shouldReturn` skillMd "restate"
+
+  it "only notes ToolDropped without names, even when every tool is dropped" $
+    withScene $ \sc -> do
+      _ <- simple sc
+      env <- withTools sc
+      _ <- installOk sc env (onTool Codex ["official/restate"])
+      _ <-
+        bump
+          sc
+          "official"
+          [ ("catalog.yaml", catalogYaml ((stored "restate") {eTools = ["claude-code"]} : drop 1 simpleEntries))
+          , ("components/restate/SKILL.md", newRestateSkill)
+          ]
+      planUp sc (upReq [])
+        `shouldReturn` ([ToolDropped "official/restate" Codex (codexSkills sc </> "restate")], [])
 
 -- ---------------------------------------------------------------------
 
