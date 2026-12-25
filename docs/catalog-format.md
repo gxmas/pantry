@@ -24,7 +24,8 @@ components:
   format 1.
 - `name`: optional. The short name the catalog suggests for itself, used
   in `catalog/name` and as its key in the user's subscriptions. Lowercase
-  letters, digits, and hyphens. `pantry catalog add` uses the first of:
+  letters, digits, and hyphens, starting with a letter or digit.
+  `pantry catalog add` uses the first of:
   the name the user passes, this field, the last part of the catalog's
   URL or path. If that name is already taken by another subscription,
   Pantry asks for a different one.
@@ -42,7 +43,7 @@ Listed in the order a reader decides with them. Fields not marked
 optional are required for every entry, whatever its `type`.
 
 - `name`: what you install it as. Unique within the catalog. Lowercase
-  letters, digits, and hyphens, so it is safe to use as a folder name.
+  letters, digits, and hyphens, starting with a letter or digit, so it is safe to use as a folder name.
 - `type`: `skill` | `agent` | `hook` | `script` | `library` | `cli`
   - `cli`: a program you install on your PATH and run by name.
   - `script`: a file that runs inside a project or component and isn't

@@ -77,7 +77,8 @@ data CatalogError
   | -- | Another catalog already has this name.
     NameTaken Text
   | -- | The name, from @--name@, the catalog, or the location, isn't
-    -- lowercase letters, digits, and hyphens.
+    -- lowercase letters, digits, and hyphens, starting with a letter or
+    -- digit.
     InvalidName Text
   | -- | No catalog has this name.
     UnknownCatalog Text

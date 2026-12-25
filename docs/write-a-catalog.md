@@ -20,7 +20,8 @@ check the catalog on every push. For each field and rule, see
    ```
 
    `name` is the short name users get when they add your catalog. Use
-   lowercase letters, digits, and hyphens.
+   lowercase letters, digits, and hyphens, and start with a letter or
+   digit.
 
 2. Add a `LICENSE` file at the root. Entries you write in the catalog
    itself use it.

@@ -386,21 +386,13 @@ addSpec = describe "addCatalog" $ do
       result <- unchanged env (addUrl env repo)
       result `shouldBe` Left (NameTaken "taken")
 
-    forM_ ["Upper", "under_score", "has space", "", "-"] $ \bad ->
-      it ((if bad == "-" then "accepts" else "rejects") <> " --name " <> show bad) $ withEnv $ \env -> do
-        -- SPEC GAP: the docs allow lowercase letters, digits, and hyphens
-        -- and don't say whether "-" or a leading hyphen is fine, so only
-        -- clearly bad names are listed here, except "-", assumed allowed.
+    forM_ ["Upper", "under_score", "has space", "", "-", "-tools"] $ \bad ->
+      it ("rejects --name " <> show bad) $ withEnv $ \env -> do
         writeSubs env subsHeader'
         (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
         let request = AddRequest (urlOf repo) (Just (Text.pack bad)) Nothing
-        if bad == "-"
-          then do
-            result <- addCatalog (envDirs env) request
-            fmap subscriptionName result `shouldBe` Right "-"
-          else do
-            result <- unchanged env (addCatalog (envDirs env) request)
-            result `shouldSatisfy` leftWith isInvalidName
+        result <- unchanged env (addCatalog (envDirs env) request)
+        result `shouldSatisfy` leftWith isInvalidName
 
     it "rejects a catalog name that isn't lowercase, changing nothing" $ withEnv $ \env -> do
       writeSubs env subsHeader'

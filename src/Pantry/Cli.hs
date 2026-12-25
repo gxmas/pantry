@@ -92,7 +92,7 @@ renderError = \case
   SubscriptionsProblems ds -> renderDiagnostics ds
   CatalogProblems ds -> "error: the catalog has problems, so Pantry didn't add it:\n" <> renderDiagnostics ds
   NameTaken n -> line ("a catalog named " <> q n <> " already exists; choose another name with --name")
-  InvalidName n -> line (q n <> " isn't a valid catalog name; use lowercase letters, digits, and hyphens, and choose one with --name")
+  InvalidName n -> line (q n <> " isn't a valid catalog name; start with a lowercase letter or digit, use only lowercase letters, digits, and hyphens, and choose one with --name")
   UnknownCatalog n -> line ("no catalog named " <> q n <> "; see pantry catalog list")
   InvalidLocation m -> line m
   GitMissing -> line "git isn't installed; Pantry needs it to fetch catalogs"

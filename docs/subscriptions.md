@@ -31,7 +31,8 @@ catalogs:
   know.
 - `catalogs`: required. A mapping from catalog name to its location. May be
   empty. Order doesn't matter.
-- A catalog name uses lowercase letters, digits, and hyphens, like the
+- A catalog name uses lowercase letters, digits, and hyphens, and starts
+  with a letter or digit, like the
   `name` a catalog suggests for itself.
 - Each catalog has exactly one of:
   - `url`: a git repository, as a full URL with scheme and host, e.g.
@@ -98,7 +99,7 @@ Pantry checks the catalog before adding it:
 3. Pantry picks the name from the first of these that exists: `--name`,
    the catalog's own `name`, and the last part of the URL or directory,
    without a trailing `.git`. The name must use lowercase letters,
-   digits, and hyphens. When it doesn't, or when another catalog already
+   digits, and hyphens, and start with a letter or digit. When it doesn't, or when another catalog already
    has that name, Pantry adds nothing and asks for `--name`.
 4. Pantry adds the catalog to the subscriptions file and, for a URL,
    records the fetched commit in the state file.

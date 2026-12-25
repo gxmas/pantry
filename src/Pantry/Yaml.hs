@@ -199,13 +199,16 @@ satisfying ok rule key node = text key node `andThen` \t ->
   if ok t then pure t else problem (nodePos node) (quoted key <> " " <> rule <> ", got " <> quoted t)
 
 -- | A name safe to use as a folder name: lowercase letters, digits, and
--- hyphens. Used for the catalog's name and for entry names.
+-- hyphens, starting with a letter or digit. Used for the catalog's name and for entry names.
 safeName :: Text -> Node -> Decode Text
-safeName = satisfying isSafeName "must use only lowercase letters, digits, and hyphens"
+safeName = satisfying isSafeName "must start with a lowercase letter or digit and use only lowercase letters, digits, and hyphens"
 
--- | Lowercase letters, digits, and hyphens, and not empty.
+-- | Lowercase letters, digits, and hyphens, starting with a letter or
+-- digit. Never empty.
 isSafeName :: Text -> Bool
-isSafeName t = not (Text.null t) && Text.all (\c -> isAsciiLower c || isDigit c || c == '-') t
+isSafeName t = case Text.uncons t of
+  Just (c, _) -> (isAsciiLower c || isDigit c) && Text.all (\x -> isAsciiLower x || isDigit x || x == '-') t
+  Nothing -> False
 
 format :: Text -> Node -> Decode ()
 format key node = text key node `andThen` \t ->

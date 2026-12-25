@@ -127,7 +127,7 @@ error:
   by the problems in the same form as `pantry validate`. For a URL, each
   problem names the file under the URL.
 - `error: a catalog named "NAME" already exists; choose another name with --name`
-- `error: "NAME" isn't a valid catalog name; use lowercase letters, digits, and hyphens, and choose one with --name`
+- `error: "NAME" isn't a valid catalog name; start with a lowercase letter or digit, use only lowercase letters, digits, and hyphens, and choose one with --name`
 - `error: not a full URL: ...` or `error: --ref isn't allowed with a directory`
 - `error: git failed: MESSAGE`, with what git printed.
 - `error: git isn't installed; Pantry needs it to fetch catalogs`

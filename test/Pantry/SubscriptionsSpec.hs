@@ -254,6 +254,10 @@ spec = do
       rejects (named "\"../x\"") [Want 3 3 ["../x"]]
     it "rejects the empty name" $
       rejects (named "\"\"") [Want 3 3 []]
+    it "rejects a name starting with a hyphen" $
+      rejects (named "-a") [Want 3 3 []]
+    it "accepts a name starting with a digit" $
+      accepts (named "1-a") [Subscription "1-a" (LocalPath "/tmp/x")]
     it "accepts digits and hyphens" $
       accepts (named "a-1-b") [Subscription "a-1-b" (LocalPath "/tmp/x")]
 
