@@ -15,6 +15,7 @@ module Pantry.Subscriptions
   ) where
 
 import Data.Bifunctor (first)
+import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
@@ -69,7 +70,7 @@ readSubscriptions path = do
       Text.writeFile path defaultFile
       pure (Right defaultSubscriptions)
     else do
-      bytes <- BL.readFile path
+      bytes <- readStrict path
       home <- getHomeDirectory
       pure (parseSubscriptions path home bytes)
 
@@ -238,3 +239,8 @@ location home node =
 -- variable isn't set.
 subscriptionsFile :: IO FilePath
 subscriptionsFile = (</> "catalogs.yaml") <$> getXdgDirectory XdgConfig "pantry"
+
+-- | Read a whole file and close it, so a later write to it never finds
+-- it still open.
+readStrict :: FilePath -> IO BL.ByteString
+readStrict path = BL.fromStrict <$> BS.readFile path

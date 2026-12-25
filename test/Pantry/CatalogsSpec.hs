@@ -219,10 +219,10 @@ resultName = \case
 -- | Run an action that must leave the disk exactly as it was.
 unchanged :: Env -> IO a -> IO a
 unchanged env action = do
-  before <- snapshot env
+  old <- snapshot env
   result <- action
-  after <- snapshot env
-  after `shouldBe` before
+  new <- snapshot env
+  new `shouldBe` old
   pure result
 
 -- ---------------------------------------------------------------------
@@ -471,13 +471,13 @@ addSpec = describe "addCatalog" $ do
             , "    path: " <> Text.pack (envRoot env)
             ]
       writeSubs env original
-      before <- readSubsText env
+      old <- readSubsText env
       (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
       _ <- addUrl env repo
-      after <- readSubsText env
-      after `shouldSatisfy` Text.isPrefixOf before
-      after `shouldSatisfy` Text.isInfixOf "tools:"
-      after `shouldSatisfy` Text.isInfixOf (urlOf repo)
+      new <- readSubsText env
+      new `shouldSatisfy` Text.isPrefixOf old
+      new `shouldSatisfy` Text.isInfixOf "tools:"
+      new `shouldSatisfy` Text.isInfixOf (urlOf repo)
       map subscriptionName <$> subsOf env `shouldReturn` ["pre", "tools"]
 
     it "creates the subscriptions file when it doesn't exist" $ withEnv $ \env -> do

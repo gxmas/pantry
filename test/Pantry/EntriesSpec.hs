@@ -1,0 +1,658 @@
+-- | Tests for reading catalogs for @pantry list@ and @pantry show@, written
+-- from docs/cli.md, docs/subscriptions.md, docs/catalog-format.md, and the
+-- haddocks of "Pantry.Entries", not from any implementation.
+--
+-- Disk fixtures are built at runtime in a fresh scratch directory: local git
+-- repositories made with the @git@ program and referred to by
+-- @file:///absolute/path@ URLs, plus plain directories for @path@ catalogs.
+-- The 'Dirs' always point inside the scratch directory.
+--
+-- Where the docs are silent, a test carries a @SPEC GAP:@ comment that says
+-- what it assumes.
+module Pantry.EntriesSpec (spec) where
+
+import Control.Exception (bracket)
+import Control.Monad (forM_, void)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as BL
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Encoding
+import Pantry.Catalog
+  ( Catalog (..)
+  , Component (..)
+  , ComponentType (..)
+  , Tool (..)
+  , parseCatalog
+  )
+import Pantry.Catalogs
+import Pantry.Entries
+import Pantry.Yaml (Located (..))
+import System.Directory
+  ( canonicalizePath
+  , createDirectory
+  , createDirectoryIfMissing
+  , getTemporaryDirectory
+  , removeFile
+  , removePathForcibly
+  )
+import System.FilePath ((</>))
+import System.IO (hClose, openTempFile)
+import System.Process (readProcess)
+import Test.Hspec
+
+-- ---------------------------------------------------------------------
+-- Scratch environment
+
+data Env = Env
+  { envRoot :: FilePath
+  , envDirs :: Dirs
+  }
+
+withEnv :: (Env -> IO a) -> IO a
+withEnv action =
+  bracket
+    ( do
+        tmp <- getTemporaryDirectory
+        (file, handle) <- openTempFile tmp "pantry-entries"
+        hClose handle
+        removeFile file
+        createDirectory file
+        canonicalizePath file
+    )
+    removePathForcibly
+    ( \root -> do
+        createDirectoryIfMissing True (root </> "config" </> "pantry")
+        action
+          Env
+            { envRoot = root
+            , envDirs =
+                Dirs
+                  { dirsSubscriptions = root </> "config" </> "pantry" </> "catalogs.yaml"
+                  , dirsState = root </> "state" </> "pantry" </> "catalogs.yaml"
+                  , dirsCache = root </> "cache" </> "pantry" </> "catalogs"
+                  }
+            }
+    )
+
+writeUtf8 :: FilePath -> Text -> IO ()
+writeUtf8 path = ByteString.writeFile path . Encoding.encodeUtf8
+
+writeSubs :: Env -> [Text] -> IO ()
+writeSubs env = writeUtf8 (dirsSubscriptions (envDirs env)) . Text.unlines
+
+cacheOf :: Env -> Text -> FilePath
+cacheOf env name = dirsCache (envDirs env) </> Text.unpack name
+
+-- ---------------------------------------------------------------------
+-- Fixtures
+
+git :: FilePath -> [String] -> IO String
+git dir args = readProcess "git" (["-C", dir] <> args) ""
+
+commitFiles :: FilePath -> [(FilePath, Text)] -> IO Text
+commitFiles dir files = do
+  forM_ files $ \(file, contents) -> do
+    createDirectoryIfMissing True (dir </> dirOf file)
+    writeUtf8 (dir </> file) contents
+  void (git dir ["add", "-A"])
+  void (git dir ["commit", "-q", "-m", "change"])
+  Text.strip . Text.pack <$> git dir ["rev-parse", "HEAD"]
+  where
+    dirOf = reverse . dropWhile (/= '/') . reverse
+
+-- | A new git repository under the scratch directory holding the given
+-- files. Returns its path and the commit.
+mkRepo :: Env -> FilePath -> [(FilePath, Text)] -> IO (FilePath, Text)
+mkRepo env name files = do
+  let dir = envRoot env </> "repos" </> name
+  createDirectoryIfMissing True dir
+  void (git dir ["init", "-q", "-b", "main"])
+  void (git dir ["config", "user.email", "test@example.com"])
+  void (git dir ["config", "user.name", "Test"])
+  void (git dir ["config", "commit.gpgsign", "false"])
+  commit <- commitFiles dir files
+  pure (dir, commit)
+
+-- | A plain directory holding a catalog, for @path@ catalogs.
+mkPlain :: Env -> FilePath -> [(FilePath, Text)] -> IO FilePath
+mkPlain env name files = do
+  let dir = envRoot env </> "plain" </> name
+  createDirectoryIfMissing True dir
+  forM_ files $ \(file, contents) -> do
+    createDirectoryIfMissing True (dir </> reverse (dropWhile (/= '/') (reverse file)))
+    writeUtf8 (dir </> file) contents
+  pure dir
+
+urlOf :: FilePath -> Text
+urlOf dir = "file://" <> Text.pack dir
+
+urlSub :: Text -> FilePath -> [Text]
+urlSub name dir = ["  " <> name <> ":", "    url: " <> urlOf dir]
+
+pathSub :: Text -> FilePath -> [Text]
+pathSub name dir = ["  " <> name <> ":", "    path: " <> Text.pack dir]
+
+subsHeader :: [Text]
+subsHeader = ["format: 1", "catalogs:"]
+
+-- | Add a repo as a url catalog with an explicit name.
+addAs :: Env -> Text -> FilePath -> IO ()
+addAs env name dir =
+  addCatalog (envDirs env) (AddRequest (urlOf dir) (Just name) Nothing) >>= \case
+    Right _ -> pure ()
+    Left err -> expectationFailure ("fixture could not be added: " <> show err)
+
+-- ---------------------------------------------------------------------
+-- Catalog YAML
+
+hash40 :: Text
+hash40 = "37a77f767cd0a409a746e00bff005f6a9166d218"
+
+catalogDoc :: [Text] -> Text
+catalogDoc entries =
+  Text.unlines $
+    [ "format: 1"
+    , "categories:"
+    , "  explanation: Help you understand things."
+    , "  workflow: Shape how work flows."
+    ]
+      <> if null entries then ["components: []"] else "components:" : concatMap Text.lines entries
+
+-- | A referenced entry: no path, has @source.commit@.
+refEntry :: Text -> Text -> Text -> Text -> Text -> Text
+refEntry name ty cat status tools =
+  Text.unlines
+    [ "  - name: " <> name
+    , "    type: " <> ty
+    , "    category: " <> cat
+    , "    status: " <> status
+    , "    works_with: [" <> tools <> "]"
+    , "    invocation: manual"
+    , "    description: About " <> name <> "."
+    , "    source:"
+    , "      license: MIT"
+    , "      repo: https://example.com/up"
+    , "      path: up/" <> name
+    , "      commit: " <> hash40
+    ]
+
+-- | A planned entry: neither path nor commit.
+plannedEntry :: Text -> Text -> Text -> Text -> Text
+plannedEntry name ty cat tools =
+  Text.unlines
+    [ "  - name: " <> name
+    , "    type: " <> ty
+    , "    category: " <> cat
+    , "    works_with: [" <> tools <> "]"
+    , "    invocation: auto"
+    , "    description: Planned " <> name <> "."
+    , "    source:"
+    , "      license: MIT"
+    , "      repo: https://example.com/up"
+    , "      path: up/" <> name
+    ]
+
+-- | A stored entry at @components/NAME@. The directory needs a LICENSE.
+storedEntry :: Text -> Text -> Text -> Text -> Text -> Text
+storedEntry name ty cat status tools =
+  Text.unlines
+    [ "  - name: " <> name
+    , "    type: " <> ty
+    , "    category: " <> cat
+    , "    path: components/" <> name
+    , "    status: " <> status
+    , "    works_with: [" <> tools <> "]"
+    , "    invocation: manual"
+    , "    description: Stored " <> name <> "."
+    ]
+
+licenseFile :: Text -> (FilePath, Text)
+licenseFile name = ("components/" <> Text.unpack name </> "LICENSE", "MIT License\n")
+
+invalidYaml :: Text
+invalidYaml = "format: 1\nbogus: true\ncategories: {}\ncomponents: []\n"
+
+-- | The components of a catalog document.
+componentsOf :: Text -> [Component]
+componentsOf yaml =
+  case parseCatalog (BL.fromStrict (Encoding.encodeUtf8 yaml)) of
+    Right catalog -> catalogComponents catalog
+    Left problems -> error ("fixture does not parse: " <> show problems)
+
+-- | The one component of a one-entry document.
+oneComponent :: Text -> Component
+oneComponent block = case componentsOf (catalogDoc [block]) of
+  [c] -> c
+  _ -> error "expected one component"
+
+entryIn :: Text -> Text -> Entry
+entryIn catalog block = Entry (CatalogRef catalog Nothing ("/cat/" <> Text.unpack catalog)) (oneComponent block)
+
+entryName :: Entry -> (Text, Text)
+entryName e = (refName (entryCatalog e), locValue (componentName (entryComponent e)))
+
+skippedName :: Skipped -> Text
+skippedName = \case
+  NotFetched n -> n
+  CacheMissing n -> n
+  HasProblems n _ -> n
+
+load :: Env -> IO ([Entry], [Skipped])
+load env =
+  loadEntries (envDirs env) >>= \case
+    Right r -> pure r
+    Left err -> expectationFailure ("loadEntries failed: " <> show err) >> pure ([], [])
+
+-- ---------------------------------------------------------------------
+
+spec :: Spec
+spec = do
+  loadSpec
+  matchesSpec
+  findSpec
+  renderEntriesSpec
+  renderEntrySpec
+
+loadSpec :: Spec
+loadSpec = describe "loadEntries" $ do
+  it "reads a url catalog at the recorded commit, with its ref" $ withEnv $ \env -> do
+    let yaml = catalogDoc [refEntry "alpha" "skill" "explanation" "ready" "claude-code"]
+    (repo, commit) <- mkRepo env "tools" [("catalog.yaml", yaml)]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "tools" repo
+    (entries, skipped) <- load env
+    skipped `shouldBe` []
+    entries
+      `shouldBe` [Entry (CatalogRef "tools" (Just commit) (cacheOf env "tools")) c | c <- componentsOf yaml]
+    Text.length commit `shouldBe` 40
+
+  it "reads a stored entry of a url catalog" $ withEnv $ \env -> do
+    let yaml = catalogDoc [storedEntry "beta" "agent" "workflow" "needs-work" "codex"]
+    (repo, _) <- mkRepo env "stor" [("catalog.yaml", yaml), licenseFile "beta"]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "stor" repo
+    (entries, skipped) <- load env
+    skipped `shouldBe` []
+    map entryName entries `shouldBe` [("stor", "beta")]
+
+  it "reads a path catalog as it is now, with no commit and its directory" $ withEnv $ \env -> do
+    let yaml = catalogDoc [plannedEntry "gamma" "cli" "workflow" ""]
+    dir <- mkPlain env "mine" [("catalog.yaml", yaml)]
+    writeSubs env (subsHeader <> pathSub "mine" dir)
+    (entries, skipped) <- load env
+    skipped `shouldBe` []
+    entries `shouldBe` [Entry (CatalogRef "mine" Nothing dir) c | c <- componentsOf yaml]
+
+  it "sees edits to a path catalog made after the first read" $ withEnv $ \env -> do
+    dir <- mkPlain env "mine" [("catalog.yaml", catalogDoc [plannedEntry "one" "cli" "workflow" ""])]
+    writeSubs env (subsHeader <> pathSub "mine" dir)
+    _ <- load env
+    writeUtf8 (dir </> "catalog.yaml") (catalogDoc [plannedEntry "two" "cli" "workflow" ""])
+    (entries, _) <- load env
+    map entryName entries `shouldBe` [("mine", "two")]
+
+  it "sorts by catalog name, then entry name" $ withEnv $ \env -> do
+    zeta <-
+      mkPlain env "zeta" [("catalog.yaml", catalogDoc [plannedEntry "b" "cli" "workflow" "", plannedEntry "a" "cli" "workflow" ""])]
+    alpha <-
+      mkPlain env "alpha" [("catalog.yaml", catalogDoc [plannedEntry "z" "cli" "workflow" "", plannedEntry "m" "cli" "workflow" ""])]
+    writeSubs env (subsHeader <> pathSub "zeta" zeta <> pathSub "alpha" alpha)
+    (entries, _) <- load env
+    map entryName entries `shouldBe` [("alpha", "m"), ("alpha", "z"), ("zeta", "a"), ("zeta", "b")]
+
+  it "returns a catalog with zero entries as no entries and no skip" $ withEnv $ \env -> do
+    dir <- mkPlain env "empty" [("catalog.yaml", catalogDoc [])]
+    writeSubs env (subsHeader <> pathSub "empty" dir)
+    load env `shouldReturn` ([], [])
+
+  it "returns nothing for an empty subscriptions list" $ withEnv $ \env -> do
+    writeSubs env ["format: 1", "catalogs: {}"]
+    load env `shouldReturn` ([], [])
+
+  it "skips a url catalog with no recorded commit as NotFetched" $ withEnv $ \env -> do
+    (repo, _) <- mkRepo env "never" [("catalog.yaml", catalogDoc [])]
+    writeSubs env (subsHeader <> urlSub "never" repo)
+    load env `shouldReturn` ([], [NotFetched "never"])
+
+  it "skips a catalog whose cache folder was deleted as CacheMissing" $ withEnv $ \env -> do
+    (repo, _) <- mkRepo env "gone" [("catalog.yaml", catalogDoc [refEntry "a" "skill" "workflow" "ready" "codex"])]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "gone" repo
+    removePathForcibly (cacheOf env "gone")
+    load env `shouldReturn` ([], [CacheMissing "gone"])
+
+  it "skips a catalog whose cache folder is at another commit as CacheMissing" $ withEnv $ \env -> do
+    (repo, _) <- mkRepo env "moved" [("catalog.yaml", catalogDoc [refEntry "a" "skill" "workflow" "ready" "codex"])]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "moved" repo
+    void (git (cacheOf env "moved") ["-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "drift"])
+    load env `shouldReturn` ([], [CacheMissing "moved"])
+
+  it "skips an invalid path catalog with its problems and still loads the others" $ withEnv $ \env -> do
+    bad <- mkPlain env "bad" [("catalog.yaml", invalidYaml)]
+    good <- mkPlain env "good" [("catalog.yaml", catalogDoc [plannedEntry "ok" "cli" "workflow" ""])]
+    writeSubs env (subsHeader <> pathSub "bad" bad <> pathSub "good" good)
+    (entries, skipped) <- load env
+    map entryName entries `shouldBe` [("good", "ok")]
+    case skipped of
+      [HasProblems "bad" problems] -> problems `shouldSatisfy` (not . null)
+      other -> expectationFailure ("unexpected skipped list: " <> show other)
+
+  it "lists skipped catalogs sorted by name" $ withEnv $ \env -> do
+    zz <- mkPlain env "zz" [("catalog.yaml", invalidYaml)]
+    aa <- mkPlain env "aa" [("catalog.yaml", invalidYaml)]
+    (repo, _) <- mkRepo env "mm" [("catalog.yaml", catalogDoc [])]
+    writeSubs env (subsHeader <> pathSub "zz" zz <> urlSub "mm" repo <> pathSub "aa" aa)
+    (entries, skipped) <- load env
+    entries `shouldBe` []
+    map skippedName skipped `shouldBe` ["aa", "mm", "zz"]
+
+  it "returns Left SubscriptionsProblems for a broken subscriptions file" $ withEnv $ \env -> do
+    writeSubs env ["format: 1", "catalogs: 5"]
+    loadEntries (envDirs env) >>= \case
+      Left (SubscriptionsProblems (_ : _)) -> pure ()
+      other -> expectationFailure ("expected SubscriptionsProblems, got " <> show other)
+
+-- ---------------------------------------------------------------------
+
+skillEntry, agentEntry, hookReady, plannedCli, needsWork :: Entry
+skillEntry = entryIn "official" (refEntry "restate" "skill" "explanation" "ready" "claude-code, codex")
+agentEntry = entryIn "mine" (refEntry "helper" "agent" "workflow" "ready" "cursor")
+hookReady = entryIn "mine" (storedEntry "guard" "hook" "workflow" "ready" "claude-code")
+plannedCli = entryIn "official" (plannedEntry "tool" "cli" "workflow" "codex")
+needsWork = entryIn "official" (refEntry "rough" "skill" "explanation" "needs-work" "claude-code")
+
+matchesSpec :: Spec
+matchesSpec = describe "matches" $ do
+  let allEntries = [skillEntry, agentEntry, hookReady, plannedCli, needsWork]
+      keep f = map entryName (filter (matches f) allEntries)
+
+  it "keeps everything with noFilter" $
+    keep noFilter `shouldBe` map entryName allEntries
+
+  it "filters by catalog" $
+    keep noFilter {filterCatalog = Just "mine"} `shouldBe` [("mine", "helper"), ("mine", "guard")]
+
+  it "matches no entry for a catalog nobody has" $
+    keep noFilter {filterCatalog = Just "nope"} `shouldBe` []
+
+  it "filters by type" $ do
+    keep noFilter {filterType = Just Skill} `shouldBe` [("official", "restate"), ("official", "rough")]
+    keep noFilter {filterType = Just Cli} `shouldBe` [("official", "tool")]
+    keep noFilter {filterType = Just Library} `shouldBe` []
+
+  it "filters by a tool in works_with, including when there are several" $ do
+    keep noFilter {filterTool = Just Codex} `shouldBe` [("official", "restate"), ("official", "tool")]
+    keep noFilter {filterTool = Just ClaudeCode}
+      `shouldBe` [("official", "restate"), ("mine", "guard"), ("official", "rough")]
+    keep noFilter {filterTool = Just Cursor} `shouldBe` [("mine", "helper")]
+
+  it "filters by category" $ do
+    keep noFilter {filterCategory = Just "explanation"} `shouldBe` [("official", "restate"), ("official", "rough")]
+    keep noFilter {filterCategory = Just "missing"} `shouldBe` []
+
+  -- SPEC GAP: category names are compared exactly, with case.
+  it "compares the category exactly" $
+    keep noFilter {filterCategory = Just "Explanation"} `shouldBe` []
+
+  it "with --ready keeps only ready entries, dropping needs-work and planned" $
+    keep noFilter {filterReady = True}
+      `shouldBe` [("official", "restate"), ("mine", "helper"), ("mine", "guard")]
+
+  it "requires every set field to match" $ do
+    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") False)
+      `shouldBe` [("official", "restate"), ("official", "rough")]
+    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") True)
+      `shouldBe` [("official", "restate")]
+    keep (Filter (Just "mine") (Just Skill) Nothing Nothing False) `shouldBe` []
+    keep (Filter (Just "mine") Nothing (Just Codex) Nothing False) `shouldBe` []
+    keep (Filter Nothing (Just Hook) Nothing (Just "workflow") True) `shouldBe` [("mine", "guard")]
+
+-- ---------------------------------------------------------------------
+
+findSpec :: Spec
+findSpec = describe "findEntry" $ do
+  let a = entryIn "alpha" (refEntry "shared" "skill" "workflow" "ready" "codex")
+      b = entryIn "beta" (refEntry "shared" "skill" "workflow" "ready" "codex")
+      only = entryIn "beta" (refEntry "solo" "skill" "workflow" "ready" "codex")
+      entries = [a, b, only]
+      catalogs = ["alpha", "beta", "skipped"]
+
+  it "finds CATALOG/ENTRY" $ do
+    findEntry catalogs "alpha/shared" entries `shouldBe` Found a
+    findEntry catalogs "beta/shared" entries `shouldBe` Found b
+
+  it "finds a bare name that only one catalog has" $
+    findEntry catalogs "solo" entries `shouldBe` Found only
+
+  it "reports a bare name in two catalogs as Ambiguous, sorted by catalog" $ do
+    findEntry catalogs "shared" entries `shouldBe` Ambiguous [a, b]
+    -- Input order must not matter.
+    findEntry catalogs "shared" [only, b, a] `shouldBe` Ambiguous [a, b]
+
+  it "reports NoEntry for an unknown bare name" $
+    findEntry catalogs "missing" entries `shouldBe` NoEntry
+
+  it "reports NoEntry for a known catalog without that entry" $
+    findEntry catalogs "alpha/solo" entries `shouldBe` NoEntry
+
+  it "reports NoCatalog with the catalog name for an unknown catalog" $
+    findEntry catalogs "nope/shared" entries `shouldBe` NoCatalog "nope"
+
+  it "reports NoEntry, not NoCatalog, for a catalog that is known but skipped" $
+    findEntry catalogs "skipped/anything" entries `shouldBe` NoEntry
+
+  it "reports NoEntry on an empty entry list" $
+    findEntry catalogs "alpha/shared" [] `shouldBe` NoEntry
+
+  -- SPEC GAP: a name with an empty side, such as "alpha/", has no entry
+  -- named "" and is a known catalog, so it gives NoEntry.
+  it "reports NoEntry for a known catalog with an empty entry name" $
+    findEntry catalogs "alpha/" entries `shouldBe` NoEntry
+
+-- ---------------------------------------------------------------------
+
+renderEntriesSpec :: Spec
+renderEntriesSpec = describe "renderEntries" $ do
+  -- SPEC GAP: docs show lines without saying whether the last ends in a
+  -- newline. Assume every line, header included, ends with one, and that
+  -- the last column (DESCRIPTION) isn't padded.
+  let restate =
+        Entry
+          (CatalogRef "official" (Just (Text.replicate 40 "c")) "/c/official")
+          (oneComponent restateBlock)
+      restateBlock =
+        Text.unlines
+          [ "  - name: restate"
+          , "    type: skill"
+          , "    category: explanation"
+          , "    path: components/restate"
+          , "    status: ready"
+          , "    works_with: [claude-code, codex]"
+          , "    invocation: manual"
+          , "    description: Has the agent say back what it thinks you want and why."
+          ]
+
+  it "prints nothing for no entries" $
+    renderEntries [] `shouldBe` ""
+
+  it "prints the header and a line, matching the docs example" $
+    renderEntries [restate]
+      `shouldBe` Text.unlines
+        [ "NAME              TYPE   STATUS  TOOLS              DESCRIPTION"
+        , "official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why."
+        ]
+
+  it "pads each column to its longest value, header included" $
+    renderEntries [skillEntry, agentEntry, plannedCli]
+      `shouldBe` Text.unlines
+        [ "NAME              TYPE   STATUS   TOOLS              DESCRIPTION"
+        , "official/restate  skill  ready    claude-code,codex  About restate."
+        , "mine/helper       agent  ready    cursor             About helper."
+        , "official/tool     cli    planned  codex              Planned tool."
+        ]
+
+  it "shows needs-work and planned statuses and - for no tools" $ do
+    let noTools = entryIn "c" (plannedEntry "idea" "library" "workflow" "")
+        out = Text.lines (renderEntries [needsWork, noTools])
+    length out `shouldBe` 3
+    (out !! 1) `shouldSatisfy` Text.isInfixOf "needs-work"
+    (out !! 2) `shouldSatisfy` Text.isInfixOf "planned"
+    map Text.words (drop 2 out) `shouldSatisfy` all (elem "-")
+
+  it "prints entries in the order given" $ do
+    let out = Text.lines (renderEntries [needsWork, skillEntry])
+    map (Text.takeWhile (/= ' ')) (drop 1 out) `shouldBe` ["official/rough", "official/restate"]
+
+-- ---------------------------------------------------------------------
+
+-- | A field line: two spaces, then the label and colon padded to 16, then a
+-- space.
+fld :: Text -> Text -> Text
+fld label value = "  " <> Text.justifyLeft 17 ' ' (label <> ":") <> value
+
+-- | A continuation line of a list field, aligned under the first value.
+cont :: Text -> Text
+cont value = Text.replicate 19 " " <> value
+
+restateStored :: Entry
+restateStored =
+  Entry
+    (CatalogRef "official" (Just ("cec9076" <> Text.replicate 33 "a")) "/cache/official")
+    (oneComponent block)
+  where
+    block =
+      Text.unlines
+        [ "  - name: restate"
+        , "    type: skill"
+        , "    category: explanation"
+        , "    path: components/restate"
+        , "    status: ready"
+        , "    works_with: [claude-code, codex]"
+        , "    invocation: manual"
+        , "    description: Has the agent say back what it thinks you want and why."
+        , "    source:"
+        , "      license: MIT"
+        , "      repo: https://github.com/cursor/plugins"
+        , "      path: pstack/skills/in-your-own-words"
+        , "      commit: " <> hash40
+        , "      name: in-your-own-words"
+        , "      note: The copy renames the skill from in-your-own-words to restate."
+        ]
+
+fullBlock :: Text
+fullBlock =
+  Text.unlines
+    [ "  - name: self-review"
+    , "    type: skill"
+    , "    category: workflow"
+    , "    tags: [quality, hooks]"
+    , "    path: components/self-review"
+    , "    status: needs-work"
+    , "    works_with: [claude-code, cursor]"
+    , "    invocation: auto"
+    , "    description: Checks the changes."
+    , "    use_when:"
+    , "      - Before a turn ends"
+    , "      - After large edits"
+    , "    requires: [restate, other]"
+    , "    includes:"
+    , "      - {type: hook, name: self-review-check}"
+    , "      - {type: script, name: hook.py}"
+    , "    caveats: Slow on big repos."
+    , "    source:"
+    , "      license: MIT"
+    , "      repo: https://example.com/up"
+    , "      path: up/self-review"
+    , "      commit: " <> hash40
+    , "      name: reviewer"
+    , "      note: Reworked."
+    ]
+
+renderEntrySpec :: Spec
+renderEntrySpec = describe "renderEntry" $ do
+  -- SPEC GAP: assume the output ends with a newline after the last line.
+  it "matches the docs example for the stored restate entry" $
+    renderEntry restateStored
+      `shouldBe` Text.unlines
+        [ "official/restate"
+        , "  description:     Has the agent say back what it thinks you want and why."
+        , "  type:            skill"
+        , "  category:        explanation"
+        , "  status:          ready"
+        , "  works with:      claude-code, codex"
+        , "  invocation:      manual"
+        , "  catalog:         official at cec9076"
+        , "  install from:    the catalog, components/restate"
+        , "  upstream:        https://github.com/cursor/plugins pstack/skills/in-your-own-words"
+        , "  upstream commit: 37a77f767cd0a409a746e00bff005f6a9166d218"
+        , "  upstream name:   in-your-own-words"
+        , "  license:         MIT"
+        , "  note:            The copy renames the skill from in-your-own-words to restate."
+        ]
+
+  -- SPEC GAP: tags and requires are "joined by commas"; assume ", " as the
+  -- docs example does for works with. Values align at a fixed column (the
+  -- width of the longest label, "upstream commit:"), even when that field
+  -- is absent.
+  it "shows every field in order, lists one per line, and includes as TYPE NAME" $
+    renderEntry (Entry (CatalogRef "mine" Nothing "/home/me/cat") (oneComponent fullBlock))
+      `shouldBe` Text.unlines
+        [ "mine/self-review"
+        , fld "description" "Checks the changes."
+        , fld "type" "skill"
+        , fld "category" "workflow"
+        , fld "tags" "quality, hooks"
+        , fld "status" "needs-work"
+        , fld "works with" "claude-code, cursor"
+        , fld "invocation" "auto"
+        , fld "use when" "Before a turn ends"
+        , cont "After large edits"
+        , fld "requires" "restate, other"
+        , fld "includes" "hook self-review-check"
+        , cont "script hook.py"
+        , fld "caveats" "Slow on big repos."
+        , fld "catalog" "mine in /home/me/cat"
+        , fld "install from" "the catalog, components/self-review"
+        , fld "upstream" "https://example.com/up up/self-review"
+        , fld "upstream commit" hash40
+        , fld "upstream name" "reviewer"
+        , fld "license" "MIT"
+        , fld "note" "Reworked."
+        ]
+
+  it "shows a url catalog as NAME at the first 7 characters of the commit" $
+    renderEntry restateStored `shouldSatisfy` Text.isInfixOf (fld "catalog" "official at cec9076" <> "\n")
+
+  it "shows a path catalog as NAME in DIRECTORY" $
+    renderEntry (Entry (CatalogRef "mine" Nothing "/x/y") (entryComponent skillEntry))
+      `shouldSatisfy` Text.isInfixOf (fld "catalog" "mine in /x/y" <> "\n")
+
+  it "installs a referenced entry from upstream at the first 7 characters of its commit" $
+    renderEntry skillEntry
+      `shouldSatisfy` Text.isInfixOf (fld "install from" ("upstream at " <> Text.take 7 hash40) <> "\n")
+
+  it "installs a planned entry from nowhere yet" $
+    renderEntry plannedCli `shouldSatisfy` Text.isInfixOf (fld "install from" "not installable yet" <> "\n")
+
+  it "shows status planned for a planned entry" $
+    renderEntry plannedCli `shouldSatisfy` Text.isInfixOf (fld "status" "planned" <> "\n")
+
+  it "starts with CATALOG/ENTRY on its own line" $
+    take 1 (Text.lines (renderEntry skillEntry)) `shouldBe` ["official/restate"]
+
+  it "leaves out fields the entry doesn't have" $ do
+    let out = renderEntry plannedCli
+        has label = any (Text.isPrefixOf ("  " <> label <> ":")) (Text.lines out)
+    mapM_ (\l -> has l `shouldBe` False) ["tags", "use when", "requires", "includes", "caveats", "upstream commit", "upstream name", "note"]
+    mapM_ (\l -> has l `shouldBe` True) ["description", "type", "category", "status", "works with", "invocation", "catalog", "install from", "upstream", "license"]
+
+  it "leaves out upstream fields for an entry written in the catalog itself" $ do
+    let own = entryIn "mine" (storedEntry "plain" "script" "workflow" "ready" "codex")
+        lbls = map (Text.takeWhile (/= ':') . Text.strip) (Text.lines (renderEntry own))
+    lbls `shouldNotContain` ["upstream"]
+    lbls `shouldNotContain` ["upstream commit"]
+    lbls `shouldNotContain` ["upstream name"]
+    lbls `shouldNotContain` ["license"]
+    lbls `shouldNotContain` ["note"]

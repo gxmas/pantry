@@ -1,7 +1,7 @@
 # Manage your catalogs
 
-This guide shows how to follow a catalog, keep it up to date, and stop
-following it. For every option and message, see the
+This guide shows how to follow a catalog, keep it up to date, find
+entries in it, and stop following it. For every option and message, see the
 [command-line reference](cli.md). For the files these commands change,
 see [Subscriptions](subscriptions.md).
 
@@ -58,6 +58,28 @@ pantry catalog add ~/code/my-catalog
    commit of that catalog has problems. Pantry keeps using the commit it
    had, and lists the problems below the line. Tell the catalog's
    maintainers, and run the update again after they fix it.
+
+## Find an entry
+
+1. List the entries that match what you need:
+
+   ```sh
+   pantry list --tool codex --ready
+   ```
+
+   You can also narrow by `--catalog`, `--type`, and `--category`.
+
+2. Show one entry in full:
+
+   ```sh
+   pantry show official/restate
+   ```
+
+   A bare name such as `pantry show restate` works when only one catalog
+   has an entry by that name.
+
+If `pantry list` prints a note that a catalog isn't fetched or its
+fetched copy is missing, run `pantry catalog update`.
 
 ## Stop following a catalog
 

@@ -14,6 +14,8 @@ Pantry is early. Today it can:
   with its line and column
 - follow catalogs from git or from a directory with `pantry catalog add`,
   `list`, `remove`, and `update`
+- browse the entries of all your catalogs with `pantry list` and
+  `pantry show`
 
 It can't install anything yet. See the [roadmap](#roadmap).
 
@@ -36,7 +38,7 @@ The first version, in order:
 2. `pantry catalog list`. Done.
 3. `pantry catalog add`, `remove`, and `update`, which fetch catalogs with
    git. Done.
-4. `pantry list` and `pantry show <name>`, across all your catalogs.
+4. `pantry list` and `pantry show <name>`, across all your catalogs. Done.
 5. `pantry install` and `uninstall` for skills in Claude Code and Codex,
    with a record of what was installed.
 6. `pantry site`, which builds a browse page for a catalog.

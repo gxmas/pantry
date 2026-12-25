@@ -4,6 +4,7 @@ module Pantry.Validate
   ) where
 
 import Control.Exception (IOException, try)
+import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.List (isPrefixOf, sortOn)
 import Data.Maybe (mapMaybe)
@@ -22,7 +23,7 @@ validateDir dir = do
   let file = dir </> "catalog.yaml"
       diagnostic (pos, message) = Diagnostic file pos message
   found <- doesFileExist file
-  contents <- try (BL.readFile file)
+  contents <- try (readStrict file)
   problems <- case contents of
     Left (err :: IOException)
       | not found -> pure [(Nothing, "no catalog.yaml here; pass the catalog's directory, e.g. pantry validate path/to/catalog")]
@@ -136,3 +137,8 @@ escapes path = isAbsolute path || any (< 0) (scanl step 0 (splitDirectories path
     step depth ".." = depth - 1
     step depth "." = depth
     step depth _ = depth + 1
+
+-- | Read a whole file and close it, so a later write to it never finds
+-- it still open.
+readStrict :: FilePath -> IO BL.ByteString
+readStrict path = BL.fromStrict <$> BS.readFile path

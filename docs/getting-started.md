@@ -2,8 +2,8 @@
 
 In this tutorial you build Pantry from source, write a catalog with one
 skill in it, and let `pantry validate` find a mistake in it. Then you
-fetch the default catalog and follow your own. It takes about ten
-minutes, most of it the first build.
+fetch the default catalog, follow your own, and browse the entries of
+both. It takes about ten minutes, most of it the first build.
 
 You need GHC 9.10.3, cabal 3.14 or later, and git. `ghcup` installs the
 first two.
@@ -179,7 +179,59 @@ default catalog.
    official  https://github.com/gxmas/pantry-catalog (main) at cec9076
    ```
 
-5. Stop following your catalog:
+5. List the entries in all your catalogs:
+
+   ```sh
+   pantry list
+   ```
+
+   Each entry shows as `CATALOG/ENTRY`. Your `sharpen` is next to the
+   default catalog's:
+
+   ```
+   NAME              TYPE   STATUS  TOOLS              DESCRIPTION
+   mine/sharpen      skill  ready   claude-code        Rewrites your prompt to ask for a deeper version of the task.
+   official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why, so you can correct it before it starts.
+   official/sharpen  skill  ready   claude-code,codex  Rewrites your prompt to ask for a deeper version of the task, not a bigger one.
+   official/unslop   skill  ready   claude-code,codex  Removes AI-sounding patterns from writing.
+   ```
+
+6. Show your entry in full:
+
+   ```sh
+   pantry show sharpen
+   ```
+
+   Two catalogs have a `sharpen`, so Pantry asks which one:
+
+   ```
+   error: "sharpen" is in more than one catalog; name one of: mine/sharpen, official/sharpen
+   ```
+
+7. Name the catalog too:
+
+   ```sh
+   pantry show mine/sharpen
+   ```
+
+   You see every field of the entry, and where install will get it from:
+
+   ```
+   mine/sharpen
+     description:     Rewrites your prompt to ask for a deeper version of the task.
+     type:            skill
+     category:        writing
+     status:          ready
+     works with:      claude-code
+     invocation:      manual
+     catalog:         mine in /home/you/my-catalog
+     install from:    upstream at bf0c7cd
+     upstream:        https://github.com/cursor/plugins pstack/skills/sharpen
+     upstream commit: bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7
+     license:         MIT
+   ```
+
+8. Stop following your catalog:
 
    ```sh
    pantry catalog remove mine

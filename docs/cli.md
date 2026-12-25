@@ -263,13 +263,16 @@ output.
 
 ```
 NAME              TYPE   STATUS  TOOLS              DESCRIPTION
-official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why.
+mine/sharpen      skill  ready   claude-code        Rewrites your prompt to ask for a deeper version of the task.
+official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why, so you can correct it before it starts.
+official/unslop   skill  ready   claude-code,codex  Removes AI-sounding patterns from writing.
 ```
 
 - `NAME` is `CATALOG/ENTRY`.
 - `STATUS` is `ready`, `needs-work`, or `planned`.
-- `TOOLS` is the `works_with` list joined by commas, or `-` when it's
-  empty.
+- `TOOLS` is the `works_with` list joined by `,` with no space, or `-`
+  when it's empty.
+- `DESCRIPTION` isn't padded or cut.
 
 ### Exit codes
 
@@ -293,25 +296,32 @@ Shows one entry in full.
 ### Output
 
 The entry's `CATALOG/ENTRY` on the first line, then one line per field
-on standard output. Each field name ends with a colon, and the values
-line up. Pantry leaves out a field the entry doesn't have. A list holds
-one item per line, aligned under the first.
+on standard output:
+
+- Each line starts with two spaces and the field name, which ends with a
+  colon.
+- Every value starts at the same column, one space past the longest
+  field name, `upstream commit:`. The column is the same for every entry.
+- Pantry leaves out a field the entry doesn't have.
+- Some fields hold one item per line, aligned under the first.
 
 ```
 official/restate
-  description:     Has the agent say back what it thinks you want and why.
+  description:     Has the agent say back what it thinks you want and why, so you can correct it before it starts.
   type:            skill
   category:        explanation
   status:          ready
   works with:      claude-code, codex
   invocation:      manual
+  use when:        /restate
+                   before a large task
   catalog:         official at cec9076
   install from:    the catalog, components/restate
   upstream:        https://github.com/cursor/plugins pstack/skills/in-your-own-words
   upstream commit: 37a77f767cd0a409a746e00bff005f6a9166d218
   upstream name:   in-your-own-words
   license:         MIT
-  note:            The copy renames the skill from in-your-own-words to restate.
+  note:            The copy renames the skill from in-your-own-words to restate, so it runs as /restate.
 ```
 
 The fields appear in this order:
@@ -321,12 +331,12 @@ The fields appear in this order:
 | `description` | `description`. |
 | `type` | `type`. |
 | `category` | `category`. |
-| `tags` | `tags`, joined by commas. |
+| `tags` | `tags`, joined by `, `. |
 | `status` | `ready`, `needs-work`, or `planned`. |
-| `works with` | `works_with`, joined by commas. |
+| `works with` | `works_with`, joined by `, `. |
 | `invocation` | `manual` or `auto`. |
 | `use when` | `use_when`, one item per line. |
-| `requires` | `requires`, joined by commas. |
+| `requires` | `requires`, joined by `, `. |
 | `includes` | `includes`, one per line, as `TYPE NAME`, such as `hook self-review-check`. |
 | `caveats` | `caveats`. |
 | `catalog` | `CATALOG at COMMIT` for a catalog with a `url`, with the first 7 characters of the commit. `CATALOG in DIRECTORY` for a catalog with a `path`. |

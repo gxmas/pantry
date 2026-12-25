@@ -83,6 +83,7 @@ test-suite spec
   main-is:            Spec.hs
   other-modules:
     Pantry.CatalogsSpec
+    Pantry.EntriesSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
     Pantry.ValidateSpec

@@ -165,6 +165,7 @@ whole file instead, and drops its comments, in these cases:
 ## When Pantry goes online
 
 Only `pantry catalog add` and `pantry catalog update` fetch.
-`pantry catalog list` reads the files on disk. The planned `pantry list`,
-`show`, and `install` will read the commit recorded in the state file, so
-they will work offline and give the same answer until the next update.
+`pantry catalog list`, `pantry list`, and `pantry show` read only the
+files on disk. `pantry list` and `pantry show` read each catalog at the
+commit recorded in the state file, so they give the same answer until the
+next update. The planned `pantry install` will do the same.

@@ -246,7 +246,7 @@ readStateImpl dirs = do
   if not exists
     then pure Map.empty
     else do
-      bytes <- BL.readFile (dirsState dirs)
+      bytes <- readStrict (dirsState dirs)
       -- Pantry writes this file. When it can't be read, treat it as
       -- nothing fetched, and the next update writes it again.
       pure . either (const Map.empty) id $
@@ -344,7 +344,7 @@ validateAs url dir = map relabel <$> validateDir dir
 -- | The catalog's own @name@, if it sets one.
 catalogOwnName :: FilePath -> IO (Maybe Text)
 catalogOwnName dir = do
-  bytes <- BL.readFile (dir </> "catalog.yaml")
+  bytes <- readStrict (dir </> "catalog.yaml")
   pure $ case parseCatalog bytes of
     Right c -> locValue <$> catalogName c
     Left _ -> Nothing
@@ -410,3 +410,8 @@ freshDir parent prefix = go (0 :: Int)
       let dir = parent </> (prefix <> "-" <> show n)
       exists <- doesPathExist dir
       if exists then go (n + 1) else createDirectory dir >> pure dir
+
+-- | Read a whole file and close it, so a later write to it never finds
+-- it still open.
+readStrict :: FilePath -> IO BL.ByteString
+readStrict path = BL.fromStrict <$> BS.readFile path

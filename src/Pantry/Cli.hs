@@ -15,6 +15,7 @@ import Data.Text.IO qualified as Text
 import Data.Version (showVersion)
 import Options.Applicative
 import Pantry.Catalogs
+import Pantry.Entries
 import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
@@ -35,6 +36,10 @@ data Command
     CatalogRemove Text
   | -- | Fetch the latest commit of these catalogs, or of all of them.
     CatalogUpdate [Text]
+  | -- | List the entries of every catalog that match.
+    List Filter
+  | -- | Show one entry.
+    Show Text
   deriving stock (Eq, Show)
 
 main :: IO ()
@@ -75,7 +80,39 @@ run = \case
       Right results -> do
         mapM_ (Text.putStr . renderUpdate) results
         unless (all succeeded results) exitFailure
+  List f -> do
+    dirs <- defaultDirs
+    (entries, skipped, names) <- load dirs
+    case filterCatalog f of
+      Just c | c `notElem` names -> failWith (UnknownCatalog c)
+      _ -> pure ()
+    Text.putStr (renderEntries (filter (matches f) entries))
+    unless (all isNote skipped) exitFailure
+  Show arg -> do
+    dirs <- defaultDirs
+    (entries, _, names) <- load dirs
+    case findEntry names arg entries of
+      Found e -> Text.putStr (renderEntry e)
+      Ambiguous es ->
+        failText
+          ( "\"" <> arg <> "\" is in more than one catalog; name one of: "
+              <> Text.intercalate ", " [refName (entryCatalog e) <> "/" <> arg | e <- es]
+          )
+      NoEntry -> failText ("no entry named \"" <> arg <> "\"; see pantry list")
+      NoCatalog c -> failWith (UnknownCatalog c)
   where
+    -- Read every catalog, and print why any were skipped.
+    load dirs =
+      loadEntries dirs >>= \case
+        Left err -> failWith err
+        Right (entries, skipped) -> do
+          mapM_ (Text.hPutStr stderr . renderSkipped) skipped
+          names <- either (const []) (map subscriptionName) <$> readSubscriptions (dirsSubscriptions dirs)
+          pure (entries, skipped, names)
+    isNote = \case
+      HasProblems {} -> False
+      _ -> True
+    failText m = Text.hPutStrLn stderr ("error: " <> m) >> exitFailure
     succeeded = \case
       Kept {} -> False
       UpdateFailed {} -> False
@@ -103,6 +140,12 @@ renderError = \case
 
 renderDiagnostics :: [Diagnostic] -> Text
 renderDiagnostics = Text.unlines . map renderDiagnostic
+
+renderSkipped :: Skipped -> Text
+renderSkipped = \case
+  NotFetched n -> "note: " <> n <> " isn't fetched yet; run pantry catalog update\n"
+  CacheMissing n -> "note: " <> n <> "'s fetched copy is missing; run pantry catalog update\n"
+  HasProblems n ds -> "error: " <> n <> " has problems:\n" <> renderDiagnostics ds
 
 renderUpdate :: UpdateResult -> Text
 renderUpdate = \case
@@ -181,12 +224,38 @@ commands =
             (progDesc "Manage the catalogs you follow.")
         )
         <> command
+          "list"
+          ( info
+              ( fmap List $
+                  Filter
+                    <$> optional (strOption (long "catalog" <> metavar "NAME" <> help "Only entries in this catalog"))
+                    <*> optional (option (enumReader (Text.unpack . typeText)) (long "type" <> metavar "TYPE" <> help "Only entries of this type: skill, agent, hook, script, library, or cli"))
+                    <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Only entries that work with this tool: claude-code, codex, or cursor"))
+                    <*> optional (strOption (long "category" <> metavar "NAME" <> help "Only entries in this category"))
+                    <*> switch (long "ready" <> help "Only entries with status ready")
+              )
+              (progDesc "List the entries in your catalogs.")
+          )
+        <> command
+          "show"
+          ( info
+              (Show <$> strArgument (metavar "NAME" <> help "CATALOG/ENTRY, or ENTRY when only one catalog has it"))
+              (progDesc "Show one entry in full.")
+          )
+        <> command
         "validate"
         ( info
             (Validate <$> strArgument (metavar "DIR" <> value "." <> showDefault <> help "Catalog directory"))
             (progDesc "Check a catalog against the catalog format.")
         )
     )
+
+-- | Read one of a fixed set of values by name.
+enumReader :: (Enum a, Bounded a) => (a -> String) -> ReadM a
+enumReader name = eitherReader $ \s' ->
+  case [x | x <- [minBound .. maxBound], name x == s'] of
+    x : _ -> Right x
+    [] -> Left ("expected one of: " <> unwords (map name [minBound .. maxBound]))
 
 -- | The version @pantry --version@ prints.
 versionString :: String
