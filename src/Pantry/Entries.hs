@@ -26,11 +26,10 @@ module Pantry.Entries
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.List (sortOn)
-import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
-import Pantry.Catalogs (CatalogError (..), Dirs (..), readState)
+import Pantry.Catalogs (CatalogError (..), Dirs (..), fetchedFor, readFetched)
 import Pantry.Diagnostic (Diagnostic)
 import Pantry.Git qualified as Git
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
@@ -77,20 +76,20 @@ loadEntries dirs =
   readSubscriptions (dirsSubscriptions dirs) >>= \case
     Left ds -> pure (Left (SubscriptionsProblems ds))
     Right subs -> do
-      state <- readState dirs
+      state <- readFetched dirs
       results <- mapM (loadOne state) (sortOn subscriptionName subs)
       let entries = concat [es | Right es <- results]
           skipped = [sk | Left sk <- results]
       pure (Right (sortOn key entries, skipped))
   where
     key e = (refName (entryCatalog e), locValue (componentName (entryComponent e)))
-    loadOne state (Subscription name loc) = case loc of
+    loadOne state sub@(Subscription name loc) = case loc of
       LocalPath dir -> do
         problems <- validateDir dir
         if null problems
           then readEntries (CatalogRef name Nothing dir)
           else pure (Left (HasProblems name problems))
-      GitUrl _ _ -> case Map.lookup name state of
+      GitUrl _ _ -> case fetchedFor state sub of
         Nothing -> pure (Left (NotFetched name))
         Just commit -> do
           let dir = dirsCache dirs </> Text.unpack name

@@ -169,9 +169,11 @@ entryCard opts catName c =
                 Planned -> Nothing
               repo = Text.dropWhileEnd (== '/') (sourceRepo s)
               shown = sourceRepo s <> " " <> sourcePath s <> maybe "" ((" at " <>) . Text.take 7) commit
+          -- Only web URLs become links, so no other scheme reaches href.
+          let web = any (`Text.isPrefixOf` repo) ["https://", "http://"]
           row "Upstream" $ case commit of
-            Just h -> a_ [href_ (repo <> "/tree/" <> h <> "/" <> Text.dropWhile (== '/') (sourcePath s))] (toHtml shown)
-            Nothing -> toHtml shown
+            Just h | web -> a_ [href_ (repo <> "/tree/" <> h <> "/" <> Text.dropWhile (== '/') (sourcePath s))] (toHtml shown)
+            _ -> toHtml shown
           forM_ (sourceName s) (row "Upstream name" . toHtml)
           row "License" (toHtml (sourceLicense s))
           forM_ (sourceNote s) (row "Note" . toHtml)

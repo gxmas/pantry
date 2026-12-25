@@ -13,7 +13,7 @@
 -- what it assumes.
 module Pantry.InstallSpec (spec) where
 
-import Control.Exception (bracket)
+import Control.Exception (SomeException, bracket, finally, try)
 import Control.Monad (forM_, void)
 import Data.ByteString qualified as ByteString
 import Data.List (sort)
@@ -30,6 +30,7 @@ import System.Directory
   ( canonicalizePath
   , createDirectory
   , createDirectoryIfMissing
+  , createFileLink
   , doesDirectoryExist
   , doesFileExist
   , doesPathExist
@@ -38,9 +39,10 @@ import System.Directory
   , removeFile
   , removePathForcibly
   )
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (hClose, openTempFile)
 import System.Process (readProcess)
+import System.Timeout (timeout)
 import Test.Hspec
 
 -- ---------------------------------------------------------------------
@@ -442,6 +444,8 @@ spec = do
   runSpec
   readInstallsSpec
   uninstallSpec
+  hardeningSpec
+  uninstallHardeningSpec
   renderSpec
 
 -- ---------------------------------------------------------------------
@@ -1472,3 +1476,466 @@ renderSpec = describe "renderPlan" $ do
 
   it "renders nothing for an empty plan" $
     renderPlan [] `shouldBe` ""
+
+-- ---------------------------------------------------------------------
+-- Symlinks, duplicates, other catalogs' folders, failed copies
+
+-- | A repo like 'mkRepo', then symlinks @(link, target)@ committed on top.
+-- Returns the repo and the commit that holds the links.
+mkLinkedRepo :: Sc -> FilePath -> [(FilePath, Text)] -> [(FilePath, FilePath)] -> IO (FilePath, Text)
+mkLinkedRepo sc name files links = do
+  (dir, _) <- mkRepo sc name files
+  forM_ links $ \(link, target) -> do
+    createDirectoryIfMissing True (takeDirectory (dir </> link))
+    createFileLink target (dir </> link)
+  void (git dir ["add", "-A"])
+  void (git dir ["commit", "-q", "-m", "links"])
+  commit <- Text.strip . Text.pack <$> git dir ["rev-parse", "HEAD"]
+  pure (dir, commit)
+
+-- | The skill files an upstream folder needs.
+skillFilesAt :: FilePath -> Text -> [(FilePath, Text)]
+skillFilesAt base n = [(base </> "SKILL.md", skillMd n), (base </> "LICENSE", mit)]
+
+-- | A catalog @official@ with one referenced entry @linky@ whose upstream
+-- folder, @skills/linky@, holds the given links.
+linkyScene :: Sc -> [(FilePath, FilePath)] -> IO ()
+linkyScene sc links = do
+  (dir, commit) <- mkLinkedRepo sc "linky-up" (skillFilesAt "skills/linky" "linky") [("skills/linky" </> l, t) | (l, t) <- links]
+  void (addCat sc "official" [referenced "linky" (upstreamUrl dir) "skills/linky" commit] [])
+
+canRead :: FilePath -> IO Bool
+canRead file = do
+  r <- try (ByteString.readFile file) :: IO (Either SomeException ByteString.ByteString)
+  pure (either (const False) (const True) r)
+
+noInstallsAnywhere :: Sc -> IO ()
+noInstallsAnywhere sc = do
+  doesPathExist (claudeSkills sc) `shouldReturn` False
+  doesPathExist (codexSkills sc) `shouldReturn` False
+  readInstalls (scDirs sc) `shouldReturn` []
+
+hardeningSpec :: Spec
+hardeningSpec = describe "hardening" $ do
+  describe "symlinks" $ do
+    it "reports HasSymlink for a referenced entry whose upstream folder holds a symlink, copying nothing" $
+      withScene $ \sc -> do
+        linkyScene sc [("notes.md", "SKILL.md")]
+        env <- withTools sc
+        planProblems sc env (req ["official/linky"])
+          `shouldReturn` [HasSymlink "official/linky" "notes.md"]
+        noInstallsAnywhere sc
+
+    it "reports the link's path inside the folder when it is nested" $
+      withScene $ \sc -> do
+        linkyScene sc [("sub/deep/l.md", "../../../SKILL.md")]
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["official/linky"])
+          `shouldReturn` [HasSymlink "official/linky" "sub/deep/l.md"]
+
+    it "reports a link that points outside the repository" $
+      withScene $ \sc -> do
+        linkyScene sc [("key", "/etc/hosts")]
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["official/linky"])
+          `shouldReturn` [HasSymlink "official/linky" "key"]
+
+    it "reports a dangling link at plan time" $
+      withScene $ \sc -> do
+        linkyScene sc [("gone.md", "nowhere.md")]
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["official/linky"])
+          `shouldReturn` [HasSymlink "official/linky" "gone.md"]
+
+    it "reports a link to a directory" $
+      withScene $ \sc -> do
+        linkyScene sc [("alias", ".")]
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["official/linky"])
+          `shouldReturn` [HasSymlink "official/linky" "alias"]
+
+    it "still refuses with --force" $
+      withScene $ \sc -> do
+        linkyScene sc [("notes.md", "SKILL.md")]
+        env <- withClaudeOnly sc
+        planProblems sc env (forced ["official/linky"])
+          `shouldReturn` [HasSymlink "official/linky" "notes.md"]
+
+    it "reports source.path when a link is on the way to the folder" $
+      withScene $ \sc -> do
+        (dir, commit) <-
+          mkLinkedRepo sc "way-up" (skillFilesAt "real/linky" "linky") [("skills", "real")]
+        void (addCat sc "official" [referenced "linky" (upstreamUrl dir) "skills/linky" commit] [])
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["official/linky"]) >>= \case
+          [HasSymlink "official/linky" p] -> p `shouldBe` "skills/linky"
+          other -> expectationFailure ("unexpected: " <> show other)
+        noInstallsAnywhere sc
+
+    it "skips a path catalog whose stored entry holds a symlink, and keeps installing from the others" $
+      withScene $ \sc -> do
+        void (standard sc)
+        let dir = scRoot sc </> "plain" </> "local"
+            e = stored "mine"
+        forM_ (("catalog.yaml", catalogYaml [e]) : defaultFiles e) $ \(f, c) -> do
+          createDirectoryIfMissing True (takeDirectory (dir </> f))
+          writeUtf8 (dir </> f) c
+        addPath sc "local" dir
+        -- Added while clean; the link comes after, as an edit would.
+        createFileLink "SKILL.md" (dir </> "components" </> "mine" </> "link.md")
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["local/mine"]) >>= \case
+          [LookupFailed "local/mine" _] -> pure ()
+          other -> expectationFailure ("unexpected: " <> show other)
+        (_, items) <- planOk sc env (req ["official/restate"])
+        map itemName items `shouldBe` ["restate"]
+        doesPathExist (claudeSkills sc </> "mine") `shouldReturn` False
+
+    it "skips a path catalog whose stored entry holds a dangling symlink" $
+      withScene $ \sc -> do
+        let dir = scRoot sc </> "plain" </> "local"
+            e = stored "mine"
+        forM_ (("catalog.yaml", catalogYaml [e]) : defaultFiles e) $ \(f, c) -> do
+          createDirectoryIfMissing True (takeDirectory (dir </> f))
+          writeUtf8 (dir </> f) c
+        addPath sc "local" dir
+        createFileLink "nowhere" (dir </> "components" </> "mine" </> "dangling")
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["local/mine"]) >>= \case
+          [LookupFailed "local/mine" _] -> pure ()
+          other -> expectationFailure ("unexpected: " <> show other)
+
+  describe "source.path ." $ do
+    it "installs the whole upstream repository without .git" $
+      withScene $ \sc -> do
+        (dir, commit) <-
+          mkRepo
+            sc
+            "whole"
+            [ ("SKILL.md", skillMd "dotty")
+            , ("LICENSE", mit)
+            , ("refs/a.md", "a\n")
+            , ("scripts/run/b.sh", "b\n")
+            ]
+        void (addCat sc "official" [referenced "dotty" (upstreamUrl dir) "." commit] [])
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/dotty"])
+        let folder = claudeSkills sc </> "dotty"
+        filesIn folder `shouldReturn` ["LICENSE", "SKILL.md", "refs/a.md", "scripts/run/b.sh"]
+        doesPathExist (folder </> ".git") `shouldReturn` False
+        listDirectory (claudeSkills sc) `shouldReturn` ["dotty"]
+
+    it "installs the commit named, not the latest" $
+      withScene $ \sc -> do
+        (dir, commit) <- mkRepo sc "whole" [("SKILL.md", skillMd "dotty"), ("LICENSE", mit)]
+        _ <- commitFiles dir [("later.md", "later\n")]
+        void (addCat sc "official" [referenced "dotty" (upstreamUrl dir) "." commit] [])
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/dotty"])
+        filesIn (claudeSkills sc </> "dotty") `shouldReturn` ["LICENSE", "SKILL.md"]
+
+    it "records the files without anything from .git" $
+      withScene $ \sc -> do
+        (dir, commit) <- mkRepo sc "whole" [("SKILL.md", skillMd "dotty"), ("LICENSE", mit)]
+        void (addCat sc "official" [referenced "dotty" (upstreamUrl dir) "." commit] [])
+        env <- withClaudeOnly sc
+        installed <- installOk sc env (req ["official/dotty"])
+        map (Map.keys . installedFiles) installed `shouldBe` [["LICENSE", "SKILL.md"]]
+
+    it "reports HasSymlink for a link at the root of the upstream repository" $
+      withScene $ \sc -> do
+        (dir, commit) <- mkLinkedRepo sc "whole" (skillFilesAt "." "dotty") [("extra.md", "SKILL.md")]
+        void (addCat sc "official" [referenced "dotty" (upstreamUrl dir) "." commit] [])
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["official/dotty"])
+          `shouldReturn` [HasSymlink "official/dotty" "extra.md"]
+
+  describe "naming an entry twice" $ do
+    it "plans it once for 'good' and 'tc/good'" $
+      withScene $ \sc -> do
+        void (addCat sc "tc" [stored "good"] [])
+        env <- withTools sc
+        (_, items) <- planOk sc env (req ["good", "tc/good"])
+        map itemName items `shouldBe` ["good"]
+        map planFolders items `shouldBe` [[claudeSkills sc </> "good", codexSkills sc </> "good"]]
+
+    it "plans it once in either order" $
+      withScene $ \sc -> do
+        void (addCat sc "tc" [stored "good"] [])
+        env <- withClaudeOnly sc
+        (_, items) <- planOk sc env (req ["tc/good", "good", "tc/good"])
+        map itemName items `shouldBe` ["good"]
+
+    it "installs and records it once per tool" $
+      withScene $ \sc -> do
+        void (addCat sc "tc" [stored "good"] [])
+        env <- withTools sc
+        installed <- installOk sc env (req ["good", "tc/good"])
+        length installed `shouldBe` 2
+        records <- readInstalls (scDirs sc)
+        records `shouldMatchList` installed
+        map installedFolder records
+          `shouldMatchList` [claudeSkills sc </> "good", codexSkills sc </> "good"]
+
+    it "still plans a different entry named beside it" $
+      withScene $ \sc -> do
+        void (addCat sc "tc" [stored "good", stored "other"] [])
+        env <- withClaudeOnly sc
+        (_, items) <- planOk sc env (req ["good", "tc/good", "tc/other"])
+        sort (map itemName items) `shouldBe` ["good", "other"]
+
+  describe "a folder holding the same entry name from another catalog" $ do
+    it "reports OtherCatalogFolder" $
+      withScene $ \sc -> do
+        void (standard sc)
+        void (addCat sc "other" [stored "restate"] [])
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/restate"])
+        planProblems sc env (req ["other/restate"])
+          `shouldReturn` [OtherCatalogFolder (claudeSkills sc </> "restate") "official/restate"]
+
+    it "reports it for each tool's folder" $
+      withScene $ \sc -> do
+        void (standard sc)
+        void (addCat sc "other" [stored "restate"] [])
+        env <- withTools sc
+        _ <- installOk sc env (req ["official/restate"])
+        ps <- planProblems sc env (req ["other/restate"])
+        ps
+          `shouldMatchList` [ OtherCatalogFolder (claudeSkills sc </> "restate") "official/restate"
+                            , OtherCatalogFolder (codexSkills sc </> "restate") "official/restate"
+                            ]
+
+    it "plans over it with installForce, and the install then belongs to the other catalog" $
+      withScene $ \sc -> do
+        void (standard sc)
+        void (addCat sc "other" [stored "restate"] [])
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/restate"])
+        installed <- installOk sc env (forced ["other/restate"])
+        map installedCatalog installed `shouldBe` ["other"]
+        map installedCatalog <$> readInstalls (scDirs sc) `shouldReturn` ["other"]
+
+    it "still allows reinstalling the same entry from the same catalog" $
+      withScene $ \sc -> do
+        void (standard sc)
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/restate"])
+        (_, items) <- planOk sc env (req ["official/restate"])
+        map itemName items `shouldBe` ["restate"]
+
+  describe "requires" $ do
+    let scene sc = do
+          void (standard sc)
+          void $
+            addCat
+              sc
+              "rq"
+              [ (stored "needs-planned") {eRequires = ["pl"]}
+              , (stored "needs-agent") {eRequires = ["ag"]}
+              , (stored "needs-both") {eRequires = ["pl", "ag"]}
+              , (stored "needs-all") {eRequires = ["pl", "ag", "sk"]}
+              , planned "pl"
+              , (stored "ag") {eType = "agent"}
+              , stored "sk"
+              ]
+              []
+    it "doesn't block an install when the required entry is planned" $
+      withScene $ \sc -> do
+        scene sc
+        env <- withClaudeOnly sc
+        (_, items) <- planOk sc env (req ["rq/needs-planned"])
+        map itemName items `shouldBe` ["needs-planned"]
+
+    it "doesn't block an install when the required entry isn't a skill" $
+      withScene $ \sc -> do
+        scene sc
+        env <- withClaudeOnly sc
+        (_, items) <- planOk sc env (req ["rq/needs-agent"])
+        map itemName items `shouldBe` ["needs-agent"]
+
+    it "doesn't block when it requires only planned and non-skill entries" $
+      withScene $ \sc -> do
+        scene sc
+        env <- withTools sc
+        (_, items) <- planOk sc env (req ["rq/needs-both"])
+        map itemName items `shouldBe` ["needs-both"]
+
+    it "lists only the missing skills when it also requires planned and non-skill entries" $
+      withScene $ \sc -> do
+        scene sc
+        env <- withClaudeOnly sc
+        planProblems sc env (req ["rq/needs-all"])
+          `shouldReturn` [MissingRequires "rq/needs-all" ClaudeCode ["sk"]]
+
+    it "accepts the required skill named in the same request" $
+      withScene $ \sc -> do
+        scene sc
+        env <- withClaudeOnly sc
+        (_, items) <- planOk sc env (req ["rq/needs-all", "rq/sk"])
+        sort (map itemName items) `shouldBe` ["needs-all", "sk"]
+
+  describe "a copy that fails partway" $ do
+    let scene sc = do
+          void (standard sc)
+          let dir = scRoot sc </> "plain" </> "local"
+              es = [stored "aa", stored "bb"]
+          forM_ (("catalog.yaml", catalogYaml es) : concatMap defaultFiles es) $ \(f, c) -> do
+            createDirectoryIfMissing True (takeDirectory (dir </> f))
+            writeUtf8 (dir </> f) c
+          writeUtf8 (dir </> "components" </> "bb" </> "secret.md") "secret\n"
+          addPath sc "local" dir
+          pure (dir </> "components" </> "bb" </> "secret.md")
+        -- A file Pantry can plan around but can't read when it copies.
+        unreadable file act = do
+          void (readProcess "chmod" ["000", file] "")
+          readable <- canRead file
+          if readable
+            then void (readProcess "chmod" ["644", file] "") >> pendingWith "files stay readable here (running as root?)"
+            else act `finally` void (readProcess "chmod" ["644", file] "")
+
+    it "installs nothing, leaves no .pantry-tmp-* folder, and keeps the install record" $
+      withScene $ \sc -> do
+        secret <- scene sc
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/restate"])
+        recorded <- readInstalls (scDirs sc)
+        (_, items) <- planOk sc env (req ["local/aa", "local/bb"])
+        unreadable secret $ do
+          runInstall (scDirs sc) items >>= \case
+            Left [CopyFailed _ _] -> pure ()
+            other -> expectationFailure ("unexpected: " <> show other)
+          listDirectory (claudeSkills sc) `shouldReturn` ["restate"]
+          readInstalls (scDirs sc) `shouldReturn` recorded
+
+    it "leaves an existing install of the entry untouched" $
+      withScene $ \sc -> do
+        secret <- scene sc
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["local/bb"])
+        recorded <- readInstalls (scDirs sc)
+        (_, items) <- planOk sc env (forced ["local/aa", "local/bb"])
+        unreadable secret $ do
+          runInstall (scDirs sc) items >>= \case
+            Left [CopyFailed _ _] -> pure ()
+            other -> expectationFailure ("unexpected: " <> show other)
+          listDirectory (claudeSkills sc) `shouldReturn` ["bb"]
+          readInstalls (scDirs sc) `shouldReturn` recorded
+          readUtf8 (claudeSkills sc </> "bb" </> "SKILL.md") `shouldReturn` skillMd "bb"
+
+  describe "recording installs" $ do
+    it "records every install after a successful run" $
+      withScene $ \sc -> do
+        void (standard sc)
+        env <- withTools sc
+        installed <- installOk sc env (req ["official/restate", "official/tidy", "official/slowish"])
+        length installed `shouldBe` 6
+        readInstalls (scDirs sc) >>= (`shouldMatchList` installed)
+
+    it "keeps earlier installs of other folders in the record" $
+      withScene $ \sc -> do
+        void (standard sc)
+        env <- withTools sc
+        first <- installOk sc env (req ["official/restate"])
+        second <- installOk sc env (req ["official/tidy"])
+        readInstalls (scDirs sc) >>= (`shouldMatchList` (first <> second))
+
+uninstallHardeningSpec :: Spec
+uninstallHardeningSpec = describe "uninstall of folders with extra content" $ do
+  let installed sc = do
+        void (standard sc)
+        env <- withClaudeOnly sc
+        _ <- installOk sc env (req ["official/restate"])
+        pure (claudeSkills sc </> "restate")
+      isAddedUnderGit = \case
+        FileAdded p -> take 5 p == ".git/"
+        _ -> False
+
+  it "counts a .git folder created inside as added files, and removes nothing" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      void (git folder ["init", "-q"])
+      uninstallProblems sc (ureq ["restate"]) >>= \case
+        [FolderDiffers f changes] -> do
+          f `shouldBe` folder
+          changes `shouldSatisfy` (not . null)
+          changes `shouldSatisfy` all isAddedUnderGit
+        other -> expectationFailure ("unexpected: " <> show other)
+      doesDirectoryExist (folder </> ".git") `shouldReturn` True
+      length <$> readInstalls (scDirs sc) `shouldReturn` 1
+
+  it "lists the files of a hand-made .git folder with their relative paths" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      createDirectoryIfMissing True (folder </> ".git" </> "objects")
+      writeUtf8 (folder </> ".git" </> "HEAD") "ref: refs/heads/main\n"
+      writeUtf8 (folder </> ".git" </> "objects" </> "x") "x\n"
+      ps <- uninstallProblems sc (ureq ["restate"])
+      ps
+        `shouldBe` [ FolderDiffers
+                       folder
+                       [FileAdded ".git/HEAD", FileAdded ".git/objects/x"]
+                   ]
+
+  it "removes a folder with a .git inside with --force" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      void (git folder ["init", "-q"])
+      _ <- uninstallOk sc (ureq ["restate"]) {uninstallForce = True}
+      doesPathExist folder `shouldReturn` False
+
+  it "counts a symlink added inside as an added file" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      writeUtf8 (scRoot sc </> "outside.txt") "outside\n"
+      createFileLink (scRoot sc </> "outside.txt") (folder </> "link")
+      uninstallProblems sc (ureq ["restate"])
+        `shouldReturn` [FolderDiffers folder [FileAdded "link"]]
+
+  it "counts a dangling symlink as an added file" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      createFileLink "nowhere" (folder </> "dangling")
+      uninstallProblems sc (ureq ["restate"])
+        `shouldReturn` [FolderDiffers folder [FileAdded "dangling"]]
+
+  it "never follows a symlink to a directory, listing only the link" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      let outside = scRoot sc </> "outside"
+      createDirectoryIfMissing True (outside </> "deep")
+      writeUtf8 (outside </> "deep" </> "f.txt") "f\n"
+      createFileLink outside (folder </> "dirlink")
+      uninstallProblems sc (ureq ["restate"])
+        `shouldReturn` [FolderDiffers folder [FileAdded "dirlink"]]
+
+  it "removes only the link, not what it points to, with --force" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      let outside = scRoot sc </> "outside"
+      createDirectoryIfMissing True outside
+      writeUtf8 (outside </> "f.txt") "f\n"
+      createFileLink outside (folder </> "dirlink")
+      _ <- uninstallOk sc (ureq ["restate"]) {uninstallForce = True}
+      doesPathExist folder `shouldReturn` False
+      readUtf8 (outside </> "f.txt") `shouldReturn` "f\n"
+
+  it "doesn't crash or hang on a symlink loop inside the folder" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      createFileLink "." (folder </> "loop")
+      createFileLink "b" (folder </> "a")
+      createFileLink "a" (folder </> "b")
+      result <- timeout 20000000 (uninstall (scDirs sc) (ureq ["restate"]))
+      result
+        `shouldBe` Just
+          (Left [FolderDiffers folder [FileAdded "a", FileAdded "b", FileAdded "loop"]])
+      doesDirectoryExist folder `shouldReturn` True
+
+  it "removes a folder holding a symlink loop with --force" $
+    withScene $ \sc -> do
+      folder <- installed sc
+      createFileLink "." (folder </> "loop")
+      result <- timeout 20000000 (uninstall (scDirs sc) (ureq ["restate"]) {uninstallForce = True})
+      result `shouldBe` Just (Right [Uninstalled "official/restate" [ClaudeCode]])
+      doesPathExist folder `shouldReturn` False

@@ -401,6 +401,51 @@ spec = describe "site" $ do
       -- Only the first 7 characters.
       html `shouldNotSatisfy` (`shows'` "37a77f76")
 
+  describe "renderSite: source.repo schemes" $ do
+    let withRepoUrl scheme commit =
+          parseOrFail $
+            Text.unlines $
+              [ "format: 1"
+              , "categories:"
+              , "  workflow: Meaning."
+              , "components:"
+              , "  - name: up-one"
+              , "    type: agent"
+              , "    category: workflow"
+              ]
+                <> ["    status: ready" | commit]
+                <> [ "    works_with: [codex]"
+              , "    invocation: auto"
+              , "    description: Referenced."
+              , "    source:"
+              , "      license: MIT"
+              , "      repo: " <> scheme <> "host.example/team/repo"
+              , "      path: up/one"
+              ]
+                <> ["      commit: " <> commitA | commit]
+        page' scheme commit = renderSite defaultSiteOptions "c" (withRepoUrl scheme commit)
+
+    it "links an http repository" $
+      hrefs (page' "http://" True)
+        `shouldSatisfy` elem ("http://host.example/team/repo/tree/" <> commitA <> "/up/one")
+
+    it "links an https repository" $
+      hrefs (page' "https://" True)
+        `shouldSatisfy` elem ("https://host.example/team/repo/tree/" <> commitA <> "/up/one")
+
+    forM_ ["git://", "ssh://"] $ \scheme ->
+      it ("shows a " <> Text.unpack scheme <> " repository with a commit as text, without a link") $ do
+        let html = page' scheme True
+        html `shouldSatisfy` (`shows'` (scheme <> "host.example/team/repo up/one at 37a77f7"))
+        filter ("host.example" `Text.isInfixOf`) (hrefs html) `shouldBe` []
+        html `shouldNotSatisfy` Text.isInfixOf (scheme <> "host.example/team/repo/tree")
+
+    it "shows an https repository without a commit as text, without a link" $ do
+      -- A source without a commit is planned: no commit to link to.
+      let html = page' "https://" False
+      filter ("host.example" `Text.isInfixOf`) (hrefs html) `shouldBe` []
+      html `shouldSatisfy` (`shows'` "https://host.example/team/repo")
+
   describe "renderSite: escaping" $ do
     let html = renderSite defaultSiteOptions "mycat" evil
     it "does not emit raw markup from description, caveats, tags, or note" $

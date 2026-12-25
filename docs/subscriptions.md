@@ -82,10 +82,15 @@ format: 1
 catalogs:
   official:
     commit: 3f9c2a7d0b1e4f5a6c8d9e0f1a2b3c4d5e6f7a8b
+    url: https://github.com/gxmas/pantry-catalog
+    ref: main
 ```
 
-It lists each catalog with a `url` that Pantry has fetched, and the full
-hash of the commit fetched. A missing file means nothing has been
+It lists each catalog with a `url` that Pantry has fetched: the full
+hash of the commit fetched, and the `url` and `ref` it was fetched from.
+`ref` is left out when the catalog has none. When you change a catalog's
+`url` or `ref` in the subscriptions file, Pantry treats the catalog as
+not fetched until the next update. A missing file means nothing has been
 fetched. Pantry treats a file it can't read the same way, and writes a
 new one on the next add or update.
 
@@ -139,11 +144,15 @@ For each catalog with a `url`:
 1. Pantry fetches the latest commit of its ref into its cache folder.
    When the cache folder is missing, Pantry clones the catalog again.
 2. Pantry runs the same checks as `pantry validate` on that commit.
-3. When the catalog passes, Pantry records the new commit. When it has
-   problems, Pantry puts the cache folder back at the recorded commit,
-   keeps that commit, and reports the problems. When there is no recorded
-   commit, Pantry deletes the cache folder. A bad push to a catalog
-   doesn't change what you have.
+3. When the catalog passes, Pantry records the new commit, with the
+   `url` and `ref`. When it has problems, Pantry puts the cache folder
+   back at the recorded commit, fetching that commit again from the
+   recorded `url` when the folder was missing. Pantry keeps that commit
+   and reports the problems. A bad push to a catalog doesn't change what
+   you have.
+4. When there is no recorded commit, or Pantry can't get it back,
+   Pantry deletes the cache folder and the recorded commit. The catalog
+   is then not fetched.
 
 A catalog with a `path` has nothing to fetch, and Pantry says so.
 

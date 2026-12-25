@@ -42,8 +42,10 @@ For a stored entry, Pantry copies the folder that `path` names, from the
 catalog at its recorded commit, or from a `path` catalog's directory.
 
 For a referenced entry, Pantry fetches `source.path` from `source.repo`
-at `source.commit`, and copies that folder. Pantry fetches only that
-folder and the license files above it, and keeps them in
+at `source.commit`, and copies that folder. When `source.path` is `.`,
+Pantry fetches and copies the whole repository, without its `.git`
+folder. Otherwise Pantry fetches only that folder and the license files
+above it. Pantry keeps what it fetched in
 `$XDG_CACHE_HOME/pantry/sources/` for the next install.
 
 The installed folder always holds a license file:
@@ -64,21 +66,33 @@ Pantry installs nothing, and reports why, when any of these is true:
 - The entry is planned, or its `type` isn't `skill`.
 - No tool is left to install into.
 - The folder has no `SKILL.md`.
+- The folder contains a symlink, or `source.path` goes through one.
+  Pantry never copies what a link points to.
 - `SKILL.md` sets a `name` other than the entry's name. Both tools use
   that `name` as the command you type.
-- The entry `requires` another entry from its catalog that isn't
-  installed for the same tool, and isn't named in the same command.
-  Pantry lists the missing entries.
+- The entry `requires` a skill from its catalog that isn't installed
+  for the same tool, and isn't named in the same command. Pantry lists
+  the missing entries. Required entries that are planned, or that aren't
+  skills, don't count, because Pantry can't install them yet.
 - The target folder exists and Pantry didn't install it. `--force`
   replaces the folder.
+- The target folder holds an install of the same entry name from
+  another catalog. `--force` replaces the folder.
 - The target folder is an earlier install of this entry, and its files
   changed since Pantry installed them. `--force` replaces the folder.
 
 For an entry with status `needs-work`, Pantry prints its `caveats` and
 installs it.
 
-Pantry copies into a new folder beside the target, then moves it into
-place, so a failed install leaves nothing behind.
+When you name the same entry twice, such as `restate` and
+`official/restate`, Pantry installs it once. When you name two entries
+with the same name from different catalogs, Pantry installs neither,
+because both would go in the same folder.
+
+Pantry copies each entry into a new folder beside its target first. When
+any copy fails, Pantry deletes those folders and installs nothing. Then
+Pantry moves each folder into place, and records each install as soon as
+its folder is in place.
 
 ## Uninstalling
 
@@ -86,7 +100,9 @@ place, so a failed install leaves nothing behind.
 your catalogs, so it works after you remove the catalog.
 
 Pantry deletes the installed folder only when its files match the
-record: no file changed, added, or deleted. Otherwise Pantry deletes
+record: no file changed, added, or deleted. Files inside a `.git` folder
+count, so Pantry won't delete a repository you created there. A symlink
+counts as a file, and Pantry compares where it points. Otherwise Pantry deletes
 nothing and lists the differences. `--force` deletes the folder anyway.
 
 ## The install record

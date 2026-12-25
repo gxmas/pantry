@@ -6,6 +6,7 @@ module Pantry.Git
   , checkout
   , revParse
   , fetchFolder
+  , symlinksAt
   ) where
 
 import Control.Exception (IOException, try)
@@ -56,6 +57,19 @@ fetchFolder url commit patterns dest = runAll
   where
     runAll [] = pure (Right ())
     runAll (args : rest) = git args >>= either (pure . Left) (const (runAll rest))
+
+-- | Which of these paths are symlinks in the checked-out commit. Reads
+-- the commit's trees, so it works for paths sparse checkout left out.
+symlinksAt :: FilePath -> [FilePath] -> IO (Either GitError [FilePath])
+symlinksAt _ [] = pure (Right [])
+symlinksAt dir paths = do
+  r <- git (["-C", dir, "ls-tree", "-z", "HEAD", "--"] <> paths)
+  pure (map snd . filter ((== "120000") . fst) . map entry . filter (not . Text.null) . Text.splitOn "\0" <$> r)
+  where
+    -- MODE TYPE HASH<tab>PATH
+    entry line =
+      let (meta, rest) = Text.breakOn "\t" line
+       in (Text.takeWhile (/= ' ') meta, Text.unpack (Text.drop 1 rest))
 
 git :: [String] -> IO (Either GitError Text)
 git args = do

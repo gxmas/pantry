@@ -19,6 +19,10 @@ The [README](../README.md#roadmap) lists the ones still planned.
 `validate` prints problems on standard output. The other commands print
 errors, warnings, problems, and notes on standard error.
 
+Every command prints control characters other than newline and tab as
+`\xHH`, such as `\x1b` for escape. Text from a catalog can't move the
+cursor or rewrite what the terminal shows.
+
 ## `pantry`
 
 ```
@@ -92,7 +96,9 @@ NAME  LOCATION
 
 - For a catalog with a `url`, `LOCATION` is the URL, the ref in
   parentheses when there is one, and `at COMMIT` with the first 7
-  characters of the fetched commit, or `not fetched`. For example:
+  characters of the fetched commit, or `not fetched`. A catalog whose
+  `url` or `ref` changed since its last fetch is `not fetched`. For
+  example:
   `https://github.com/gxmas/pantry-catalog (main) at cec9076`.
 - For a catalog with a `path`, `LOCATION` is the absolute path.
 - The names are padded to the same width.
@@ -202,7 +208,7 @@ are the first 7 characters of a commit.
 | `NAME: updated to NEW` | The first fetch of this catalog. |
 | `NAME: up to date at OLD` | No new commit. |
 | `NAME: kept OLD; the latest commit has problems:` | The latest commit failed the checks. Pantry kept `OLD`. The problems follow, one per line. |
-| `NAME: not updated; the latest commit has problems:` | The same, for a catalog never fetched before. |
+| `NAME: not updated; the latest commit has problems:` | The same, for a catalog never fetched before, or whose recorded commit Pantry couldn't get back. The catalog is now not fetched. |
 | `NAME: a local directory, nothing to fetch` | The catalog has a `path`. |
 | `NAME: git failed: MESSAGE` | The fetch failed. `MESSAGE` is what git printed. |
 | `NAME: git isn't installed; Pantry needs it to fetch catalogs` | Pantry couldn't run `git`. |
@@ -391,7 +397,7 @@ install official/restate
 - For an entry with status `needs-work`, a `caveats:` line follows.
 
 Then Pantry asks `Install? [y/N] ` and reads one line. Only `y` or `yes`
-installs. With `--yes`, Pantry doesn't ask. When standard input isn't a
+installs. The end of input, such as Ctrl-D, counts as no. With `--yes`, Pantry doesn't ask. When standard input isn't a
 terminal and `--yes` isn't given, Pantry installs nothing and prints
 `error: add --yes to install without asking`.
 
@@ -412,11 +418,18 @@ one line per problem on standard error:
 - `warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it`.
   This one is a warning: Pantry skips the tool and goes on.
 - `error: NAME has no SKILL.md`
+- `error: NAME contains a symlink, LINK; Pantry doesn't copy symlinks`.
+  `LINK` is the path inside the folder, or `source.path` when the link is
+  on the way to the folder.
 - `error: NAME: SKILL.md is named "OTHER", not "ENTRY"`
 - `error: NAME requires A, B, which aren't installed for TOOL`
 - `error: NAME: no license file in UPSTREAM or the folders above it`
 - `error: FOLDER exists and Pantry didn't install it; use --force to replace it`
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
+- `error: FOLDER holds CATALOG/ENTRY; use --force to replace it`. The
+  folder holds the same entry name from another catalog.
+- `error: NAME: copying failed: MESSAGE`. Pantry deleted what it had
+  copied so far.
 - The errors of `pantry show` for an unknown or ambiguous `NAME`.
 - `error: git failed: MESSAGE` or `error: git isn't installed; Pantry needs it to fetch catalogs`
 
@@ -523,7 +536,9 @@ Each entry shows:
   - stored, with `--repo-url`: a link to `URL/tree/REF/PATH`
   - stored, without `--repo-url`: `PATH in this catalog`
   - with a `source`: a link to `REPO/tree/COMMIT/PATH`, shown as
-    `REPO PATH at COMMIT`, with the first 7 characters of the commit
+    `REPO PATH at COMMIT`, with the first 7 characters of the commit.
+    Without a commit, or when `REPO` isn't an `https` or `http` URL, the
+    text appears without a link.
 - `source.license`, `source.name`, and `source.note`, when set
 - the command to install it, `pantry install CATALOG/ENTRY`, except for a
   planned entry, which shows `planned: not installable yet` instead
@@ -557,7 +572,7 @@ reads the rest:
 
 | Message | Meaning | Exit code |
 |---|---|---|
-| `note: NAME isn't fetched yet; run pantry catalog update` | No commit is recorded for the catalog. | 0 |
+| `note: NAME isn't fetched yet; run pantry catalog update` | No commit is recorded for the catalog, or its `url` or `ref` changed since the fetch. | 0 |
 | `note: NAME's fetched copy is missing; run pantry catalog update` | A commit is recorded, but the cache folder is missing or isn't at that commit. | 0 |
 | `error: NAME has problems:` | A `path` catalog fails the checks. The problems follow, one per line, in the same form as `pantry validate`. | 1 |
 

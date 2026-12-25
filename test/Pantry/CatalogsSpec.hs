@@ -24,6 +24,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
 import Pantry.Catalogs
 import Pantry.Diagnostic (Diagnostic)
+import Pantry.Entries (Skipped (..), loadEntries)
 import Pantry.Subscriptions
 import System.Directory
   ( canonicalizePath
@@ -233,6 +234,7 @@ spec = do
   removeSpec
   updateSpec
   stateSpec
+  fetchedSpec
 
 addSpec :: Spec
 addSpec = describe "addCatalog" $ do
@@ -826,3 +828,188 @@ withXdg action = withEnv $ \env -> do
     )
     (const restore)
     (\_ -> action (root </> "xc") (root </> "xs") (root </> "xk"))
+
+-- ---------------------------------------------------------------------
+-- The url and ref a commit was fetched from
+
+fetchedSpec :: Spec
+fetchedSpec = describe "the url and ref recorded with each commit" $ do
+  describe "readFetched" $ do
+    it "records the url for a catalog without a ref" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, commit) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      _ <- addUrl env repo
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList [("tools", Fetched commit (Just (urlOf repo)) Nothing)]
+
+    it "records the url and the ref" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      void (git repo ["checkout", "-q", "-b", "dev"])
+      devCommit <- commitFiles repo [("catalog.yaml", catalogYaml Nothing "dev")]
+      _ <- addCatalog (envDirs env) (AddRequest (urlOf repo) Nothing (Just "dev"))
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList [("tools", Fetched devCommit (Just (urlOf repo)) (Just "dev"))]
+
+    it "writes url and, only when there is one, ref in the file" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      _ <- addUrl env repo
+      text <- readUtf8 (dirsState (envDirs env))
+      text `shouldSatisfy` Text.isInfixOf "url:"
+      text `shouldSatisfy` Text.isInfixOf (urlOf repo)
+      text `shouldSatisfy` (not . Text.isInfixOf "ref:")
+
+    it "reads a state file written with only a commit, leaving url and ref out" $ withEnv $ \env -> do
+      createDirectoryIfMissing True (envRoot env </> "state" </> "pantry")
+      writeUtf8
+        (dirsState (envDirs env))
+        "format: 1\ncatalogs:\n  official:\n    commit: 3f9c2a7d0b1e4f5a6c8d9e0f1a2b3c4d5e6f7a8b\n"
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList
+          [("official", Fetched "3f9c2a7d0b1e4f5a6c8d9e0f1a2b3c4d5e6f7a8b" Nothing Nothing)]
+
+    it "keeps the url and ref after an update that moves the commit" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      _ <- addUrl env repo
+      new <- commitFiles repo [("catalog.yaml", catalogYaml Nothing "v2")]
+      _ <- updateCatalogs (envDirs env) []
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList [("tools", Fetched new (Just (urlOf repo)) Nothing)]
+
+  describe "fetchedFor" $ do
+    let sub url ref = Subscription "tools" (GitUrl url ref)
+        state url ref = Map.fromList [("tools", Fetched "abc123" url ref)]
+    it "returns the commit when url and ref both match" $ do
+      fetchedFor (state (Just "https://h/r") (Just "main")) (sub "https://h/r" (Just "main"))
+        `shouldBe` Just "abc123"
+      fetchedFor (state (Just "https://h/r") Nothing) (sub "https://h/r" Nothing)
+        `shouldBe` Just "abc123"
+
+    it "returns Nothing when the url differs" $
+      fetchedFor (state (Just "https://h/r") Nothing) (sub "https://h/other" Nothing)
+        `shouldBe` Nothing
+
+    it "returns Nothing when the ref differs" $ do
+      fetchedFor (state (Just "https://h/r") (Just "main")) (sub "https://h/r" (Just "dev"))
+        `shouldBe` Nothing
+      fetchedFor (state (Just "https://h/r") (Just "main")) (sub "https://h/r" Nothing)
+        `shouldBe` Nothing
+      fetchedFor (state (Just "https://h/r") Nothing) (sub "https://h/r" (Just "main"))
+        `shouldBe` Nothing
+
+    it "returns Nothing when the state entry has no url" $ do
+      fetchedFor (state Nothing Nothing) (sub "https://h/r" Nothing) `shouldBe` Nothing
+      fetchedFor (state Nothing (Just "main")) (sub "https://h/r" (Just "main")) `shouldBe` Nothing
+
+    it "returns Nothing for a catalog that isn't in the state" $
+      fetchedFor Map.empty (sub "https://h/r" Nothing) `shouldBe` Nothing
+
+    it "returns Nothing for a path catalog" $
+      fetchedFor (state (Just "/some/dir") Nothing) (Subscription "tools" (LocalPath "/some/dir"))
+        `shouldBe` Nothing
+
+  describe "editing a catalog's url" $ do
+    it "makes loadEntries report NotFetched, then update fetches from the new url" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo1, _) <- mkRepo env "one" (catalogYaml (Just "tools") "from-one")
+      _ <- addCatalog (envDirs env) (AddRequest (urlOf repo1) (Just "tools") Nothing)
+      (repo2, commit2) <- mkRepo env "two" (catalogYaml (Just "tools") "from-two")
+      writeSubs env (subsHeader <> urlEntry "tools" repo2 Nothing)
+      loadEntries (envDirs env) >>= \case
+        Right (_, skipped) -> skipped `shouldBe` [NotFetched "tools"]
+        Left err -> expectationFailure ("unexpected " <> show err)
+      updateCatalogs (envDirs env) ["tools"] >>= \case
+        Right [Updated "tools" _ new] -> new `shouldBe` commit2
+        other -> expectationFailure ("unexpected " <> show other)
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList [("tools", Fetched commit2 (Just (urlOf repo2)) Nothing)]
+      readUtf8 (cachedFile env "tools" "catalog.yaml") >>= (`shouldSatisfy` Text.isInfixOf "from-two")
+      loadEntries (envDirs env) >>= \case
+        Right (_, skipped) -> skipped `shouldBe` []
+        Left err -> expectationFailure ("unexpected " <> show err)
+
+    it "makes loadEntries report NotFetched when only the ref changed" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      void (git repo ["branch", "dev"])
+      _ <- addUrl env repo
+      writeSubs env (subsHeader <> urlEntry "tools" repo (Just "dev"))
+      loadEntries (envDirs env) >>= \case
+        Right (_, skipped) -> skipped `shouldBe` [NotFetched "tools"]
+        Left err -> expectationFailure ("unexpected " <> show err)
+      _ <- updateCatalogs (envDirs env) []
+      fmap (fmap fetchedRef) (readFetched (envDirs env))
+        `shouldReturn` Map.fromList [("tools", Just "dev")]
+
+  describe "an old state file with only a commit" $
+    it "gets its url written on the next update, even when the commit didn't change" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, commit) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      _ <- addUrl env repo
+      writeUtf8
+        (dirsState (envDirs env))
+        ("format: 1\ncatalogs:\n  tools:\n    commit: " <> commit <> "\n")
+      -- Without a url, the catalog counts as not fetched.
+      loadEntries (envDirs env) >>= \case
+        Right (_, skipped) -> skipped `shouldBe` [NotFetched "tools"]
+        Left err -> expectationFailure ("unexpected " <> show err)
+      result <- updateCatalogs (envDirs env) []
+      fmap (map resultName) result `shouldBe` Right ["tools"]
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList [("tools", Fetched commit (Just (urlOf repo)) Nothing)]
+      loadEntries (envDirs env) >>= \case
+        Right (_, skipped) -> skipped `shouldBe` []
+        Left err -> expectationFailure ("unexpected " <> show err)
+
+  describe "a bad latest commit" $ do
+    it "with the cache folder deleted, fetches the recorded commit again and keeps it" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (repo, old) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      _ <- addUrl env repo
+      _ <- commitFiles repo [("catalog.yaml", invalidYaml)]
+      removePathForcibly (dirsCache (envDirs env))
+      stateBefore <- ByteString.readFile (dirsState (envDirs env))
+      updateCatalogs (envDirs env) [] >>= \case
+        Right [Kept "tools" (Just recorded) problems] -> do
+          recorded `shouldBe` old
+          problems `shouldSatisfy` (not . null)
+        other -> expectationFailure ("unexpected " <> show other)
+      ByteString.readFile (dirsState (envDirs env)) `shouldReturn` stateBefore
+      readUtf8 (cachedFile env "tools" "catalog.yaml") >>= (`shouldSatisfy` Text.isInfixOf "v1")
+      -- list and show read the old commit again.
+      loadEntries (envDirs env) >>= \case
+        Right (_, skipped) -> skipped `shouldBe` []
+        Left err -> expectationFailure ("unexpected " <> show err)
+
+    it "with no recorded commit, deletes the cache folder and records nothing" $ withEnv $ \env -> do
+      (repo, _) <- mkRepo env "tools" invalidYaml
+      writeSubs env (subsHeader <> urlEntry "tools" repo Nothing)
+      updateCatalogs (envDirs env) [] >>= \case
+        Right [Kept "tools" Nothing problems] -> problems `shouldSatisfy` (not . null)
+        other -> expectationFailure ("unexpected " <> show other)
+      doesDirectoryExist (cachedFile env "tools" "") `shouldReturn` False
+      readFetched (envDirs env) `shouldReturn` Map.empty
+
+    it "when the recorded commit can't be fetched back, deletes the cache folder and the record" $ withEnv $ \env -> do
+      writeSubs env subsHeader'
+      (other, otherCommit) <- mkRepo env "other" (catalogYaml Nothing "other")
+      (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+      _ <- addUrl env other
+      _ <- addUrl env repo
+      -- Replace the history, so the recorded commit is gone from the repo.
+      void (git repo ["checkout", "-q", "--orphan", "fresh"])
+      _ <- commitFiles repo [("catalog.yaml", invalidYaml)]
+      void (git repo ["branch", "-q", "-D", "main"])
+      void (git repo ["branch", "-q", "-m", "main"])
+      void (git repo ["reflog", "expire", "--expire=now", "--all"])
+      void (git repo ["gc", "-q", "--prune=now"])
+      removePathForcibly (cachedFile env "tools" "")
+      updateCatalogs (envDirs env) ["tools"] >>= \case
+        Right [Kept "tools" Nothing problems] -> problems `shouldSatisfy` (not . null)
+        other' -> expectationFailure ("unexpected " <> show other')
+      doesDirectoryExist (cachedFile env "tools" "") `shouldReturn` False
+      -- Nothing is recorded for that catalog; the others are untouched.
+      readFetched (envDirs env)
+        `shouldReturn` Map.fromList [("other", Fetched otherCommit (Just (urlOf other)) Nothing)]

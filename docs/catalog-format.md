@@ -56,7 +56,9 @@ optional are required for every entry, whatever its `type`.
 - `path`: optional. Directory holding the files, relative to the
   catalog's root, such as `components/restate`. Install copies from here. It
   must stay inside the catalog: no absolute paths, and no `..` that
-  climbs above the catalog's root. It must hold a `LICENSE` file. For a
+  climbs above the catalog's root. Nothing inside it can be a symlink,
+  because install would copy what the link points to. It must hold a
+  `LICENSE` file. For a
   `skill`, it must also hold a `SKILL.md`. When that file's frontmatter
   sets `name`, the `name` must equal the entry's `name`.
   Together with `source.commit`, it sets how an entry installs:
@@ -90,8 +92,10 @@ optional are required for every entry, whatever its `type`.
     use `LicenseRef-`. Pantry bundles a copy of the list, refreshed with
     `scripts/gen-spdx.sh`.
   - `repo`: full URL of the upstream repo, including its scheme and
-    host, such as `https://github.com/cursor/plugins`.
-  - `path`: upstream directory, relative to that repo's root.
+    host, such as `https://github.com/cursor/plugins`. The scheme must be
+    `https`, `http`, `ssh`, `git`, or `file`.
+  - `path`: upstream directory, relative to that repo's root. `.` means
+    the root itself. No absolute paths, and no `..`.
   - `commit`: optional. A full 40-character lowercase commit hash. For
     stored entries, the upstream commit the copy started from. For
     referenced entries, the commit install fetches. Omit for planned.

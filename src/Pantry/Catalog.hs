@@ -275,13 +275,29 @@ source node =
   withFields "source" ["license", "repo", "path", "commit", "name", "note"] node $ \fs ->
     (\license repo path commit name note -> (Source license repo path name note, commit))
       <$> required "license" spdxLicense fs
-      <*> required "repo" url fs
-      <*> required "path" text fs
+      <*> required "repo" repoUrl fs
+      <*> required "path" upstreamPath fs
       <*> optional "commit" (\k n -> CommitHash <$> satisfying isCommit "must be a full 40-character lowercase commit hash" k n) fs
       <*> optional "name" text fs
       <*> optional "note" text fs
   where
     isCommit t = Text.length t == 40 && Text.all (\c -> isDigit c || (isHexDigit c && isAsciiLower c)) t
+
+-- | A full URL whose scheme git can fetch from and a browser can't run:
+-- @https@, @http@, @ssh@, @git@, or @file@.
+repoUrl :: Text -> Node -> Decode Text
+repoUrl key node = url key node `andThen` \t ->
+  if fst (Text.breakOn "://" t) `elem` ["https", "http", "ssh", "git", "file"]
+    then pure t
+    else problem (nodePos node) (quoted key <> " must use https, http, ssh, git, or file")
+
+-- | A directory relative to the upstream repo's root: not absolute, and
+-- no @..@.
+upstreamPath :: Text -> Node -> Decode Text
+upstreamPath key node = text key node `andThen` \t ->
+  if "/" `Text.isPrefixOf` t || ".." `elem` Text.splitOn "/" t
+    then problem (nodePos node) (quoted key <> " must be relative to the repo's root, without \"..\"")
+    else pure t
 
 -- | An SPDX license expression made of known identifiers.
 spdxLicense :: Text -> Node -> Decode Text

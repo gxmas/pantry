@@ -6,7 +6,7 @@ module Pantry.Validate
 import Control.Exception (IOException, try)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
-import Data.List (isPrefixOf, sortOn)
+import Data.List (isPrefixOf, sort, sortOn)
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -96,12 +96,12 @@ checkFiles dir outline = do
                 if not inside
                   then pure [at path (shown path <> " is a symlink that leads outside the catalog directory")]
                   else do
-                    outward <- outwardLinks root target
+                    links <- symlinksUnder target
                     hasLicense <- doesFileExist (target </> "LICENSE")
                     skill <- if entryType e == Just "skill" then checkSkill e path target else pure []
                     pure $
-                      [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink that leads outside the catalog directory")
-                      | link <- outward
+                      [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink; install doesn't copy symlinks")
+                      | link <- links
                       ]
                         <> [at path (shown path <> " has no LICENSE file") | not hasLicense]
                         <> skill
@@ -128,10 +128,10 @@ isInside root path = do
   real <- canonicalizePath path
   pure (splitDirectories root `isPrefixOf` splitDirectories real)
 
--- | Symlinks under a directory whose targets resolve outside the root,
--- relative to that directory. Doesn't descend into symlinked directories.
-outwardLinks :: FilePath -> FilePath -> IO [FilePath]
-outwardLinks root top = go ""
+-- | Every symlink under a directory, relative to it. Doesn't follow
+-- them.
+symlinksUnder :: FilePath -> IO [FilePath]
+symlinksUnder top = sort <$> go ""
   where
     go rel = do
       names <- listDirectory (top </> rel)
@@ -140,9 +140,7 @@ outwardLinks root top = go ""
       let full = top </> rel
       link <- pathIsSymbolicLink full
       if link
-        then do
-          inside <- isInside root full
-          pure [rel | not inside]
+        then pure [rel]
         else do
           isDir <- doesDirectoryExist full
           if isDir then go rel else pure []

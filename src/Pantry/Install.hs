@@ -30,13 +30,14 @@ module Pantry.Install
   , uninstall
   ) where
 
+import Control.Exception (IOException, finally, try)
 import Control.Monad (filterM, forM, forM_)
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (lefts, rights)
-import Data.List (find, nub, sort, sortOn)
+import Data.List (find, inits, isPrefixOf, nub, sort, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
@@ -54,7 +55,7 @@ import Pantry.Subscriptions (Subscription (..), readSubscriptions)
 import Pantry.Yaml (andThen, decodeDocument, list, nodePos, optional, problem, quoted, required, runDecode, text, withFields, withFormat)
 import System.Directory
 import System.Environment (lookupEnv)
-import System.FilePath (splitDirectories, takeDirectory, takeFileName, (</>))
+import System.FilePath (joinPath, splitDirectories, takeDirectory, takeFileName, (</>))
 
 -- | The environment variables that decide where each tool reads skills.
 -- Tests build one by hand. 'Nothing' means the variable isn't set.
@@ -154,6 +155,9 @@ data InstallProblem
   | -- | No tool left to install into.
     NoTool Text
   | NoSkillMd Text
+  | -- | The entry's name, and the symlink: its path inside the folder,
+    -- or @source.path@ when the link is on the way to the folder.
+    HasSymlink Text FilePath
   | -- | The entry's name, the @name@ in @SKILL.md@.
     NameMismatch Text Text
   | -- | The entry's name, the tool, and the missing entries, bare.
@@ -164,6 +168,12 @@ data InstallProblem
     FolderNotOurs FilePath
   | -- | The folder is in the install record, but its files changed.
     FolderChanged FilePath
+  | -- | The folder holds the same entry name from another catalog: the
+    -- folder, and the install as @CATALOG/ENTRY@.
+    OtherCatalogFolder FilePath Text
+  | -- | Copying into a temporary folder failed: the entry's name, and the
+    -- error. Pantry deleted every temporary folder.
+    CopyFailed Text Text
   | -- | Fetching upstream failed: 'Pantry.Catalogs.GitFailed' or
     -- 'Pantry.Catalogs.GitMissing'.
     FetchFailed Text CatalogError
@@ -181,20 +191,33 @@ planInstall dirs env req =
       (folders, warnings) <- toolFolders env
       records <- readInstalls dirs
       let lookups = [(arg, findEntry names arg entries) | arg <- nub (installNames req)]
-          found = [e | (_, Found e) <- lookups]
+          -- The same entry named twice, such as restate and
+          -- official/restate, installs once.
+          found = nubOn entryKey [e | (_, Found e) <- lookups]
           lookupProblems = [LookupFailed arg l | (arg, l) <- lookups, not (isFound l)]
+          -- Two entries with the same name would share a folder.
+          clashes =
+            [ LookupFailed n (Ambiguous es)
+            | n <- nub (map entryName' found)
+            , let es = [e | e <- found, entryName' e == n]
+            , length es > 1
+            ]
           toolProblems = [CantInstallInto Cursor | installTool req == Just Cursor]
-      results <- mapM (planOne dirs req folders records found) (if null toolProblems then found else [])
-      let problems = lookupProblems <> toolProblems <> concat (lefts results)
+          ready = if null toolProblems && null clashes then found else []
+      results <- mapM (planOne dirs req folders records entries found) ready
+      let problems = lookupProblems <> clashes <> toolProblems <> concat (lefts results)
       pure (if null problems then Right (warnings, rights results) else Left problems)
   where
     isFound = \case
       Found _ -> True
       _ -> False
+    entryName' = locValue . componentName . entryComponent
+    entryKey e = (refName (entryCatalog e), entryName' e)
+    nubOn f = foldr (\x acc -> x : filter ((/= f x) . f) acc) []
 
 -- | Check one entry. 'Left' holds every problem with it.
-planOne :: Dirs -> InstallRequest -> [ToolFolder] -> [Installed] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
-planOne dirs req folders records requested entry@(Entry ref c)
+planOne :: Dirs -> InstallRequest -> [ToolFolder] -> [Installed] -> [Entry] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
+planOne dirs req folders records everything requested entry@(Entry ref c)
   | Planned <- componentAvailability c = pure (Left [IsPlanned q])
   | componentType c /= Skill = pure (Left [NotASkill q (componentType c)])
   | Just t <- installTool req, t `notElem` componentWorksWith c = pure (Left [DoesntWorkWith q t])
@@ -203,11 +226,12 @@ planOne dirs req folders records requested entry@(Entry ref c)
       locateSource dirs entry >>= \case
         Left problem' -> pure (Left [problem'])
         Right source -> do
-          skillProblems <- checkSkill source
+          links <- symlinkProblems source
+          skillProblems <- if null links then checkSkill source else pure []
           license <- findLicense source
           folderProblems <- concat <$> mapM checkFolder targets
           let licenseProblems = [NoLicense q (sourceLabel c) | isNothing license]
-              problems = skillProblems <> licenseProblems <> requireProblems <> folderProblems
+              problems = links <> skillProblems <> licenseProblems <> requireProblems <> folderProblems
           pure $
             if null problems
               then Right (PlanItem entry [folderFor t | t <- targets] (map folderTool targets))
@@ -237,8 +261,32 @@ planOne dirs req folders records requested entry@(Entry ref c)
       , not (null missing)
       ]
     satisfied tool r =
-      any (\i -> installedEntry i == r && installedCatalog i == refName ref && installedTool i == tool) records
+      not (installable r)
+        || any (\i -> installedEntry i == r && installedCatalog i == refName ref && installedTool i == tool) records
         || any (\e -> refName (entryCatalog e) == refName ref && locValue (componentName (entryComponent e)) == r) requested
+    -- A required entry that is planned or isn't a skill can't be
+    -- installed yet, so it doesn't block this one.
+    installable r =
+      any
+        ( \e ->
+            refName (entryCatalog e) == refName ref
+              && locValue (componentName (entryComponent e)) == r
+              && componentType (entryComponent e) == Skill
+              && not (isPlanned (entryComponent e))
+        )
+        everything
+    isPlanned x = case componentAvailability x of
+      Planned -> True
+      _ -> False
+    -- Never copy what a link points to. A link on the way to the folder
+    -- is reported as source.path.
+    symlinkProblems source = do
+      inside <- isUnder (_sourceTop source) (sourceFolder source)
+      if not inside
+        then pure [HasSymlink q (Text.unpack (sourceLabel c))]
+        else do
+          links <- symlinksIn (sourceFolder source)
+          pure [HasSymlink q l | l <- links]
     checkFolder t = do
       let folder = folderFor t
       exists <- doesPathExist folder
@@ -246,6 +294,9 @@ planOne dirs req folders records requested entry@(Entry ref c)
         then pure []
         else case find ((== folder) . installedFolder) records of
           Nothing -> pure [FolderNotOurs folder]
+          Just i
+            | installedCatalog i /= refName ref ->
+                pure [OtherCatalogFolder folder (installedCatalog i <> "/" <> installedEntry i)]
           Just i -> do
             changes <- folderChanges i
             pure [FolderChanged folder | not (null changes)]
@@ -253,38 +304,56 @@ planOne dirs req folders records requested entry@(Entry ref c)
 -- | Copy each planned entry into its folders and update the install
 -- record. Returns what was installed.
 runInstall :: Dirs -> [PlanItem] -> IO (Either [InstallProblem] [Installed])
-runInstall dirs items = do
-  results <- forM items $ \item@(PlanItem entry@(Entry ref c) _ _) ->
+runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
+  -- First copy every entry beside its targets. Nothing is in place yet,
+  -- so a failure here installs nothing.
+  staged <- forM items $ \item@(PlanItem entry@(Entry ref c) _ _) ->
     locateSource dirs entry >>= \case
       Left problem' -> pure (Left problem')
       Right source -> do
-        license <- findLicense source
-        fmap Right . forM (zip (planTools item) (planFolders item)) $ \(tool, folder) -> do
-          createDirectoryIfMissing True (takeDirectory folder)
-          let tmp = takeDirectory folder </> (".pantry-tmp-" <> takeFileName folder)
-          removePathForcibly tmp
-          copyTree (sourceFolder source) tmp
-          case license of
-            Just (path, False) -> copyFile path (tmp </> "LICENSE")
-            _ -> pure ()
-          files <- hashTree tmp
-          removePathForcibly folder
-          renameDirectory tmp folder
-          pure
-            Installed
-              { installedEntry = locValue (componentName c)
-              , installedCatalog = refName ref
-              , installedCatalogCommit = refCommit ref
-              , installedTool = tool
-              , installedFolder = folder
-              , installedFiles = files
-              }
-  let problems = [p | Left p <- results]
-      installed = concat [is | Right is <- results]
-  old <- readInstalls dirs
-  let newFolders = map installedFolder installed
-  writeInstalls dirs (filter ((`notElem` newFolders) . installedFolder) old <> installed)
-  pure (if null problems then Right installed else Left problems)
+        r <- try $ do
+          license <- findLicense source
+          forM (zip (planTools item) (planFolders item)) $ \(tool, folder) -> do
+            let tmp = tmpFor folder
+            createDirectoryIfMissing True (takeDirectory folder)
+            removePathForcibly tmp
+            copyTree (sourceFolder source) tmp
+            case license of
+              Just (path, False) -> copyFile path (tmp </> "LICENSE")
+              _ -> pure ()
+            files <- hashTree tmp
+            pure
+              ( tmp
+              , Installed
+                  { installedEntry = locValue (componentName c)
+                  , installedCatalog = refName ref
+                  , installedCatalogCommit = refCommit ref
+                  , installedTool = tool
+                  , installedFolder = folder
+                  , installedFiles = files
+                  }
+              )
+        pure $ case r of
+          Left (e :: IOException) -> Left (CopyFailed (qualified entry) (Text.pack (show e)))
+          Right done -> Right done
+  case [p | Left p <- staged] of
+    problems@(_ : _) -> pure (Left problems)
+    [] -> do
+      -- Then move each folder into place, and record it right away.
+      old <- readInstalls dirs
+      let go record [] = pure record
+          go record ((tmp, i) : rest) = do
+            removePathForcibly (installedFolder i)
+            renameDirectory tmp (installedFolder i)
+            let record' = filter ((/= installedFolder i) . installedFolder) record <> [i]
+            writeInstalls dirs record'
+            go record' rest
+          done = concat [d | Right d <- staged]
+      _ <- go old done
+      pure (Right (map snd done))
+  where
+    tmpFor folder = takeDirectory folder </> (".pantry-tmp-" <> takeFileName folder)
+    allTmps = [tmpFor f | item <- items, f <- planFolders item]
 
 -- | The plan as @pantry install@ prints it before asking.
 renderPlan :: [PlanItem] -> Text
@@ -454,7 +523,7 @@ locateSource dirs entry@(Entry ref c) = case componentAvailability c of
   Stored {storedPath = p} -> pure (Right (Origin (refDir ref </> locValue p) (refDir ref)))
   Referenced {referencedCommit = h} | Just src <- componentSource c -> do
     let commit = commitHashText h
-        path = Text.unpack (Text.dropAround (== '/') (sourcePath src))
+        path = joinPath [d | d <- splitDirectories (Text.unpack (Text.dropAround (== '/') (sourcePath src))), d /= "."]
         key = hexHash (Text.encodeUtf8 (sourceRepo src <> "\n" <> sourcePath src))
         dest = sourcesCache dirs </> Text.unpack (Text.take 16 key) </> Text.unpack commit
     ready <- doesDirectoryExist dest
@@ -473,16 +542,23 @@ locateSource dirs entry@(Entry ref c) = case componentAvailability c of
       Left Git.GitNotFound -> pure (Left (FetchFailed (qualified entry) GitMissing))
       Left (Git.GitError m) -> pure (Left (FetchFailed (qualified entry) (GitFailed m)))
       Right () -> do
-        let folder = dest </> path
+        let folder = if null path then dest else dest </> path
+            parents = [joinPath ds | ds <- drop 1 (inits (splitDirectories path))]
         exists <- doesDirectoryExist folder
+        -- Sparse checkout leaves out a folder reached through a symlink,
+        -- so ask git about the folders on the way.
+        links <- if exists then pure (Right []) else Git.symlinksAt dest parents
         pure $
           if exists
             then Right (Origin folder dest)
-            else Left (FetchFailed (qualified entry) (GitFailed (Text.pack path <> " isn't in " <> sourceRepo src <> " at " <> commit)))
+            else if either (const False) (not . null) links
+              then Left (HasSymlink (qualified entry) (Text.unpack (sourcePath src)))
+              else Left (FetchFailed (qualified entry) (GitFailed (Text.pack path <> " isn't in " <> sourceRepo src <> " at " <> commit)))
   _ -> pure (Left (IsPlanned (qualified entry)))
 
 -- | The folder itself, and the license files in it and above it.
 sparsePatterns :: FilePath -> [String]
+sparsePatterns "" = ["/*"]
 sparsePatterns path =
   ("/" <> path <> "/")
     : [ "/" <> concatMap (<> "/") ancestor <> file
@@ -534,30 +610,57 @@ folderChanges i = do
       FileAdded p -> p
       FileDeleted p -> p
 
--- | Each file under a folder, relative to it, with its SHA-256 hash.
+-- | Each file under a folder, relative to it, with its SHA-256 hash. A
+-- symlink counts as a file, hashed from where it points, and is never
+-- followed.
 hashTree :: FilePath -> IO (Map FilePath Text)
 hashTree top = do
-  files <- listTree top
-  Map.fromList <$> mapM (\rel -> (rel,) . hexHash <$> BS.readFile (top </> rel)) files
+  entries <- listTree False top
+  Map.fromList <$> mapM hashOne entries
+  where
+    hashOne (rel, isLink)
+      | isLink = (rel,) . hexHash . Text.encodeUtf8 . ("symlink " <>) . Text.pack <$> getSymbolicLinkTarget (top </> rel)
+      | otherwise = (rel,) . hexHash <$> BS.readFile (top </> rel)
 
--- | Every file under a folder, relative to it, sorted. Skips @.git@.
-listTree :: FilePath -> IO [FilePath]
-listTree top = sort <$> go ""
+-- | Every file and symlink under a folder, relative to it, sorted, with
+-- 'True' for a symlink. Doesn't follow symlinks. With the flag set, skips
+-- a @.git@ folder at the top.
+listTree :: Bool -> FilePath -> IO [(FilePath, Bool)]
+listTree skipGit top = sortOn fst <$> go ""
   where
     go rel = do
       names <- listDirectory (top </> rel)
-      concat <$> forM [n | n <- names, n /= ".git"] (\n -> do
+      concat <$> forM [n | n <- names, not (skipGit && null rel && n == ".git")] (\n -> do
         let r = if null rel then n else rel <> "/" <> n
-        isDir <- doesDirectoryExist (top </> r)
-        if isDir then go r else pure [r])
+        isLink <- pathIsSymbolicLink (top </> r)
+        isDir <- if isLink then pure False else doesDirectoryExist (top </> r)
+        if isDir then go r else pure [(r, isLink)])
 
+-- | Every symlink under a folder, relative to it, sorted. Skips a @.git@
+-- folder at the top.
+symlinksIn :: FilePath -> IO [FilePath]
+symlinksIn top = map fst . filter snd <$> listTree True top
+
+-- | True when the path, with symlinks resolved, is the top folder or
+-- under it.
+isUnder :: FilePath -> FilePath -> IO Bool
+isUnder top path = do
+  top' <- canonicalizePath top
+  path' <- canonicalizePath path
+  pure (splitDirectories top' `isPrefixOf` splitDirectories path')
+
+-- | Copy a folder's files, without a @.git@ folder at the top. Fails on
+-- a symlink instead of copying what it points to.
 copyTree :: FilePath -> FilePath -> IO ()
 copyTree from to = do
-  files <- listTree from
+  entries <- listTree True from
   createDirectoryIfMissing True to
-  forM_ files $ \rel -> do
-    createDirectoryIfMissing True (takeDirectory (to </> rel))
-    copyFile (from </> rel) (to </> rel)
+  forM_ entries $ \(rel, isLink) -> do
+    if isLink
+      then ioError (userError (rel <> " is a symlink"))
+      else do
+        createDirectoryIfMissing True (takeDirectory (to </> rel))
+        copyFile (from </> rel) (to </> rel)
 
 hexHash :: BS.ByteString -> Text
 hexHash = Text.decodeUtf8 . BL.toStrict . Builder.toLazyByteString . Builder.byteStringHex . SHA256.hash

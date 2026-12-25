@@ -12,6 +12,9 @@ module Pantry.Catalogs
   , UpdateResult (..)
   , updateCatalogs
   , readState
+  , Fetched (..)
+  , readFetched
+  , fetchedFor
 
     -- * Errors
   , CatalogError (..)
@@ -24,7 +27,7 @@ import Data.ByteString.Lazy qualified as BL
 import Data.List (nub, sort, stripPrefix)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text
@@ -126,7 +129,35 @@ updateCatalogs = updateCatalogsImpl
 -- | The commit recorded for each fetched catalog. Empty when the state
 -- file doesn't exist.
 readState :: Dirs -> IO (Map Text Text)
-readState = readStateImpl
+readState dirs = Map.map fetchedCommit <$> readFetched dirs
+
+-- | One catalog in the state file.
+data Fetched = Fetched
+  { fetchedCommit :: Text
+  , fetchedUrl :: Maybe Text
+  -- ^ The @url@ the commit came from. 'Nothing' in a state file written
+  -- before Pantry recorded it, which counts as not matching any @url@.
+  , fetchedRef :: Maybe Text
+  -- ^ The @ref@, when the catalog has one.
+  }
+  deriving stock (Eq, Show)
+
+-- | Everything recorded for each fetched catalog. Empty when the state
+-- file doesn't exist.
+readFetched :: Dirs -> IO (Map Text Fetched)
+readFetched = readStateImpl
+
+-- | The commit recorded for a catalog with a @url@, when it was fetched
+-- from the @url@ and @ref@ the subscription has now. 'Nothing' for a
+-- catalog with a @path@.
+fetchedFor :: Map Text Fetched -> Subscription -> Maybe Text
+fetchedFor state (Subscription name loc) = case loc of
+  GitUrl url ref
+    | Just f <- Map.lookup name state
+    , fetchedUrl f == Just url
+    , fetchedRef f == ref ->
+        Just (fetchedCommit f)
+  _ -> Nothing
 
 -- Implementation ----------------------------------------------------------
 
@@ -165,7 +196,7 @@ addCatalogImpl dirs req = runE $ do
         liftIO_ $ do
           removePathForcibly dest
           renameDirectory tmp dest
-          modifyState dirs (Map.insert name commit)
+          modifyState dirs (Map.insert name (Fetched commit (Just url) ref))
         E (Right <$> saveSubscriptions dirs subs (Just sub) Nothing)
         pure sub
   where
@@ -199,27 +230,40 @@ updateOne :: Dirs -> Subscription -> IO UpdateResult
 updateOne dirs (Subscription name loc) = case loc of
   LocalPath _ -> pure (Local name)
   GitUrl url ref -> do
-    old <- Map.lookup name <$> readStateImpl dirs
-    let dest = dirsCache dirs </> Text.unpack name
+    recorded <- Map.lookup name <$> readStateImpl dirs
+    let old = fetchedCommit <$> recorded
+        this c = Fetched c (Just url) ref
+        dest = dirsCache dirs </> Text.unpack name
+        -- Nothing good is left: drop the copy and the recorded commit.
+        forget = do
+          removePathForcibly dest
+          unless (isNothing recorded) (modifyState dirs (Map.delete name))
+        accept new
+          | recorded == Just (this new) = pure (Unchanged name new)
+          | otherwise = do
+              liftIO_ (modifyState dirs (Map.insert name (this new)))
+              pure (Updated name old new)
     isRepo <- doesPathExist (dest </> ".git")
     result <- runE $
       if isRepo
         then do
           new <- E (gitResult <$> Git.fetch dest url ref)
           current <- liftIO_ (either (const Nothing) Just <$> Git.revParse dest "HEAD")
-          if Just new == old && current == old
+          if recorded == Just (this new) && current == Just new
             then pure (Unchanged name new)
             else do
               E (gitResult <$> Git.checkout dest new)
               problems <- liftIO_ (validateAs url dest)
               if null problems
-                then accept old new
+                then accept new
                 else do
                   -- Go back to the commit that passed, when there is one.
-                  liftIO_ $ case old of
-                    Just c -> Git.checkout dest c >>= either (const (removePathForcibly dest)) pure
-                    Nothing -> removePathForcibly dest
-                  pure (Kept name old problems)
+                  back <- liftIO_ $ case old of
+                    Just c -> either (const False) (const True) <$> Git.checkout dest c
+                    Nothing -> pure False
+                  if back
+                    then pure (Kept name old problems)
+                    else liftIO_ forget >> pure (Kept name Nothing problems)
         else do
           liftIO_ (createDirectoryIfMissing True (dirsCache dirs))
           tmp <- liftIO_ (freshDir (dirsCache dirs) ".update")
@@ -230,17 +274,27 @@ updateOne dirs (Subscription name loc) = case loc of
             if null problems
               then do
                 liftIO_ (removePathForcibly dest >> renameDirectory tmp dest)
-                if Just new == old then pure (Unchanged name new) else accept old new
+                accept new
               else do
-                liftIO_ (removePathForcibly tmp)
-                pure (Kept name old problems)
+                -- The copy was missing: fetch the recorded commit again,
+                -- from where it came from.
+                back <- liftIO_ $ case recorded of
+                  Just f -> do
+                    r <- Git.fetch tmp (fromMaybe url (fetchedUrl f)) (Just (fetchedCommit f))
+                    case r of
+                      Right c | c == fetchedCommit f -> either (const False) (const True) <$> Git.checkout tmp c
+                      _ -> pure False
+                  Nothing -> pure False
+                if back
+                  then do
+                    liftIO_ (removePathForcibly dest >> renameDirectory tmp dest)
+                    pure (Kept name old problems)
+                  else do
+                    liftIO_ (removePathForcibly tmp >> forget)
+                    pure (Kept name Nothing problems)
     pure (either (UpdateFailed name) id result)
-  where
-    accept old new = do
-      liftIO_ (modifyState dirs (Map.insert name new))
-      pure (Updated name old new)
 
-readStateImpl :: Dirs -> IO (Map Text Text)
+readStateImpl :: Dirs -> IO (Map Text Fetched)
 readStateImpl dirs = do
   exists <- doesFileExist (dirsState dirs)
   if not exists
@@ -261,7 +315,8 @@ readStateImpl dirs = do
       node -> problem (nodePos node) (quoted key <> " must be a mapping")
     entry (k, v) =
       (,) <$> text "catalog name" k
-        <*> withFields "catalog" ["commit"] v (required "commit" text)
+        <*> withFields "catalog" ["commit", "url", "ref"] v (\fs ->
+              Fetched <$> required "commit" text fs <*> optional "url" text fs <*> optional "ref" text fs)
 
 -- Helpers ------------------------------------------------------------------
 
@@ -382,17 +437,25 @@ saveSubscriptions dirs subs added removed = do
     sortSubs = map snd . Map.toList . Map.fromList . map (\s -> (subscriptionName s, s))
 
 
-modifyState :: Dirs -> (Map Text Text -> Map Text Text) -> IO ()
+modifyState :: Dirs -> (Map Text Fetched -> Map Text Fetched) -> IO ()
 modifyState dirs f = do
   state <- f <$> readStateImpl dirs
   createDirectoryIfMissing True (takeDirectory (dirsState dirs))
   writeAtomically (dirsState dirs) (renderState state)
 
-renderState :: Map Text Text -> Text
+renderState :: Map Text Fetched -> Text
 renderState m
   | Map.null m = "format: 1\ncatalogs: {}\n"
   | otherwise =
-      Text.unlines ("format: 1" : "catalogs:" : concat [["  " <> n <> ":", "    commit: " <> c] | (n, c) <- Map.toList m])
+      Text.unlines ("format: 1" : "catalogs:" : concat [one n f | (n, f) <- Map.toList m])
+  where
+    one n (Fetched c u r) =
+      ["  " <> n <> ":", "    commit: " <> c]
+        <> ["    url: " <> yamlString x | Just x <- [u]]
+        <> ["    ref: " <> yamlString x | Just x <- [r]]
+    -- Double-quoted, so any URL or ref reads back unchanged.
+    yamlString t = "\"" <> Text.concatMap (\case '"' -> "\\\""; '\\' -> "\\\\"; ch -> Text.singleton ch) t <> "\""
+
 
 -- | Write a file through a temporary file beside it, so a crash never
 -- leaves half a file.

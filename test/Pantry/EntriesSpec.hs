@@ -32,6 +32,7 @@ import System.Directory
   ( canonicalizePath
   , createDirectory
   , createDirectoryIfMissing
+  , createFileLink
   , getTemporaryDirectory
   , removeFile
   , removePathForcibly
@@ -328,6 +329,49 @@ loadSpec = describe "loadEntries" $ do
     addAs env "moved" repo
     void (git (cacheOf env "moved") ["-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "drift"])
     load env `shouldReturn` ([], [CacheMissing "moved"])
+
+  it "skips a catalog as NotFetched after its url is edited in the subscriptions file" $ withEnv $ \env -> do
+    (repo, _) <- mkRepo env "moved-url" [("catalog.yaml", catalogDoc [refEntry "a" "skill" "workflow" "ready" "codex"])]
+    (repo2, _) <- mkRepo env "moved-url-2" [("catalog.yaml", catalogDoc [refEntry "a" "skill" "workflow" "ready" "codex"])]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "moved" repo
+    (loaded, _) <- load env
+    map entryName loaded `shouldBe` [("moved", "a")]
+    writeSubs env (subsHeader <> urlSub "moved" repo2)
+    load env `shouldReturn` ([], [NotFetched "moved"])
+
+  it "skips a catalog as NotFetched after its ref is edited in the subscriptions file" $ withEnv $ \env -> do
+    (repo, _) <- mkRepo env "moved-ref" [("catalog.yaml", catalogDoc [refEntry "a" "skill" "workflow" "ready" "codex"])]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "moved" repo
+    writeSubs env (subsHeader <> urlSub "moved" repo <> ["    ref: main"])
+    load env `shouldReturn` ([], [NotFetched "moved"])
+
+  it "skips a catalog as NotFetched when its state entry has no url" $ withEnv $ \env -> do
+    (repo, commit) <- mkRepo env "old-state" [("catalog.yaml", catalogDoc [])]
+    writeSubs env ["format: 1", "catalogs: {}"]
+    addAs env "old" repo
+    writeUtf8 (dirsState (envDirs env)) ("format: 1\ncatalogs:\n  old:\n    commit: " <> commit <> "\n")
+    load env `shouldReturn` ([], [NotFetched "old"])
+
+  it "skips a path catalog whose stored entry folder holds a symlink, with its problems" $ withEnv $ \env -> do
+    dir <-
+      mkPlain
+        env
+        "linked"
+        [ ("catalog.yaml", catalogDoc [storedEntry "s" "skill" "workflow" "ready" "codex"])
+        , ("components/s/LICENSE", "MIT\n")
+        , ("components/s/SKILL.md", "body\n")
+        , ("shared.md", "shared\n")
+        ]
+    createFileLink ("../../shared.md") (dir </> "components" </> "s" </> "link.md")
+    writeSubs env (subsHeader <> pathSub "linked" dir)
+    (entries, skipped) <- load env
+    entries `shouldBe` []
+    map skippedName skipped `shouldBe` ["linked"]
+    case skipped of
+      [HasProblems _ (_ : _)] -> pure ()
+      other -> expectationFailure ("unexpected " <> show other)
 
   it "skips an invalid path catalog with its problems and still loads the others" $ withEnv $ \env -> do
     bad <- mkPlain env "bad" [("catalog.yaml", invalidYaml)]

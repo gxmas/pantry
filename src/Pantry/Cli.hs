@@ -4,6 +4,7 @@ module Pantry.Cli
   , Command (..)
   , parseArgs
   , versionString
+  , printable
   ) where
 
 import Control.Monad (unless)
@@ -26,7 +27,8 @@ import Paths_pantry (version)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
-import System.IO (hFlush, hIsTerminalDevice, stderr, stdin, stdout)
+import System.IO (hFlush, hIsEOF, hIsTerminalDevice, stderr, stdin, stdout)
+import Text.Printf (printf)
 
 data Command
   = -- | Check the catalog in this directory.
@@ -59,35 +61,35 @@ run = \case
   Validate dir -> do
     diagnostics <- validateDir dir
     if null diagnostics
-      then putStrLn (dir </> "catalog.yaml" <> ": valid")
+      then putLine (Text.pack $ dir </> "catalog.yaml" <> ": valid")
       else do
-        mapM_ (Text.putStrLn . renderDiagnostic) diagnostics
+        mapM_ (putLine . renderDiagnostic) diagnostics
         exitFailure
   CatalogList -> do
     dirs <- defaultDirs
     readSubscriptions (dirsSubscriptions dirs) >>= \case
       Left ds -> failWith (SubscriptionsProblems ds)
       Right subs -> do
-        state <- readState dirs
-        Text.putStr (renderSubscriptions state subs)
+        state <- currentCommits dirs subs
+        putText (renderSubscriptions state subs)
   CatalogAdd loc name ref -> do
     dirs <- defaultDirs
     addCatalog dirs (AddRequest loc name ref) >>= \case
       Left err -> failWith err
       Right sub -> do
-        state <- readState dirs
-        Text.putStrLn ("added " <> subscriptionName sub <> ": " <> describe state sub)
+        state <- currentCommits dirs [sub]
+        putLine ("added " <> subscriptionName sub <> ": " <> describe state sub)
   CatalogRemove name -> do
     dirs <- defaultDirs
     removeCatalog dirs name >>= \case
       Left err -> failWith err
-      Right () -> Text.putStrLn ("removed " <> name)
+      Right () -> putLine ("removed " <> name)
   CatalogUpdate names -> do
     dirs <- defaultDirs
     updateCatalogs dirs names >>= \case
       Left err -> failWith err
       Right results -> do
-        mapM_ (Text.putStr . renderUpdate) results
+        mapM_ (putText . renderUpdate) results
         unless (all succeeded results) exitFailure
   List f -> do
     dirs <- defaultDirs
@@ -95,13 +97,13 @@ run = \case
     case filterCatalog f of
       Just c | c `notElem` names -> failWith (UnknownCatalog c)
       _ -> pure ()
-    Text.putStr (renderEntries (filter (matches f) entries))
+    putText (renderEntries (filter (matches f) entries))
     unless (all isNote skipped) exitFailure
   Show arg -> do
     dirs <- defaultDirs
     (entries, _, names) <- load dirs
     case findEntry names arg entries of
-      Found e -> Text.putStr (renderEntry e)
+      Found e -> putText (renderEntry e)
       Ambiguous es ->
         failText
           ( "\"" <> arg <> "\" is in more than one catalog; name one of: "
@@ -113,10 +115,10 @@ run = \case
     dirs <- defaultDirs
     env <- getEnv
     planInstall dirs env (InstallRequest names tool force) >>= \case
-      Left problems -> mapM_ (Text.hPutStr stderr . renderInstallProblem) problems >> exitFailure
+      Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
       Right (warnings, plan) -> do
-        mapM_ (Text.hPutStrLn stderr . renderWarning) warnings
-        Text.putStr (renderPlan plan)
+        mapM_ (errLine . renderWarning) warnings
+        putText (renderPlan plan)
         confirmed <-
           if yes
             then pure True
@@ -125,26 +127,30 @@ run = \case
               if not terminal
                 then failText "add --yes to install without asking"
                 else do
-                  Text.putStr "Install? [y/N] "
+                  putText "Install? [y/N] "
                   hFlush stdout
-                  answer <- Text.toLower . Text.strip <$> Text.getLine
-                  pure (answer `elem` ["y", "yes"])
+                  eof <- hIsEOF stdin
+                  if eof
+                    then putLine "" >> pure False
+                    else do
+                      answer <- Text.toLower . Text.strip <$> Text.getLine
+                      pure (answer `elem` ["y", "yes"])
         unless confirmed exitFailure
         runInstall dirs plan >>= \case
-          Left problems -> mapM_ (Text.hPutStr stderr . renderInstallProblem) problems >> exitFailure
+          Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
           Right installed ->
             mapM_
-              (\item -> Text.putStrLn ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
+              (\item -> putLine ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
               [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
   Uninstall names tool force -> do
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
-      Left problems -> mapM_ (Text.hPutStr stderr . renderUninstallProblem) problems >> exitFailure
-      Right removed -> mapM_ (\(Uninstalled n ts) -> Text.putStrLn ("uninstalled " <> n <> " from " <> tools ts)) removed
+      Left problems -> mapM_ (errText . renderUninstallProblem) problems >> exitFailure
+      Right removed -> mapM_ (\(Uninstalled n ts) -> putLine ("uninstalled " <> n <> " from " <> tools ts)) removed
   Site dir out opts ->
     buildSite opts dir out >>= \case
-      Left ds -> mapM_ (Text.putStrLn . renderDiagnostic) ds >> exitFailure
-      Right file -> putStrLn ("wrote " <> file)
+      Left ds -> mapM_ (putLine . renderDiagnostic) ds >> exitFailure
+      Right file -> putLine ("wrote " <> Text.pack file)
   where
     head' = \case
       x : _ -> x
@@ -156,13 +162,13 @@ run = \case
       loadEntries dirs >>= \case
         Left err -> failWith err
         Right (entries, skipped) -> do
-          mapM_ (Text.hPutStr stderr . renderSkipped) skipped
+          mapM_ (errText . renderSkipped) skipped
           names <- either (const []) (map subscriptionName) <$> readSubscriptions (dirsSubscriptions dirs)
           pure (entries, skipped, names)
     isNote = \case
       HasProblems {} -> False
       _ -> True
-    failText m = Text.hPutStrLn stderr ("error: " <> m) >> exitFailure
+    failText m = errLine ("error: " <> m) >> exitFailure
     succeeded = \case
       Kept {} -> False
       UpdateFailed {} -> False
@@ -171,7 +177,7 @@ run = \case
 -- | Print an error and exit with code 1.
 failWith :: CatalogError -> IO a
 failWith err = do
-  Text.hPutStr stderr (renderError err)
+  errText (renderError err)
   exitFailure
 
 renderError :: CatalogError -> Text
@@ -214,6 +220,9 @@ renderInstallProblem = \case
   FolderNotOurs f -> line (Text.pack f <> " exists and Pantry didn't install it; use --force to replace it")
   FolderChanged f -> line (Text.pack f <> " changed since Pantry installed it; use --force to replace it")
   FetchFailed _ err -> renderError err
+  HasSymlink n link -> line (n <> " contains a symlink, " <> Text.pack link <> "; Pantry doesn't copy symlinks")
+  OtherCatalogFolder f other -> line (Text.pack f <> " holds " <> other <> "; use --force to replace it")
+  CopyFailed n m -> line (n <> ": copying failed: " <> m)
   where
     line m = "error: " <> m <> "\n"
 
@@ -384,3 +393,24 @@ enumReader name = eitherReader $ \s' ->
 -- | The version @pantry --version@ prints.
 versionString :: String
 versionString = showVersion version
+
+-- | Text as Pantry prints it: control characters other than newline and
+-- tab become @\\xHH@, such as @\\x1b@ for escape.
+printable :: Text -> Text
+printable = Text.concatMap $ \c ->
+  if (c < ' ' && c /= '\n' && c /= '\t') || (c >= '\DEL' && c <= '\x9f')
+    then Text.pack (printf "\\x%02x" (fromEnum c))
+    else Text.singleton c
+
+putText, putLine, errText, errLine :: Text -> IO ()
+putText = Text.putStr . printable
+putLine = Text.putStrLn . printable
+errText = Text.hPutStr stderr . printable
+errLine = Text.hPutStrLn stderr . printable
+
+-- | The recorded commit of each catalog fetched from its current @url@
+-- and @ref@.
+currentCommits :: Dirs -> [Subscription] -> IO (Map Text Text)
+currentCommits dirs subs = do
+  state <- readFetched dirs
+  pure (Map.fromList [(subscriptionName s, c) | s <- subs, Just c <- [fetchedFor state s]])

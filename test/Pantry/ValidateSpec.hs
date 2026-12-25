@@ -170,6 +170,30 @@ storedCatalog path =
     , "    description: Does alpha things."
     ]
 
+-- | A catalog with one referenced entry, with the given @source.repo@ and
+-- @source.path@.
+referencedCatalog :: Text -> Text -> String
+referencedCatalog repo path =
+  Text.unpack . Text.unlines $
+    [ "format: 1"
+    , "name: test"
+    , "categories:"
+    , "  explanation: Help you understand things."
+    , "components:"
+    , "  - name: alpha"
+    , "    type: skill"
+    , "    category: explanation"
+    , "    status: ready"
+    , "    works_with: [claude-code]"
+    , "    invocation: manual"
+    , "    description: Does alpha things."
+    , "    source:"
+    , "      license: MIT"
+    , "      repo: " <> repo
+    , "      path: " <> path
+    , "      commit: 37a77f767cd0a409a746e00bff005f6a9166d218"
+    ]
+
 -- | Run an action with a fresh empty directory, removed afterwards.
 withScratchDir :: (FilePath -> IO a) -> IO a
 withScratchDir =
@@ -271,7 +295,8 @@ spec = do
         writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
         checkDir catalog [Want 10 11 ["path", "sub/SKILL.md"]]
 
-    it "accepts a symlink that stays inside the catalog" $
+    it "rejects a symlink that stays inside the catalog" $
+      -- The spec changed: any symlink in a stored entry's folder fails.
       withScratchDir $ \scratch -> do
         let catalog = scratch </> "catalog"
             component = catalog </> "components" </> "alpha"
@@ -280,9 +305,79 @@ spec = do
         writeFile (component </> "LICENSE") "MIT\n"
         createFileLink (".." </> ".." </> "shared.md") (component </> "SKILL.md")
         writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
+        diagnostics <- validateDir catalog
+        map diagnosticPos diagnostics `shouldBe` [Just (Pos 10 11)]
+        map diagnosticMessage diagnostics `shouldSatisfy` all (Text.isInfixOf "SKILL.md")
+
+    it "rejects a symlink to a directory inside the same entry folder" $
+      withScratchDir $ \scratch -> do
+        let catalog = scratch </> "catalog"
+            component = catalog </> "components" </> "alpha"
+        createDirectoryIfMissing True (component </> "real")
+        writeFile (component </> "LICENSE") "MIT\n"
+        writeFile (component </> "SKILL.md") "body\n"
+        writeFile (component </> "real" </> "f.md") "f\n"
+        createDirectoryLink "real" (component </> "alias")
+        writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
+        diagnostics <- validateDir catalog
+        length diagnostics `shouldBe` 1
+        map diagnosticMessage diagnostics `shouldSatisfy` all (Text.isInfixOf "alias")
+
+    it "rejects a dangling symlink, deep inside the folder" $
+      withScratchDir $ \scratch -> do
+        let catalog = scratch </> "catalog"
+            component = catalog </> "components" </> "alpha"
+        createDirectoryIfMissing True (component </> "a" </> "b")
+        writeFile (component </> "LICENSE") "MIT\n"
+        writeFile (component </> "SKILL.md") "body\n"
+        createFileLink "nowhere" (component </> "a" </> "b" </> "gone")
+        writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
+        diagnostics <- validateDir catalog
+        length diagnostics `shouldBe` 1
+
+    it "ignores a symlink outside every entry folder" $
+      withScratchDir $ \scratch -> do
+        let catalog = scratch </> "catalog"
+            component = catalog </> "components" </> "alpha"
+        createDirectoryIfMissing True component
+        writeFile (component </> "LICENSE") "MIT\n"
+        writeFile (component </> "SKILL.md") "body\n"
+        writeFile (catalog </> "README.md") "readme\n"
+        createFileLink "README.md" (catalog </> "README-link.md")
+        writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
         validateDir catalog `shouldReturn` []
+
   describe "includes" $ mapM_ checkFixture includesCases
   describe "source" $ mapM_ checkFixture sourceCases
+  describe "source.repo scheme" $ do
+    forM_ ["https://example.com/up", "http://example.com/up", "ssh://git@example.com/up", "git://host/r", "file://localhost/tmp/r"] $ \repo ->
+      it ("accepts " <> Text.unpack repo) $
+        withScratchDir $ \scratch -> do
+          writeFile (scratch </> "catalog.yaml") (referencedCatalog repo "up/alpha")
+          validateDir scratch `shouldReturn` []
+    forM_ ["javascript://x/y", "ftp://example.com/up", "data://x/y"] $ \repo ->
+      it ("rejects " <> Text.unpack repo) $
+        withScratchDir $ \scratch -> do
+          writeFile (scratch </> "catalog.yaml") (referencedCatalog repo "up/alpha")
+          diagnostics <- validateDir scratch
+          length diagnostics `shouldBe` 1
+          map diagnosticMessage diagnostics `shouldSatisfy` all (Text.isInfixOf "repo")
+  describe "source.path" $ do
+    it "accepts ." $
+      withScratchDir $ \scratch -> do
+        writeFile (scratch </> "catalog.yaml") (referencedCatalog "https://example.com/up" ".")
+        validateDir scratch `shouldReturn` []
+    it "accepts a nested relative path" $
+      withScratchDir $ \scratch -> do
+        writeFile (scratch </> "catalog.yaml") (referencedCatalog "https://example.com/up" "a/b/c")
+        validateDir scratch `shouldReturn` []
+    forM_ ["/etc", "/", "../x", "a/../b", "a/..", ".."] $ \path ->
+      it ("rejects " <> Text.unpack path) $
+        withScratchDir $ \scratch -> do
+          writeFile (scratch </> "catalog.yaml") (referencedCatalog "https://example.com/up" path)
+          diagnostics <- validateDir scratch
+          length diagnostics `shouldBe` 1
+          map diagnosticMessage diagnostics `shouldSatisfy` all (Text.isInfixOf "path")
 
   describe "several problems in one file" $
     it "reports all of them, sorted by position" $

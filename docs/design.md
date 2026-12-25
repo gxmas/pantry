@@ -228,11 +228,24 @@ model follows, and hooks run code on your machine. `pantry show` prints
 where an entry comes from: the catalog and its commit, and the upstream
 repository and commit. `pantry install` prints the same before it asks.
 
-`pantry validate` already guards the paths install will copy from. A
-stored entry's `path` must stay inside the catalog, as text and after
-symlinks are resolved, and no symlink inside it may lead outside.
-`pantry catalog add` and `pantry catalog update` run the same checks, so
-Pantry never records a commit that fails them.
+Pantry treats everything in a catalog, and in the repositories it
+points to, as written by someone else:
+
+- **Paths stay where they belong.** A stored entry's `path` must stay
+  inside the catalog, and `source.path` can't be absolute or use `..`.
+  `pantry catalog add` and `pantry catalog update` run the checks of
+  `pantry validate`, so Pantry never records a commit that fails them.
+- **No symlinks in what Pantry copies.** A link inside a skill could
+  point at `~/.ssh/id_rsa`, and copying it would put your key where the
+  model reads it. `validate` rejects symlinks inside a stored entry's
+  folder. Install checks every folder again, including upstream ones,
+  which `validate` never sees.
+- **No surprise replacements.** Install won't replace a folder it didn't
+  install, one whose files changed, or one that holds the same name from
+  another catalog, unless you pass `--force`.
+- **What you read is what the catalog says.** Pantry prints control
+  characters as `\xHH`, so catalog text can't rewrite the plan on your
+  screen before you answer `[y/N]`.
 
 ## The browse page
 
@@ -252,7 +265,10 @@ people can read before they follow the catalog.
   catalog would show entries that `pantry install` refuses.
 - **Escaped by default.** Catalogs come from other people. The page is
   built with `lucid2`, which escapes every value unless the code says
-  otherwise, so a description holding HTML shows as text.
+  otherwise, so a description holding HTML shows as text. Escaping
+  doesn't make a `javascript:` URL safe in a link, so `source.repo` only
+  accepts `https`, `http`, `ssh`, `git`, and `file`, and the page links
+  only `https` and `http` repositories.
 
 ## Build and CI
 
@@ -276,3 +292,10 @@ macOS machine there delays one release, not everyday CI.
 - **Keeping installs current.** After `pantry catalog update` moves a
   catalog, installed entries stay at the commit they came from. A
   command to show and apply those updates is still to design.
+- **Editing the subscriptions file during `catalog add`.** Pantry reads
+  the file before it clones and writes it after. An edit made during the
+  clone fails the read-back check, and Pantry rewrites the whole file from
+  the copy it read first, which drops the edit.
+- **Why `install` skipped a catalog.** `install` ignores catalogs it
+  can't read without saying so. `list` and `show` print a note. A missing
+  entry then reads as "no entry named", which hides the reason.
