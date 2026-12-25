@@ -6,6 +6,27 @@ source: GitHub, GitLab, another host, or the catalog itself. Pantry starts
 with a [default catalog](https://github.com/gxmas/pantry-catalog), and you
 can add others, remove them, or write your own.
 
+## Install
+
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install gxmas/pantry/pantry
+```
+
+Or download the file for your system from the
+[latest release](https://github.com/gxmas/pantry/releases/latest), unpack
+it, and put `pantry` on your PATH:
+
+- Linux on x86_64, any distribution: `pantry-VERSION-x86_64-linux.tar.gz`.
+  The binary is static.
+- macOS 15 or later on Apple silicon: `pantry-VERSION-arm64-macos.tar.gz`.
+- macOS 15 or later on Intel: `pantry-VERSION-x86_64-macos.tar.gz`.
+
+macOS blocks a file downloaded with a browser until you run
+`xattr -d com.apple.quarantine pantry`. Pantry needs `git` to fetch
+catalogs.
+
 ## Status
 
 Pantry is early. Today it can:
@@ -16,7 +37,6 @@ Pantry is early. Today it can:
   `list`, `remove`, and `update`
 - browse the entries of all your catalogs with `pantry list` and
   `pantry show`
-
 - install skills into Claude Code and Codex with `pantry install`, and
   remove them with `pantry uninstall`
 - build a browse page for a catalog with `pantry site`
@@ -50,8 +70,7 @@ The first version, in order:
 6. `pantry site`, which builds a browse page for a catalog. Done.
 
 After that: hooks and agents, `pantry status`, and commands for catalog
-maintainers: `pantry vendor`, `pantry drift`, and `pantry watch`. A tagged
-release will publish binaries for macOS and Linux and a Homebrew tap.
+maintainers: `pantry vendor`, `pantry drift`, and `pantry watch`.
 
 ## Development
 
@@ -64,6 +83,10 @@ cabal build
 cabal test
 cabal run pantry -- --help
 ```
+
+To release, set `version` in `pantry.cabal`, then push the tag `vVERSION`,
+such as `v0.1.0`. [Design](docs/design.md#build-and-release) says what the
+release workflow does.
 
 A change that adds or changes behavior updates the docs in the same
 commit. [docs/README.md](docs/README.md#keeping-these-docs-current) lists

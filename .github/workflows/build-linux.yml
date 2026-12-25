@@ -1,0 +1,87 @@
+name: Build Linux
+
+# A fully static x86_64 binary, built with musl in Alpine so it runs on
+# any Linux. Called by the release and weekly workflows.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit or tag to build. Empty means the caller's.
+        type: string
+        default: ""
+
+jobs:
+  build:
+    name: build (static, x86_64)
+    runs-on: ubuntu-latest
+    container: alpine:3.20
+    timeout-minutes: 90
+    steps:
+      - name: Install build tools
+        run: apk add --no-cache bash build-base curl file git gmp-dev gmp-static libffi-dev ncurses-dev perl tar xz zlib-dev zlib-static
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install GHC and cabal
+        run: |
+          curl -fsSL -o /usr/local/bin/ghcup https://downloads.haskell.org/~ghcup/x86_64-linux-ghcup
+          chmod +x /usr/local/bin/ghcup
+          ghcup install ghc 9.10.3 --set
+          ghcup install cabal 3.14.2.0 --set
+          echo "$HOME/.ghcup/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: |
+          # Tests commit to temporary repositories.
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          cabal update
+          cabal test all --test-show-details=direct
+
+      - name: Build the static binary
+        run: |
+          cabal build exe:pantry --enable-executable-static
+          cp "$(cabal list-bin exe:pantry --enable-executable-static)" pantry
+          strip pantry
+          file pantry
+          file pantry | grep -Eq "statically linked|static-pie linked"
+          ./pantry --version
+
+      - name: Package
+        id: package
+        run: |
+          version=$(sed -n 's/^version: *//p' pantry.cabal)
+          name="pantry-$version-x86_64-linux"
+          mkdir "$name"
+          cp pantry LICENSE README.md "$name/"
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          cat "$name.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pantry-linux-x86_64
+          path: pantry-*-x86_64-linux.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    name: runs on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:20.04", "debian:bookworm-slim", "alpine:3.20"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pantry-linux-x86_64
+
+      - name: Run pantry --version
+        run: |
+          tar xzf pantry-*-x86_64-linux.tar.gz
+          ./pantry-*-x86_64-linux/pantry --version

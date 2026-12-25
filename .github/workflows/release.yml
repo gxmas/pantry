@@ -1,0 +1,254 @@
+name: Release
+
+# A tag such as v0.1.0 builds every binary and publishes a GitHub release.
+# The release goes out with the Linux binary first. Each macOS binary is
+# added when its build finishes, so a macOS machine that never starts
+# doesn't hold up the release. To rebuild a missing macOS binary for an
+# existing tag, run this workflow by hand.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The existing tag to rebuild, such as v0.1.0.
+        required: true
+      platform:
+        description: Which macOS binary to rebuild.
+        type: choice
+        options: [both, arm64, x86_64]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Pick the tag
+        id: pick
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pick.outputs.tag }}
+
+      - name: Match the tag to pantry.cabal
+        id: tag
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          tag="$TAG"
+          version=$(sed -n 's/^version: *//p' pantry.cabal)
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::tag $tag doesn't match version $version in pantry.cabal"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: check
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      ref: ${{ needs.check.outputs.tag }}
+
+  macos-arm64:
+    needs: check
+    if: github.event_name == 'push' || inputs.platform != 'x86_64'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      runner: macos-15
+      arch: arm64
+      ref: ${{ needs.check.outputs.tag }}
+
+  macos-x86_64:
+    needs: check
+    if: github.event_name == 'push' || inputs.platform != 'arm64'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      runner: macos-15-intel
+      arch: x86_64
+      ref: ${{ needs.check.outputs.tag }}
+
+  publish:
+    name: publish the release
+    needs: [check, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pantry-linux-x86_64
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cat > notes.md <<NOTES
+          ## Install
+
+          With Homebrew, on macOS or Linux:
+
+              brew install gxmas/pantry/pantry
+
+          Or download the file for your system below, unpack it, and put
+          \`pantry\` on your PATH. On macOS, a file downloaded with a browser
+          is blocked until you run \`xattr -d com.apple.quarantine pantry\`.
+
+          - \`pantry-$VERSION-x86_64-linux.tar.gz\`: Linux on x86_64, any
+            distribution. The binary is static.
+          - \`pantry-$VERSION-arm64-macos.tar.gz\`: macOS 15 or later on
+            Apple silicon.
+          - \`pantry-$VERSION-x86_64-macos.tar.gz\`: macOS 15 or later on
+            Intel.
+
+          Each file has a \`.sha256\` file beside it. The macOS files appear
+          when their builds finish.
+
+          ## GMP
+
+          The binaries include the GNU MP library (GMP), which is under the
+          LGPL, version 3 or later. To use Pantry with a different GMP,
+          build it from this release's source with cabal.
+
+          NOTES
+          gh release create "$TAG" pantry-*-x86_64-linux.tar.gz* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Pantry $VERSION" \
+            --notes-file notes.md \
+            --generate-notes
+
+  upload-macos-arm64:
+    name: add the arm64 macOS binary
+    needs: [check, publish, macos-arm64]
+    if: ${{ !cancelled() && needs.macos-arm64.result == 'success' && needs.publish.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pantry-macos-arm64
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.check.outputs.tag }}" pantry-*-macos.tar.gz* --repo "$GITHUB_REPOSITORY" --clobber
+
+  upload-macos-x86_64:
+    name: add the x86_64 macOS binary
+    needs: [check, publish, macos-x86_64]
+    if: ${{ !cancelled() && needs.macos-x86_64.result == 'success' && needs.publish.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pantry-macos-x86_64
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.check.outputs.tag }}" pantry-*-macos.tar.gz* --repo "$GITHUB_REPOSITORY" --clobber
+
+  homebrew:
+    name: update the Homebrew tap
+    needs: [check, publish, upload-macos-arm64, upload-macos-x86_64]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every binary is in the release
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          missing=""
+          for platform in x86_64-linux arm64-macos x86_64-macos; do
+            file="pantry-$VERSION-$platform.tar.gz.sha256"
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file"; then
+              echo "$platform=$(cut -d' ' -f1 "$file")" >> "$GITHUB_OUTPUT"
+            else
+              missing="$missing $platform"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::not updating the tap; missing:$missing. Rebuild with this workflow's manual run."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push the formula
+        if: steps.assets.outputs.ready == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          LINUX_SHA: ${{ steps.assets.outputs.x86_64-linux }}
+          ARM_SHA: ${{ steps.assets.outputs.arm64-macos }}
+          INTEL_SHA: ${{ steps.assets.outputs.x86_64-macos }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::error::the HOMEBREW_TAP_TOKEN secret isn't set"
+            exit 1
+          fi
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/gxmas/homebrew-pantry.git" tap
+          mkdir -p tap/Formula
+          cat > tap/Formula/pantry.rb <<FORMULA
+          class Pantry < Formula
+            desc "Install skills from catalogs you choose into Claude Code and Codex"
+            homepage "https://github.com/$GITHUB_REPOSITORY"
+            version "$VERSION"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "$base/pantry-$VERSION-arm64-macos.tar.gz"
+                sha256 "$ARM_SHA"
+              end
+              on_intel do
+                url "$base/pantry-$VERSION-x86_64-macos.tar.gz"
+                sha256 "$INTEL_SHA"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "$base/pantry-$VERSION-x86_64-linux.tar.gz"
+                sha256 "$LINUX_SHA"
+              end
+            end
+
+            def install
+              bin.install "pantry"
+            end
+
+            test do
+              assert_equal version.to_s, shell_output("#{bin}/pantry --version").strip
+            end
+          end
+          FORMULA
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/pantry.rb
+          if git diff --cached --quiet; then
+            echo "The formula is already up to date."
+          else
+            git commit -m "pantry $VERSION"
+            git push
+          fi

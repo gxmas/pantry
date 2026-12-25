@@ -1,0 +1,67 @@
+name: Build macOS
+
+# One macOS binary. It links only libraries that ship with macOS. Called
+# by the release and weekly workflows.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: The GitHub machine, such as macos-15.
+        type: string
+        required: true
+      arch:
+        description: arm64 or x86_64, used in the file name.
+        type: string
+        required: true
+      ref:
+        description: The commit or tag to build. Empty means the caller's.
+        type: string
+        default: ""
+
+jobs:
+  build:
+    name: build (${{ inputs.arch }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.14"
+
+      - name: Test
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          cabal test all --test-show-details=direct
+
+      - name: Build
+        run: |
+          cabal build exe:pantry
+          cp "$(cabal list-bin exe:pantry)" pantry
+          strip pantry
+          file pantry
+          file pantry | grep -q "${{ inputs.arch }}"
+          otool -L pantry
+          ./pantry --version
+
+      - name: Package
+        run: |
+          version=$(sed -n 's/^version: *//p' pantry.cabal)
+          name="pantry-$version-${{ inputs.arch }}-macos"
+          mkdir "$name"
+          cp pantry LICENSE README.md "$name/"
+          tar czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+          cat "$name.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pantry-macos-${{ inputs.arch }}
+          path: pantry-*-macos.tar.gz*
+          if-no-files-found: error
+          retention-days: 14

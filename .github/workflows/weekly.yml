@@ -1,0 +1,28 @@
+name: Weekly build
+
+# Builds the release binaries every Monday without publishing them, so a
+# broken static build or a missing macOS machine shows up before a
+# release does.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/build-linux.yml
+
+  macos-arm64:
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      runner: macos-15
+      arch: arm64
+
+  macos-x86_64:
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      runner: macos-15-intel
+      arch: x86_64

@@ -270,16 +270,39 @@ people can read before they follow the catalog.
   accepts `https`, `http`, `ssh`, `git`, and `file`, and the page links
   only `https` and `http` repositories.
 
-## Build and CI
+## Build and release
 
 CI builds and tests on every push and pull request, on Ubuntu only. GitHub
 often failed to provide a macOS machine, and a missing machine marked the
 run as failing for reasons unrelated to the code.
 
-Release binaries will come from a separate workflow that runs only when a
-version is tagged. It will build for macOS (arm64, x86_64) and Linux
-(x86_64, static with musl), and a Homebrew tap will install them. A slow
-macOS machine there delays one release, not everyday CI.
+A tag such as `v0.1.0` runs `release.yml`, which must match `version` in
+`pantry.cabal`:
+
+- **Linux: one static binary.** Pantry builds in an Alpine container
+  with musl and links everything in, so one file runs on any x86_64
+  distribution. The workflow runs the tests in Alpine, then runs
+  `pantry --version` in Ubuntu 20.04, Debian, and Alpine. Everyday
+  `cabal build` stays an ordinary build. Only the release flags add
+  `--enable-executable-static`.
+- **macOS: two binaries.** One builds on `macos-15` (arm64) and one on
+  `macos-15-intel`. They link only libraries that ship with macOS. They
+  aren't signed, because signing needs a paid Apple account.
+- **macOS can't hold up a release.** The release goes out with the Linux
+  binary, and each macOS binary is added when its build finishes. When a
+  macOS machine never starts, run `release.yml` by hand with the tag to
+  rebuild that binary.
+- **The tap moves last.** The Homebrew formula in `gxmas/homebrew-pantry`
+  changes only when all three binaries are in the release, so it never
+  points at a missing file. The workflow pushes it with the
+  `HOMEBREW_TAP_TOKEN` secret.
+- **GMP's license.** The binaries include GMP, which is under the LGPL.
+  The release notes say so, and point to building from source to use a
+  different GMP.
+
+`weekly.yml` builds the same binaries every Monday at 06:00 UTC and
+publishes nothing. A broken static build, or a macOS machine that stopped
+starting, shows up there before the next release.
 
 ## Open questions
 
