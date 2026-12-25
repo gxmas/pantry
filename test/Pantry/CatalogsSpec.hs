@@ -955,8 +955,7 @@ fetchedSpec = describe "the url and ref recorded with each commit" $ do
       loadEntries (envDirs env) >>= \case
         Right (_, skipped) -> skipped `shouldBe` [NotFetched "tools"]
         Left err -> expectationFailure ("unexpected " <> show err)
-      result <- updateCatalogs (envDirs env) []
-      fmap (map resultName) result `shouldBe` Right ["tools"]
+      updateCatalogs (envDirs env) [] `shouldReturn` Right [Unchanged "tools" commit]
       readFetched (envDirs env)
         `shouldReturn` Map.fromList [("tools", Fetched commit (Just (urlOf repo)) Nothing)]
       loadEntries (envDirs env) >>= \case

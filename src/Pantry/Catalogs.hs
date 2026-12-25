@@ -238,11 +238,12 @@ updateOne dirs (Subscription name loc) = case loc of
         forget = do
           removePathForcibly dest
           unless (isNothing recorded) (modifyState dirs (Map.delete name))
-        accept new
-          | recorded == Just (this new) = pure (Unchanged name new)
-          | otherwise = do
-              liftIO_ (modifyState dirs (Map.insert name (this new)))
-              pure (Updated name old new)
+        -- A commit that didn't move is up to date, even when Pantry
+        -- records its url or ref for the first time.
+        accept new = do
+          unless (recorded == Just (this new)) $
+            liftIO_ (modifyState dirs (Map.insert name (this new)))
+          pure (if old == Just new then Unchanged name new else Updated name old new)
     isRepo <- doesPathExist (dest </> ".git")
     result <- runE $
       if isRepo
