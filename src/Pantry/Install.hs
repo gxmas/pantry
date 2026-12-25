@@ -30,12 +30,31 @@ module Pantry.Install
   , uninstall
   ) where
 
+import Control.Monad (filterM, forM, forM_)
+import Crypto.Hash.SHA256 qualified as SHA256
+import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as Builder
+import Data.ByteString.Lazy qualified as BL
+import Data.Either (lefts, rights)
+import Data.List (find, nub, sort, sortOn)
 import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
-import Pantry.Catalog (ComponentType, Tool)
-import Pantry.Catalogs (CatalogError, Dirs (..))
-import Pantry.Entries (Entry, Lookup)
-import System.FilePath (takeDirectory, (</>))
+import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
+import Data.Text.IO qualified as Text
+import Data.YAML qualified as Y
+import Pantry.Catalog
+import Pantry.Catalogs (CatalogError (..), Dirs (..))
+import Pantry.Entries
+import Pantry.Git qualified as Git
+import Pantry.Skill (skillName)
+import Pantry.Subscriptions (Subscription (..), readSubscriptions)
+import Pantry.Yaml (andThen, decodeDocument, list, nodePos, optional, problem, quoted, required, runDecode, text, withFields, withFormat)
+import System.Directory
+import System.Environment (lookupEnv)
+import System.FilePath (splitDirectories, takeDirectory, takeFileName, (</>))
 
 -- | The environment variables that decide where each tool reads skills.
 -- Tests build one by hand. 'Nothing' means the variable isn't set.
@@ -50,7 +69,14 @@ data Env = Env
 -- | Read 'Env' from the process: @HOME@, @CLAUDE_CONFIG_DIR@,
 -- @CODEX_HOME@, and @XDG_CONFIG_HOME@. An empty variable counts as unset.
 getEnv :: IO Env
-getEnv = error "Pantry.Install.getEnv: not implemented yet"
+getEnv =
+  Env
+    <$> getHomeDirectory
+    <*> var "CLAUDE_CONFIG_DIR"
+    <*> var "CODEX_HOME"
+    <*> var "XDG_CONFIG_HOME"
+  where
+    var name = (\v -> if v == Just "" then Nothing else v) <$> lookupEnv name
 
 -- | A tool Pantry found, and the skills folder to install into.
 data ToolFolder = ToolFolder
@@ -69,7 +95,28 @@ data Warning
 -- | The tools Pantry finds, in the order @claude-code@, @codex@, with the
 -- rules of docs/installs.md, "Where skills go".
 toolFolders :: Env -> IO ([ToolFolder], [Warning])
-toolFolders = error "Pantry.Install.toolFolders: not implemented yet"
+toolFolders env = do
+  claude <- case envClaudeConfigDir env of
+    Just dir -> do
+      exists <- doesDirectoryExist dir
+      pure (if exists then Right (Just (dir </> "skills")) else Right Nothing)
+    Nothing -> do
+      let dir = home </> ".claude"
+          xdg = fromMaybe (home </> ".config") (envXdgConfigHome env) </> "claude"
+      exists <- doesDirectoryExist dir
+      xdgExists <- doesDirectoryExist xdg
+      pure $
+        if exists
+          then Right (Just (dir </> "skills"))
+          else if xdgExists then Left ClaudeXdgOnly else Right Nothing
+  codex <- or <$> mapM doesDirectoryExist (maybe [] pure (envCodexHome env) <> [home </> ".codex"])
+  pure
+    ( [ToolFolder ClaudeCode f | Right (Just f) <- [claude]]
+        <> [ToolFolder Codex (home </> ".agents" </> "skills") | codex]
+    , [w | Left w <- [claude]]
+    )
+  where
+    home = envHome env
 
 -- | What @pantry install@ was given.
 data InstallRequest = InstallRequest
@@ -126,16 +173,144 @@ data InstallProblem
 -- folders into 'sourcesCache' as needed, and return the plan. Copies
 -- nothing into a skills folder. 'Left' holds every problem found.
 planInstall :: Dirs -> Env -> InstallRequest -> IO (Either [InstallProblem] ([Warning], [PlanItem]))
-planInstall = error "Pantry.Install.planInstall: not implemented yet"
+planInstall dirs env req =
+  loadEntries dirs >>= \case
+    Left err -> pure (Left [LoadFailed err])
+    Right (entries, _) -> do
+      names <- either (const []) (map subscriptionName) <$> readSubscriptions (dirsSubscriptions dirs)
+      (folders, warnings) <- toolFolders env
+      records <- readInstalls dirs
+      let lookups = [(arg, findEntry names arg entries) | arg <- nub (installNames req)]
+          found = [e | (_, Found e) <- lookups]
+          lookupProblems = [LookupFailed arg l | (arg, l) <- lookups, not (isFound l)]
+          toolProblems = [CantInstallInto Cursor | installTool req == Just Cursor]
+      results <- mapM (planOne dirs req folders records found) (if null toolProblems then found else [])
+      let problems = lookupProblems <> toolProblems <> concat (lefts results)
+      pure (if null problems then Right (warnings, rights results) else Left problems)
+  where
+    isFound = \case
+      Found _ -> True
+      _ -> False
+
+-- | Check one entry. 'Left' holds every problem with it.
+planOne :: Dirs -> InstallRequest -> [ToolFolder] -> [Installed] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
+planOne dirs req folders records requested entry@(Entry ref c)
+  | Planned <- componentAvailability c = pure (Left [IsPlanned q])
+  | componentType c /= Skill = pure (Left [NotASkill q (componentType c)])
+  | Just t <- installTool req, t `notElem` componentWorksWith c = pure (Left [DoesntWorkWith q t])
+  | null targets = pure (Left [NoTool q])
+  | otherwise =
+      locateSource dirs entry >>= \case
+        Left problem' -> pure (Left [problem'])
+        Right source -> do
+          skillProblems <- checkSkill source
+          license <- findLicense source
+          folderProblems <- concat <$> mapM checkFolder targets
+          let licenseProblems = [NoLicense q (sourceLabel c) | isNothing license]
+              problems = skillProblems <> licenseProblems <> requireProblems <> folderProblems
+          pure $
+            if null problems
+              then Right (PlanItem entry [folderFor t | t <- targets] (map folderTool targets))
+              else Left problems
+  where
+    q = qualified entry
+    name = locValue (componentName c)
+    targets =
+      [ t
+      | t <- folders
+      , folderTool t `elem` componentWorksWith c
+      , maybe True (== folderTool t) (installTool req)
+      ]
+    folderFor t = folderSkills t </> Text.unpack name
+    checkSkill source = do
+      let file = sourceFolder source </> "SKILL.md"
+      exists <- doesFileExist file
+      if not exists
+        then pure [NoSkillMd q]
+        else do
+          set <- skillName . Text.decodeUtf8Lenient <$> BS.readFile file
+          pure [NameMismatch q n | Just n <- [set], n /= name]
+    requireProblems =
+      [ MissingRequires q (folderTool t) missing
+      | t <- targets
+      , let missing = [locValue r | r <- componentRequires c, not (satisfied (folderTool t) (locValue r))]
+      , not (null missing)
+      ]
+    satisfied tool r =
+      any (\i -> installedEntry i == r && installedCatalog i == refName ref && installedTool i == tool) records
+        || any (\e -> refName (entryCatalog e) == refName ref && locValue (componentName (entryComponent e)) == r) requested
+    checkFolder t = do
+      let folder = folderFor t
+      exists <- doesPathExist folder
+      if not exists || installForce req
+        then pure []
+        else case find ((== folder) . installedFolder) records of
+          Nothing -> pure [FolderNotOurs folder]
+          Just i -> do
+            changes <- folderChanges i
+            pure [FolderChanged folder | not (null changes)]
 
 -- | Copy each planned entry into its folders and update the install
 -- record. Returns what was installed.
 runInstall :: Dirs -> [PlanItem] -> IO (Either [InstallProblem] [Installed])
-runInstall = error "Pantry.Install.runInstall: not implemented yet"
+runInstall dirs items = do
+  results <- forM items $ \item@(PlanItem entry@(Entry ref c) _ _) ->
+    locateSource dirs entry >>= \case
+      Left problem' -> pure (Left problem')
+      Right source -> do
+        license <- findLicense source
+        fmap Right . forM (zip (planTools item) (planFolders item)) $ \(tool, folder) -> do
+          createDirectoryIfMissing True (takeDirectory folder)
+          let tmp = takeDirectory folder </> (".pantry-tmp-" <> takeFileName folder)
+          removePathForcibly tmp
+          copyTree (sourceFolder source) tmp
+          case license of
+            Just (path, False) -> copyFile path (tmp </> "LICENSE")
+            _ -> pure ()
+          files <- hashTree tmp
+          removePathForcibly folder
+          renameDirectory tmp folder
+          pure
+            Installed
+              { installedEntry = locValue (componentName c)
+              , installedCatalog = refName ref
+              , installedCatalogCommit = refCommit ref
+              , installedTool = tool
+              , installedFolder = folder
+              , installedFiles = files
+              }
+  let problems = [p | Left p <- results]
+      installed = concat [is | Right is <- results]
+  old <- readInstalls dirs
+  let newFolders = map installedFolder installed
+  writeInstalls dirs (filter ((`notElem` newFolders) . installedFolder) old <> installed)
+  pure (if null problems then Right installed else Left problems)
 
 -- | The plan as @pantry install@ prints it before asking.
 renderPlan :: [PlanItem] -> Text
-renderPlan = error "Pantry.Install.renderPlan: not implemented yet"
+renderPlan = Text.concat . map block
+  where
+    block (PlanItem entry@(Entry ref c) folders tools) =
+      Text.unlines $
+        ("install " <> qualified entry)
+          : ("  from: " <> from)
+          : zipWith into [0 :: Int ..] (zip folders tools)
+          <> caveats
+      where
+        from = case componentAvailability c of
+          Stored {storedPath = p} -> catalogLabel <> ", " <> Text.pack (locValue p)
+          Referenced {referencedCommit = h} -> sourceLabelFull <> " at " <> Text.take 7 (commitHashText h)
+          Planned -> "nowhere"
+        catalogLabel =
+          "the catalog " <> refName ref <> maybe (" in " <> Text.pack (refDir ref)) ((" at " <>) . Text.take 7) (refCommit ref)
+        sourceLabelFull = maybe "" (\s' -> sourceRepo s' <> " " <> sourcePath s') (componentSource c)
+        into i (folder, tool) =
+          (if i == 0 then "  into: " else "        ") <> Text.pack folder <> " (" <> toolText tool <> ")"
+        caveats = case componentAvailability c of
+          Stored {storedStatus = NeedsWork} -> caveatLine
+          Referenced {referencedStatus = NeedsWork} -> caveatLine
+          _ -> []
+        caveatLine = ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
 
 -- | One entry installed in one tool's folder.
 data Installed = Installed
@@ -152,7 +327,38 @@ data Installed = Installed
 
 -- | Everything in the install record. Empty when the file is missing.
 readInstalls :: Dirs -> IO [Installed]
-readInstalls = error "Pantry.Install.readInstalls: not implemented yet"
+readInstalls dirs = do
+  let path = installRecordFile dirs
+  exists <- doesFileExist path
+  if not exists
+    then pure []
+    else do
+      bytes <- BL.fromStrict <$> BS.readFile path
+      -- Pantry writes this file. When it can't be read, treat it as empty.
+      pure . either (const []) id $
+        either (Left . map snd) Right (decodeDocument "install record" bytes)
+          >>= either (Left . map snd) Right . runDecode . recordDoc
+  where
+    recordDoc root =
+      withFields "install record" ["format", "installs"] root $ \fs ->
+        withFormat fs (fromMaybe [] <$> optional "installs" (list install) fs)
+    install key node =
+      withFields key ["entry", "catalog", "catalog_commit", "tool", "folder", "files"] node $ \fs ->
+        Installed
+          <$> required "entry" text fs
+          <*> required "catalog" text fs
+          <*> optional "catalog_commit" text fs
+          <*> required "tool" tool fs
+          <*> required "folder" (\k n -> Text.unpack <$> text k n) fs
+          <*> required "files" files fs
+    tool key node = text key node `andThen` \t ->
+      case [x | x <- [minBound .. maxBound], toolText x == t] of
+        x : _ -> pure x
+        [] -> problem (nodePos node) (quoted key <> " is not a tool")
+    files key = \case
+      Y.Mapping _ _ m ->
+        Map.fromList <$> traverse (\(k, v) -> (,) <$> (Text.unpack <$> text key k) <*> text key v) (Map.toList m)
+      node -> problem (nodePos node) (quoted key <> " must be a mapping")
 
 -- | @installed.yaml@, beside the state file.
 installRecordFile :: Dirs -> FilePath
@@ -195,4 +401,196 @@ data Uninstalled = Uninstalled Text [Tool]
 -- | Remove the named entries. Removes nothing when any name has a
 -- problem. 'Left' holds every problem found.
 uninstall :: Dirs -> UninstallRequest -> IO (Either [UninstallProblem] [Uninstalled])
-uninstall = error "Pantry.Install.uninstall: not implemented yet"
+uninstall dirs req = do
+  records <- readInstalls dirs
+  checked <- forM (nub (uninstallNames req)) $ \arg -> do
+    let matching = case Text.breakOn "/" arg of
+          (cat, rest)
+            | Just e <- Text.stripPrefix "/" rest -> [i | i <- records, installedCatalog i == cat, installedEntry i == e]
+            | otherwise -> [i | i <- records, installedEntry i == arg]
+        catalogs = sort (nub (map installedCatalog matching))
+        selected = [i | i <- matching, maybe True (== installedTool i) (uninstallTool req)]
+    if length catalogs > 1 && not ("/" `Text.isInfixOf` arg)
+      then pure (Left [AmbiguousInstall arg [c <> "/" <> arg | c <- catalogs]])
+      else
+        if null selected
+          then pure (Left [NotInstalled arg (uninstallTool req)])
+          else do
+            diffs <- forM selected $ \i -> do
+              exists <- doesDirectoryExist (installedFolder i)
+              changes <- if exists then folderChanges i else pure []
+              pure [FolderDiffers (installedFolder i) changes | not (null changes), not (uninstallForce req)]
+            let problems = concat diffs
+            pure (if null problems then Right selected else Left problems)
+  let problems = concat (lefts checked)
+  if not (null problems)
+    then pure (Left problems)
+    else do
+      let removed = concat (rights checked)
+      forM_ removed (removePathForcibly . installedFolder)
+      let gone = map installedFolder removed
+      writeInstalls dirs (filter ((`notElem` gone) . installedFolder) records)
+      pure . Right $
+        [ Uninstalled (installedCatalog i <> "/" <> installedEntry i) (sort' [installedTool x | x <- is])
+        | is@(i : _) <- rights checked
+        ]
+  where
+    sort' = sortOn fromEnum . nub
+
+-- Helpers -------------------------------------------------------------------
+
+-- | Where an entry's files come from.
+data Origin = Origin
+  { sourceFolder :: FilePath
+  -- ^ The folder to copy.
+  , _sourceTop :: FilePath
+  -- ^ The highest folder to look in for a license file: the catalog's or
+  -- the upstream repository's root.
+  }
+
+-- | Find an entry's folder, fetching upstream for a referenced entry.
+locateSource :: Dirs -> Entry -> IO (Either InstallProblem Origin)
+locateSource dirs entry@(Entry ref c) = case componentAvailability c of
+  Stored {storedPath = p} -> pure (Right (Origin (refDir ref </> locValue p) (refDir ref)))
+  Referenced {referencedCommit = h} | Just src <- componentSource c -> do
+    let commit = commitHashText h
+        path = Text.unpack (Text.dropAround (== '/') (sourcePath src))
+        key = hexHash (Text.encodeUtf8 (sourceRepo src <> "\n" <> sourcePath src))
+        dest = sourcesCache dirs </> Text.unpack (Text.take 16 key) </> Text.unpack commit
+    ready <- doesDirectoryExist dest
+    fetched <-
+      if ready
+        then pure (Right ())
+        else do
+          createDirectoryIfMissing True (takeDirectory dest)
+          let tmp = dest <> ".tmp"
+          removePathForcibly tmp
+          r <- Git.fetchFolder (sourceRepo src) commit (sparsePatterns path) tmp
+          case r of
+            Right () -> renameDirectory tmp dest >> pure (Right ())
+            Left err -> removePathForcibly tmp >> pure (Left err)
+    case fetched of
+      Left Git.GitNotFound -> pure (Left (FetchFailed (qualified entry) GitMissing))
+      Left (Git.GitError m) -> pure (Left (FetchFailed (qualified entry) (GitFailed m)))
+      Right () -> do
+        let folder = dest </> path
+        exists <- doesDirectoryExist folder
+        pure $
+          if exists
+            then Right (Origin folder dest)
+            else Left (FetchFailed (qualified entry) (GitFailed (Text.pack path <> " isn't in " <> sourceRepo src <> " at " <> commit)))
+  _ -> pure (Left (IsPlanned (qualified entry)))
+
+-- | The folder itself, and the license files in it and above it.
+sparsePatterns :: FilePath -> [String]
+sparsePatterns path =
+  ("/" <> path <> "/")
+    : [ "/" <> concatMap (<> "/") ancestor <> file
+      | ancestor <- inits' (splitDirectories path)
+      , file <- licenseNames
+      ]
+  where
+    inits' xs = [take n xs | n <- [0 .. length xs]]
+
+licenseNames :: [FilePath]
+licenseNames = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md", "COPYING.txt"]
+
+-- | The nearest license file: in the folder, or above it up to the top.
+-- The flag is 'True' when the file is in the folder itself.
+findLicense :: Origin -> IO (Maybe (FilePath, Bool))
+findLicense (Origin folder top) = go folder True
+  where
+    go dir inside = do
+      hits <- filterM doesFileExist [dir </> n | n <- licenseNames]
+      case hits of
+        f : _ -> pure (Just (f, inside))
+        []
+          | dir == top || takeDirectory dir == dir -> pure Nothing
+          | otherwise -> go (takeDirectory dir) False
+
+-- | @source.path@, for messages.
+sourceLabel :: Component -> Text
+sourceLabel c = maybe (either (const "") (Text.pack . locValue) storedP) sourcePath (componentSource c)
+  where
+    storedP = case componentAvailability c of
+      Stored {storedPath = p} -> Right p
+      _ -> Left ()
+
+qualified :: Entry -> Text
+qualified (Entry ref c) = refName ref <> "/" <> locValue (componentName c)
+
+-- | Differences between an installed folder and its record.
+folderChanges :: Installed -> IO [FileChange]
+folderChanges i = do
+  actual <- hashTree (installedFolder i)
+  let recorded = installedFiles i
+      changed = [FileChanged p | (p, h) <- Map.toList recorded, Just h' <- [Map.lookup p actual], h /= h']
+      added = [FileAdded p | p <- Map.keys actual, Map.notMember p recorded]
+      deleted = [FileDeleted p | p <- Map.keys recorded, Map.notMember p actual]
+  pure (sortOn changePath (changed <> added <> deleted))
+  where
+    changePath = \case
+      FileChanged p -> p
+      FileAdded p -> p
+      FileDeleted p -> p
+
+-- | Each file under a folder, relative to it, with its SHA-256 hash.
+hashTree :: FilePath -> IO (Map FilePath Text)
+hashTree top = do
+  files <- listTree top
+  Map.fromList <$> mapM (\rel -> (rel,) . hexHash <$> BS.readFile (top </> rel)) files
+
+-- | Every file under a folder, relative to it, sorted. Skips @.git@.
+listTree :: FilePath -> IO [FilePath]
+listTree top = sort <$> go ""
+  where
+    go rel = do
+      names <- listDirectory (top </> rel)
+      concat <$> forM [n | n <- names, n /= ".git"] (\n -> do
+        let r = if null rel then n else rel <> "/" <> n
+        isDir <- doesDirectoryExist (top </> r)
+        if isDir then go r else pure [r])
+
+copyTree :: FilePath -> FilePath -> IO ()
+copyTree from to = do
+  files <- listTree from
+  createDirectoryIfMissing True to
+  forM_ files $ \rel -> do
+    createDirectoryIfMissing True (takeDirectory (to </> rel))
+    copyFile (from </> rel) (to </> rel)
+
+hexHash :: BS.ByteString -> Text
+hexHash = Text.decodeUtf8 . BL.toStrict . Builder.toLazyByteString . Builder.byteStringHex . SHA256.hash
+
+writeInstalls :: Dirs -> [Installed] -> IO ()
+writeInstalls dirs installs = do
+  let path = installRecordFile dirs
+      tmp = path <> ".tmp"
+  createDirectoryIfMissing True (takeDirectory path)
+  Text.writeFile tmp (renderRecord installs)
+  renameFile tmp path
+
+renderRecord :: [Installed] -> Text
+renderRecord [] = "format: 1\ninstalls: []\n"
+renderRecord installs =
+  Text.unlines ("format: 1" : "installs:" : concatMap one (sortOn key installs))
+  where
+    key i = (installedCatalog i, installedEntry i, fromEnum (installedTool i))
+    one i =
+      [ "  - entry: " <> str (installedEntry i)
+      , "    catalog: " <> str (installedCatalog i)
+      ]
+        <> ["    catalog_commit: " <> c | Just c <- [installedCatalogCommit i]]
+        <> [ "    tool: " <> toolText (installedTool i)
+           , "    folder: " <> str (Text.pack (installedFolder i))
+           , "    files:"
+           ]
+        <> ["      " <> str (Text.pack p) <> ": " <> h | (p, h) <- Map.toList (installedFiles i)]
+    -- Always double-quoted, so any path reads back unchanged.
+    str t = "\"" <> Text.concatMap esc t <> "\""
+    esc = \case
+      '"' -> "\\\""
+      '\\' -> "\\\\"
+      '\n' -> "\\n"
+      '\t' -> "\\t"
+      ch -> Text.singleton ch

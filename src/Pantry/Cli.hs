@@ -15,7 +15,9 @@ import Data.Text.IO qualified as Text
 import Data.Version (showVersion)
 import Options.Applicative
 import Pantry.Catalogs
+import Pantry.Catalog (Component (..), Located (..), Tool (..))
 import Pantry.Entries
+import Pantry.Install
 import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
@@ -23,7 +25,7 @@ import Paths_pantry (version)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
-import System.IO (stderr)
+import System.IO (hFlush, hIsTerminalDevice, stderr, stdin, stdout)
 
 data Command
   = -- | Check the catalog in this directory.
@@ -40,6 +42,10 @@ data Command
     List Filter
   | -- | Show one entry.
     Show Text
+  | -- | Install entries: names, @--tool@, @--force@, @--yes@.
+    Install [Text] (Maybe Tool) Bool Bool
+  | -- | Uninstall entries: names, @--tool@, @--force@.
+    Uninstall [Text] (Maybe Tool) Bool
   deriving stock (Eq, Show)
 
 main :: IO ()
@@ -100,7 +106,44 @@ run = \case
           )
       NoEntry -> failText ("no entry named \"" <> arg <> "\"; see pantry list")
       NoCatalog c -> failWith (UnknownCatalog c)
+  Install names tool force yes -> do
+    dirs <- defaultDirs
+    env <- getEnv
+    planInstall dirs env (InstallRequest names tool force) >>= \case
+      Left problems -> mapM_ (Text.hPutStr stderr . renderInstallProblem) problems >> exitFailure
+      Right (warnings, plan) -> do
+        mapM_ (Text.hPutStrLn stderr . renderWarning) warnings
+        Text.putStr (renderPlan plan)
+        confirmed <-
+          if yes
+            then pure True
+            else do
+              terminal <- hIsTerminalDevice stdin
+              if not terminal
+                then failText "add --yes to install without asking"
+                else do
+                  Text.putStr "Install? [y/N] "
+                  hFlush stdout
+                  answer <- Text.toLower . Text.strip <$> Text.getLine
+                  pure (answer `elem` ["y", "yes"])
+        unless confirmed exitFailure
+        runInstall dirs plan >>= \case
+          Left problems -> mapM_ (Text.hPutStr stderr . renderInstallProblem) problems >> exitFailure
+          Right installed ->
+            mapM_
+              (\item -> Text.putStrLn ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
+              [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
+  Uninstall names tool force -> do
+    dirs <- defaultDirs
+    uninstall dirs (UninstallRequest names tool force) >>= \case
+      Left problems -> mapM_ (Text.hPutStr stderr . renderUninstallProblem) problems >> exitFailure
+      Right removed -> mapM_ (\(Uninstalled n ts) -> Text.putStrLn ("uninstalled " <> n <> " from " <> tools ts)) removed
   where
+    head' = \case
+      x : _ -> x
+      [] -> ""
+    tools = Text.intercalate ", " . map toolText
+    qualifiedName e = refName (entryCatalog e) <> "/" <> locValue (componentName (entryComponent e))
     -- Read every catalog, and print why any were skipped.
     load dirs =
       loadEntries dirs >>= \case
@@ -140,6 +183,46 @@ renderError = \case
 
 renderDiagnostics :: [Diagnostic] -> Text
 renderDiagnostics = Text.unlines . map renderDiagnostic
+
+renderWarning :: Warning -> Text
+renderWarning = \case
+  ClaudeXdgOnly -> "warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it"
+
+renderInstallProblem :: InstallProblem -> Text
+renderInstallProblem = \case
+  LoadFailed err -> renderError err
+  LookupFailed arg l -> case l of
+    Ambiguous es -> line ("\"" <> arg <> "\" is in more than one catalog; name one of: " <> Text.intercalate ", " [refName (entryCatalog e) <> "/" <> arg | e <- es])
+    NoCatalog c -> renderError (UnknownCatalog c)
+    _ -> line ("no entry named \"" <> arg <> "\"; see pantry list")
+  IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
+  NotASkill n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills for now")
+  DoesntWorkWith n t -> line (n <> " doesn't work with " <> toolText t)
+  CantInstallInto t -> line ("Pantry can't install into " <> toolText t <> " yet")
+  NoTool n -> line (n <> ": no tool to install into; Pantry found neither Claude Code nor Codex")
+  NoSkillMd n -> line (n <> " has no SKILL.md")
+  NameMismatch n other -> line (n <> ": SKILL.md is named \"" <> other <> "\", not \"" <> snd (Text.breakOnEnd "/" n) <> "\"")
+  MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which aren't installed for " <> toolText t)
+  NoLicense n up -> line (n <> ": no license file in " <> up <> " or the folders above it")
+  FolderNotOurs f -> line (Text.pack f <> " exists and Pantry didn't install it; use --force to replace it")
+  FolderChanged f -> line (Text.pack f <> " changed since Pantry installed it; use --force to replace it")
+  FetchFailed _ err -> renderError err
+  where
+    line m = "error: " <> m <> "\n"
+
+renderUninstallProblem :: UninstallProblem -> Text
+renderUninstallProblem = \case
+  NotInstalled n Nothing -> "error: " <> n <> " isn't installed\n"
+  NotInstalled n (Just t) -> "error: " <> n <> " isn't installed for " <> toolText t <> "\n"
+  AmbiguousInstall n names -> "error: \"" <> n <> "\" is installed from more than one catalog; name one of: " <> Text.intercalate ", " names <> "\n"
+  FolderDiffers f changes ->
+    "error: " <> Text.pack f <> " changed since Pantry installed it; use --force to delete it\n"
+      <> Text.concat (map change changes)
+  where
+    change = \case
+      FileChanged p -> "  changed: " <> Text.pack p <> "\n"
+      FileAdded p -> "  added: " <> Text.pack p <> "\n"
+      FileDeleted p -> "  deleted: " <> Text.pack p <> "\n"
 
 renderSkipped :: Skipped -> Text
 renderSkipped = \case
@@ -241,6 +324,27 @@ commands =
           ( info
               (Show <$> strArgument (metavar "NAME" <> help "CATALOG/ENTRY, or ENTRY when only one catalog has it"))
               (progDesc "Show one entry in full.")
+          )
+        <> command
+          "install"
+          ( info
+              ( Install
+                  <$> some (strArgument (metavar "NAME..." <> help "CATALOG/ENTRY, or ENTRY when only one catalog has it"))
+                  <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Install into this tool only: claude-code or codex"))
+                  <*> switch (long "force" <> help "Replace a folder Pantry didn't install, or whose files changed")
+                  <*> switch (long "yes" <> help "Install without asking")
+              )
+              (progDesc "Install skills into Claude Code and Codex.")
+          )
+        <> command
+          "uninstall"
+          ( info
+              ( Uninstall
+                  <$> some (strArgument (metavar "NAME..." <> help "CATALOG/ENTRY, or ENTRY"))
+                  <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Remove from this tool only"))
+                  <*> switch (long "force" <> help "Delete the folder even when its files changed")
+              )
+              (progDesc "Remove installed skills.")
           )
         <> command
         "validate"

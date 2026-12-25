@@ -112,5 +112,7 @@ installs:
 - `catalog_commit` is the catalog's recorded commit at install time. A
   `path` catalog has none.
 - `files` maps each file's path inside `folder` to its SHA-256 hash.
+- A folder holds one install. Installing into a folder replaces any
+  earlier install of that folder in the record.
 
 A missing file means nothing is installed.

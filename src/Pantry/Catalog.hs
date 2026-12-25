@@ -143,6 +143,7 @@ data EntryOutline = EntryOutline
   , entryCategory :: Maybe (Located Text)
   , entryRequires :: [Located Text]
   , entryPath :: Maybe (Located FilePath)
+  , entryType :: Maybe Text
   }
   deriving stock (Eq, Show)
 
@@ -165,6 +166,7 @@ outlineCatalog bytes = case decodeDocument "catalog.yaml" bytes of
         , entryCategory = get "category" (located text)
         , entryRequires = mapMaybe (succeeded . located text "requires") (items (field "requires" node))
         , entryPath = get "path" (located (\k n -> Text.unpack <$> text k n))
+        , entryType = get "type" text
         }
       where
         get key decode = field key node >>= succeeded . decode key

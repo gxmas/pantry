@@ -12,7 +12,9 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
+import Data.Text.Encoding qualified as Text
 import Pantry.Diagnostic (Diagnostic (..), Pos)
+import Pantry.Skill (skillName)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
 import System.FilePath (isAbsolute, splitDirectories, (</>))
 
@@ -96,11 +98,27 @@ checkFiles dir outline = do
                   else do
                     outward <- outwardLinks root target
                     hasLicense <- doesFileExist (target </> "LICENSE")
+                    skill <- if entryType e == Just "skill" then checkSkill e path target else pure []
                     pure $
                       [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink that leads outside the catalog directory")
                       | link <- outward
                       ]
                         <> [at path (shown path <> " has no LICENSE file") | not hasLicense]
+                        <> skill
+    -- A skill's folder holds SKILL.md, and the name it sets, if any, is
+    -- the entry's name: both tools use that name as the command.
+    checkSkill e path target = do
+      let file = target </> "SKILL.md"
+      exists <- doesFileExist file
+      if not exists
+        then pure [at path (shown path <> " has no SKILL.md, which a skill needs")]
+        else do
+          contents <- Text.decodeUtf8Lenient <$> BS.readFile file
+          pure $ case (skillName contents, entryName e) of
+            (Just set, Just name)
+              | set /= locValue name ->
+                  [at name ("SKILL.md in " <> shown path <> " sets name " <> quoted set <> "; it must match the entry's name " <> quoted (locValue name))]
+            _ -> []
     shown p = "path " <> quoted (Text.pack (locValue p))
 
 -- | True when the path, with symlinks resolved, is the root or under it.

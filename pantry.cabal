@@ -50,6 +50,7 @@ library
     Pantry.Entries
     Pantry.Git
     Pantry.Install
+    Pantry.Skill
     Pantry.Spdx
     Pantry.Subscriptions
     Pantry.Validate
@@ -86,8 +87,10 @@ test-suite spec
   other-modules:
     Pantry.CatalogsSpec
     Pantry.EntriesSpec
+    Pantry.InstallSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.ValidateSkillSpec
     Pantry.ValidateSpec
 
   build-depends:

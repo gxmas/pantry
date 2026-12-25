@@ -8,7 +8,7 @@ why Pantry works the way it does.
 
 - [Getting started](getting-started.md): build Pantry, write a catalog,
   let `pantry validate` find a mistake in it, follow the catalog, and
-  browse its entries.
+  install a skill from it.
 
 ## How-to guides
 
@@ -16,6 +16,8 @@ why Pantry works the way it does.
   planned entries, and check the catalog on every push.
 - [Manage your catalogs](manage-catalogs.md): follow catalogs from git or
   a directory, update them, find entries, and stop following them.
+- [Install skills](install-skills.md): install into one tool or both,
+  replace a folder, and remove skills, including ones you changed.
 
 ## Reference
 
@@ -44,7 +46,8 @@ commit:
 - a new catalog field or rule goes in [catalog-format.md](catalog-format.md)
 - a new decision or tradeoff goes in [design.md](design.md)
 - a change to a Pantry file, such as the subscriptions file or the state
-  file, goes in [subscriptions.md](subscriptions.md)
+  file, goes in [subscriptions.md](subscriptions.md), or in
+  [installs.md](installs.md) for installs
 - a change to what a user types or sees updates the tutorial and guides
   that show it
 

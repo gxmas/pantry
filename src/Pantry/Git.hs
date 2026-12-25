@@ -5,6 +5,7 @@ module Pantry.Git
   , fetch
   , checkout
   , revParse
+  , fetchFolder
   ) where
 
 import Control.Exception (IOException, try)
@@ -41,6 +42,20 @@ checkout dir commit = const () <$$> git ["-C", dir, "checkout", "--quiet", "--de
 -- | The full commit hash a name points at.
 revParse :: FilePath -> Text -> IO (Either GitError Text)
 revParse dir name = Text.strip <$$> git ["-C", dir, "rev-parse", "--verify", "--quiet", Text.unpack name <> "^{commit}"]
+
+-- | Fetch one commit into a new directory, checking out only the paths
+-- the sparse patterns name, such as @/skills/x/@ and @/LICENSE*@. Downloads
+-- file contents only for those paths when the server allows it.
+fetchFolder :: Text -> Text -> [String] -> FilePath -> IO (Either GitError ())
+fetchFolder url commit patterns dest = runAll
+  [ ["init", "--quiet", dest]
+  , ["-C", dest, "fetch", "--quiet", "--depth", "1", "--filter=blob:none", "--", Text.unpack url, Text.unpack commit]
+  , ["-C", dest, "sparse-checkout", "set", "--no-cone"] <> patterns
+  , ["-C", dest, "checkout", "--quiet", "--detach", "FETCH_HEAD"]
+  ]
+  where
+    runAll [] = pure (Right ())
+    runAll (args : rest) = git args >>= either (pure . Left) (const (runAll rest))
 
 git :: [String] -> IO (Either GitError Text)
 git args = do

@@ -1,9 +1,10 @@
-# Getting started: write, follow, and browse a catalog
+# Getting started: write a catalog and install from it
 
 In this tutorial you build Pantry from source, write a catalog with one
 skill in it, and let `pantry validate` find a mistake in it. Then you
-fetch the default catalog, follow your own, and browse the entries of
-both. It takes about ten minutes, most of it the first build.
+fetch the default catalog, follow your own, browse the entries of both,
+and install your skill into Claude Code. It takes about fifteen minutes,
+most of it the first build.
 
 You need GHC 9.10.3, cabal 3.14 or later, and git. `ghcup` installs the
 first two.
@@ -234,15 +235,66 @@ default catalog.
      license:         MIT
    ```
 
+## Install your skill
+
+You need Claude Code installed, so that `~/.claude` exists. If you
+already have a skill folder named `sharpen`, Pantry refuses to replace
+it, and you can skip this section.
+
+1. Install the skill:
+
+   ```sh
+   pantry install mine/sharpen
+   ```
+
+   Pantry fetches the skill from upstream at the pinned commit, shows
+   where it comes from and where it goes, and asks:
+
+   ```
+   install mine/sharpen
+     from: https://github.com/cursor/plugins pstack/skills/sharpen at bf0c7cd
+     into: /home/you/.claude/skills/sharpen (claude-code)
+   Install? [y/N]
+   ```
+
+2. Type `y` and press Enter. You see:
+
+   ```
+   installed mine/sharpen for claude-code
+   ```
+
+3. List the installed folder:
+
+   ```sh
+   ls ~/.claude/skills/sharpen
+   ```
+
+   You see the skill and the license Pantry copied in from upstream:
+
+   ```
+   LICENSE
+   SKILL.md
+   ```
+
+   In a new Claude Code session, `/sharpen` runs the skill.
+
 ## Clean up
 
-Stop following your catalog:
+1. Remove the skill:
 
-```sh
-pantry catalog remove mine
-```
+   ```sh
+   pantry uninstall mine/sharpen
+   ```
 
-You see `removed mine`. The `my-catalog` directory stays on disk.
+   You see `uninstalled mine/sharpen from claude-code`.
+
+2. Stop following your catalog:
+
+   ```sh
+   pantry catalog remove mine
+   ```
+
+   You see `removed mine`. The `my-catalog` directory stays on disk.
 
 ## Next steps
 
@@ -250,5 +302,7 @@ You see `removed mine`. The `my-catalog` directory stays on disk.
   and running `pantry validate` in CI.
 - [Manage your catalogs](manage-catalogs.md) covers adding catalogs from
   git, following a branch, updates, and finding entries.
+- [Install skills](install-skills.md) covers choosing a tool, replacing
+  an existing folder, and removing skills you changed.
 - [Design](design.md) explains why entries are stored, referenced, or
   planned.

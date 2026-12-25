@@ -265,6 +265,7 @@ spec = do
             component = catalog </> "components" </> "alpha"
         createDirectoryIfMissing True (component </> "sub")
         writeFile (component </> "LICENSE") "MIT\n"
+        writeFile (component </> "SKILL.md") "body\n"
         writeFile (scratch </> "secret") "secret\n"
         createFileLink (scratch </> "secret") (component </> "sub" </> "SKILL.md")
         writeFile (catalog </> "catalog.yaml") (storedCatalog "components/alpha")
