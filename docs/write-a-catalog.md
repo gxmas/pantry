@@ -1,7 +1,7 @@
 # Write a catalog
 
-This guide shows how to start a catalog, add each kind of entry, and
-check the catalog on every push. For each field and rule, see
+This guide shows how to start a catalog, add each kind of entry, check
+the catalog on every push, and publish a page that lists its entries. For each field and rule, see
 [Catalog format](catalog-format.md).
 
 ## Start the catalog
@@ -146,3 +146,31 @@ Users who follow your catalog get a new commit when they run
 `pantry catalog update`. If the new commit fails the checks, they keep
 the previous one, so check the catalog in CI before you push to the
 branch they follow.
+
+## Publish a browse page
+
+`pantry site` builds one HTML page that lists every entry, with the
+commands to follow the catalog and install each entry.
+
+1. Build the page:
+
+   ```sh
+   pantry site --repo-url https://github.com/my-org/my-team-catalog
+   ```
+
+   Pantry checks the catalog first, and writes `_site/index.html`. With
+   `--repo-url`, the page shows the command to follow the catalog and
+   links each stored entry to its folder.
+
+2. Open `_site/index.html` in a browser to check it.
+
+3. Add `_site/` to `.gitignore`.
+
+To publish the page on every push to `main`, copy the "Build the browse
+page" step and the `deploy` job from the default catalog's
+[workflow](https://github.com/gxmas/pantry-catalog/blob/main/.github/workflows/validate.yml).
+Then, in your repository's **Settings**, under **Pages**, set
+**Source** to **GitHub Actions**.
+
+If your default branch isn't `main`, add `--ref` with its name, so the
+links to stored entries point at the right branch.

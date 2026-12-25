@@ -51,7 +51,8 @@ optional are required for every entry, whatever its `type`.
   - `script`: a file that runs inside a project or component and isn't
     installed on its own, often called by something else.
 - `category`: one key from `categories`.
-- `tags`: optional. Extra labels for themes that cut across categories.
+- `tags`: optional. A list of extra labels for themes that cut across
+  categories.
 - `path`: optional. Directory holding the files, relative to the
   catalog's root, such as `components/restate`. Install copies from here. It
   must stay inside the catalog: no absolute paths, and no `..` that
@@ -73,7 +74,8 @@ optional are required for every entry, whatever its `type`.
 - `invocation`: `manual` (you start it, such as with `/sharpen`) | `auto` (the
   model starts it when the request matches).
 - `description`: what you get, in one line.
-- `use_when`: optional. Requests or situations it's meant for.
+- `use_when`: optional. A list of requests or situations it's meant
+  for.
 - `requires`: optional. Other entries in the same catalog it needs
   installed. A required entry may be planned.
 - `includes`: optional. Hooks and scripts that ship inside this entry and

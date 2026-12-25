@@ -13,7 +13,8 @@ why Pantry works the way it does.
 ## How-to guides
 
 - [Write a catalog](write-a-catalog.md): add stored, referenced, and
-  planned entries, and check the catalog on every push.
+  planned entries, check the catalog on every push, and publish a browse
+  page.
 - [Manage your catalogs](manage-catalogs.md): follow catalogs from git or
   a directory, update them, find entries, and stop following them.
 - [Install skills](install-skills.md): install into one tool or both,
@@ -34,8 +35,9 @@ why Pantry works the way it does.
 ## Explanation
 
 - [Design](design.md): why entries are stored, referenced, or planned,
-  how licenses travel, why the checks work the way they do, and how
-  Pantry fetches catalogs and edits your files.
+  how licenses travel, why the checks work the way they do, how Pantry
+  fetches catalogs and edits your files, where installs go, and why the
+  browse page is one static file.
 
 ## Keeping these docs current
 

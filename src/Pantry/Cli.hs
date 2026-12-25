@@ -18,6 +18,7 @@ import Pantry.Catalogs
 import Pantry.Catalog (Component (..), Located (..), Tool (..))
 import Pantry.Entries
 import Pantry.Install
+import Pantry.Site
 import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
@@ -46,6 +47,8 @@ data Command
     Install [Text] (Maybe Tool) Bool Bool
   | -- | Uninstall entries: names, @--tool@, @--force@.
     Uninstall [Text] (Maybe Tool) Bool
+  | -- | Build the browse page: catalog directory, output folder, options.
+    Site FilePath FilePath SiteOptions
   deriving stock (Eq, Show)
 
 main :: IO ()
@@ -138,6 +141,10 @@ run = \case
     uninstall dirs (UninstallRequest names tool force) >>= \case
       Left problems -> mapM_ (Text.hPutStr stderr . renderUninstallProblem) problems >> exitFailure
       Right removed -> mapM_ (\(Uninstalled n ts) -> Text.putStrLn ("uninstalled " <> n <> " from " <> tools ts)) removed
+  Site dir out opts ->
+    buildSite opts dir out >>= \case
+      Left ds -> mapM_ (Text.putStrLn . renderDiagnostic) ds >> exitFailure
+      Right file -> putStrLn ("wrote " <> file)
   where
     head' = \case
       x : _ -> x
@@ -345,6 +352,19 @@ commands =
                   <*> switch (long "force" <> help "Delete the folder even when its files changed")
               )
               (progDesc "Remove installed skills.")
+          )
+        <> command
+          "site"
+          ( info
+              ( Site
+                  <$> strArgument (metavar "DIR" <> value "." <> showDefault <> help "Catalog directory")
+                  <*> strOption (long "out" <> metavar "OUT" <> value "_site" <> showDefault <> help "Folder to write index.html into")
+                  <*> ( SiteOptions
+                          <$> optional (strOption (long "repo-url" <> metavar "URL" <> help "The catalog's git URL, for links and the follow command"))
+                          <*> strOption (long "ref" <> metavar "REF" <> value "main" <> showDefault <> help "Branch or tag that links to the catalog's files point at")
+                      )
+              )
+              (progDesc "Build a browse page for a catalog.")
           )
         <> command
         "validate"
