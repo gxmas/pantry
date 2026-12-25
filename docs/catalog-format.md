@@ -55,7 +55,9 @@ optional are required for every entry, whatever its `type`.
 - `path`: optional. Directory holding the files, relative to the
   catalog's root, such as `components/restate`. Install copies from here. It
   must stay inside the catalog: no absolute paths, and no `..` that
-  climbs above the catalog's root. It must hold a `LICENSE` file.
+  climbs above the catalog's root. It must hold a `LICENSE` file. For a
+  `skill`, it must also hold a `SKILL.md`. When that file's frontmatter
+  sets `name`, the `name` must equal the entry's `name`.
   Together with `source.commit`, it sets how an entry installs:
   - stored: has `path`. Install reads the catalog. Local edits allowed.
   - referenced: no `path`, has `source.commit`. Install fetches upstream

@@ -28,6 +28,7 @@ It can't install anything yet. See the [roadmap](#roadmap).
 - [Command-line reference](docs/cli.md)
 - [Catalog format](docs/catalog-format.md)
 - [Subscriptions](docs/subscriptions.md)
+- [Installs](docs/installs.md)
 - [Design](docs/design.md): why Pantry works the way it does.
 
 ## Roadmap

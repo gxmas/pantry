@@ -12,9 +12,11 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry catalog update`](#pantry-catalog-update) | Fetches the latest commit of your catalogs. |
 | [`pantry list`](#pantry-list) | Lists the entries in your catalogs. |
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
+| [`pantry install`](#pantry-install) | Installs skills into Claude Code and Codex. |
+| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills. |
 
 `validate` prints problems on standard output. The other commands print
-errors, problems, and notes on standard error.
+errors, warnings, problems, and notes on standard error.
 
 ## `pantry`
 
@@ -349,6 +351,124 @@ describes.
 | 0 | The entry was shown. |
 | 1 | The entry wasn't found or was ambiguous, or the subscriptions file has problems. |
 
+## `pantry install`
+
+```
+pantry install NAME... [--tool TOOL] [--force] [--yes]
+```
+
+Installs each entry into the tools it works with.
+[Installs](installs.md) gives where the files go, what Pantry copies,
+and the checks it runs first.
+
+| Argument or option | Meaning |
+|---|---|
+| `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY`, as for `pantry show`. |
+| `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. |
+| `--force` | Replace a target folder that Pantry didn't install, or whose files changed. |
+| `--yes` | Install without asking. |
+
+For a referenced entry, Pantry fetches upstream with `git`, unless the
+commit is already in its cache.
+
+### Output
+
+Pantry first prints the plan on standard output, one block per entry:
+
+```
+install official/restate
+  from: the catalog official at cec9076, components/restate
+  into: /home/you/.claude/skills/restate (claude-code)
+        /home/you/.agents/skills/restate (codex)
+```
+
+- `from` is `the catalog CATALOG at COMMIT, PATH` or
+  `the catalog CATALOG in DIRECTORY, PATH` for a stored entry, and
+  `REPO PATH at COMMIT` for a referenced entry. `COMMIT` is the first 7
+  characters of the commit.
+- `into` lists each target folder and its tool, one per line.
+- For an entry with status `needs-work`, a `caveats:` line follows.
+
+Then Pantry asks `Install? [y/N] ` and reads one line. Only `y` or `yes`
+installs. With `--yes`, Pantry doesn't ask. When standard input isn't a
+terminal and `--yes` isn't given, Pantry installs nothing and prints
+`error: add --yes to install without asking`.
+
+After installing, one line per entry:
+
+```
+installed official/restate for claude-code, codex
+```
+
+When a check fails, Pantry installs nothing, for any entry, and prints
+one line per problem on standard error:
+
+- `error: NAME is planned, so it can't be installed yet`
+- `error: NAME is a TYPE; Pantry installs only skills for now`
+- `error: NAME doesn't work with TOOL`
+- `error: Pantry can't install into cursor yet`
+- `error: NAME: no tool to install into; Pantry found neither Claude Code nor Codex`
+- `warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it`.
+  This one is a warning: Pantry skips the tool and goes on.
+- `error: NAME has no SKILL.md`
+- `error: NAME: SKILL.md is named "OTHER", not "ENTRY"`
+- `error: NAME requires A, B, which aren't installed for TOOL`
+- `error: NAME: no license file in UPSTREAM or the folders above it`
+- `error: FOLDER exists and Pantry didn't install it; use --force to replace it`
+- `error: FOLDER changed since Pantry installed it; use --force to replace it`
+- The errors of `pantry show` for an unknown or ambiguous `NAME`.
+- `error: git failed: MESSAGE` or `error: git isn't installed; Pantry needs it to fetch catalogs`
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Every entry was installed. |
+| 1 | Nothing was installed: a check failed, or you didn't confirm. |
+
+## `pantry uninstall`
+
+```
+pantry uninstall NAME... [--tool TOOL] [--force]
+```
+
+Removes installed entries. Pantry finds `NAME` in the
+[install record](installs.md#the-install-record), so it works after you
+stop following the catalog.
+
+| Argument or option | Meaning |
+|---|---|
+| `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
+| `--tool TOOL` | Remove from this tool only. |
+| `--force` | Delete the folder even when its files changed. |
+
+### Output
+
+One line per entry on standard output:
+
+```
+uninstalled official/restate from claude-code, codex
+```
+
+When Pantry can't remove an entry, it removes nothing, for any entry,
+and prints one of these on standard error:
+
+- `error: NAME isn't installed`, or `error: NAME isn't installed for TOOL`
+- `error: "ENTRY" is installed from more than one catalog; name one of: A/ENTRY, B/ENTRY`
+- `error: FOLDER changed since Pantry installed it; use --force to delete it`,
+  followed by one line per changed, added, or deleted file:
+  `  changed: FILE`, `  added: FILE`, or `  deleted: FILE`.
+
+When the installed folder is already gone, Pantry removes the entry from
+the record and prints the usual line.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Every entry was removed. |
+| 1 | Nothing was removed. |
+
 ## Catalogs that `list` and `show` skip
 
 `pantry list` and `pantry show` read every catalog in the
@@ -378,7 +498,10 @@ with 1.
 | `DIR/catalog.yaml` | a catalog | `validate` | nothing |
 | `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
 | `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
-| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list` and `show` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
+| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
+| `$XDG_STATE_HOME/pantry/installed.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
+| `$XDG_CACHE_HOME/pantry/sources/` | upstream folders fetched for referenced entries | `install` | `install` |
+| Each tool's skills folder | installed skills, as [Installs](installs.md#where-skills-go) describes | `install` and `uninstall` | `install` and `uninstall` |
 
 When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
 Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.

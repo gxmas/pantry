@@ -23,6 +23,8 @@ why Pantry works the way it does.
   exit codes.
 - [Catalog format](catalog-format.md): every field and rule in
   `catalog.yaml`.
+- [Installs](installs.md): where `pantry install` puts skills, what it
+  copies, the checks it runs, and the install record.
 - [Subscriptions](subscriptions.md): the file that lists the catalogs you
   follow, the state file, the cache, and how the `catalog` commands
   change them.
