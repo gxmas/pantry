@@ -4,9 +4,12 @@
 module Pantry.AgentFixtures where
 
 import Control.Monad (forM_)
+import Crypto.Hash.SHA256 qualified as SHA256
+import Data.ByteString qualified as BS
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Pantry.Catalog (Tool (..))
 import Pantry.Catalogs
 import Pantry.Install
@@ -14,7 +17,6 @@ import Pantry.InstallFixtures
 import Pantry.Upgrade
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath (takeDirectory, (</>))
-import System.Process (readProcess)
 
 -- ---------------------------------------------------------------------
 -- Agent files
@@ -33,9 +35,12 @@ agentToml n =
     , "developer_instructions = \"Instructions of " <> n <> ".\""
     ]
 
--- | The SHA-256 of ASCII text, computed with @shasum -a 256@.
+-- | Returns the lowercase hex SHA-256 of the UTF-8 bytes of the text.
 shaOfText :: Text -> IO Text
-shaOfText t = Text.pack . takeWhile (/= ' ') <$> readProcess "shasum" ["-a", "256"] (Text.unpack t)
+shaOfText t = pure (Text.pack (concatMap hexByte (BS.unpack (SHA256.hash (Text.encodeUtf8 t)))))
+  where
+    hexByte b = [hexDigits !! fromIntegral (b `div` 16), hexDigits !! fromIntegral (b `mod` 16)]
+    hexDigits = "0123456789abcdef"
 
 -- ---------------------------------------------------------------------
 -- Entries and catalogs
