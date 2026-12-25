@@ -19,6 +19,7 @@ import Pantry.Catalogs
 import Pantry.Catalog (Component (..), Located (..), Tool (..))
 import Pantry.Entries
 import Pantry.Install
+import Pantry.Upgrade
 import Pantry.Site
 import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
@@ -49,6 +50,10 @@ data Command
     Install [Text] (Maybe Tool) Bool Bool
   | -- | Uninstall entries: names, @--tool@, @--force@.
     Uninstall [Text] (Maybe Tool) Bool
+  | -- | Show the state of every install.
+    Status
+  | -- | Upgrade installs: names, empty for all, @--force@, @--yes@.
+    Upgrade [Text] Bool Bool
   | -- | Build the browse page: catalog directory, output folder, options.
     Site FilePath FilePath SiteOptions
   deriving stock (Eq, Show)
@@ -119,22 +124,7 @@ run = \case
       Right (warnings, plan) -> do
         mapM_ (errLine . renderWarning) warnings
         putText (renderPlan plan)
-        confirmed <-
-          if yes
-            then pure True
-            else do
-              terminal <- hIsTerminalDevice stdin
-              if not terminal
-                then failText "add --yes to install without asking"
-                else do
-                  putText "Install? [y/N] "
-                  hFlush stdout
-                  eof <- hIsEOF stdin
-                  if eof
-                    then putLine "" >> pure False
-                    else do
-                      answer <- Text.toLower . Text.strip <$> Text.getLine
-                      pure (answer `elem` ["y", "yes"])
+        confirmed <- confirm "install" yes
         unless confirmed exitFailure
         runInstall dirs plan >>= \case
           Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
@@ -142,6 +132,36 @@ run = \case
             mapM_
               (\item -> putLine ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
               [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
+  Status -> do
+    dirs <- defaultDirs
+    installStatus dirs >>= \case
+      Left err -> failWith err
+      Right statuses -> putText (renderStatus statuses)
+  Upgrade names force yes -> do
+    dirs <- defaultDirs
+    planUpgrade dirs (UpgradeRequest names force) >>= \case
+      Left problems -> mapM_ (errText . renderUpgradeProblem) problems >> exitFailure
+      Right (notes, items) -> do
+        mapM_ showNote notes
+        if null items
+          then putLine "nothing to upgrade"
+          else do
+            putText (renderUpgradePlan items)
+            confirmed <- confirm "upgrade" yes
+            unless confirmed exitFailure
+            runUpgrade dirs items >>= \case
+              Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
+              Right _ ->
+                mapM_
+                  (\item -> putLine ("upgraded " <> qualifiedName (planEntry (upgradePlan item)) <> " for " <> tools (planTools (upgradePlan item))))
+                  items
+    where
+      showNote = \case
+        AlreadyUpToDate n -> putLine (n <> " is up to date")
+        ToolDropped n t f -> errLine ("note: " <> n <> " no longer works with " <> toolText t <> "; left " <> Text.pack f <> " as it is")
+        SkippedChanged n t f ->
+          errLine ("note: skipped " <> n <> " for " <> toolText t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
+        SkippedUnavailable n why -> errLine ("note: skipped " <> n <> ": " <> unavailableText why)
   Uninstall names tool force -> do
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
@@ -225,6 +245,36 @@ renderInstallProblem = \case
   CopyFailed n m -> line (n <> ": copying failed: " <> m)
   where
     line m = "error: " <> m <> "\n"
+
+renderUpgradeProblem :: UpgradeProblem -> Text
+renderUpgradeProblem = \case
+  UpgradeNotInstalled n -> "error: " <> n <> " isn't installed\n"
+  UpgradeAmbiguous n names -> "error: \"" <> n <> "\" is installed from more than one catalog; name one of: " <> Text.intercalate ", " names <> "\n"
+  CantUpgrade n why -> "error: " <> n <> " can't be upgraded: " <> unavailableText why <> "\n"
+  UpgradeFolderChanged f -> "error: " <> Text.pack f <> " changed since Pantry installed it; use --force to replace it\n"
+  UpgradeCheckFailed p -> renderInstallProblem p
+  UpgradeLoadFailed err -> renderError err
+
+-- | Asks whether to go ahead with the verb, as install and upgrade do.
+-- Returns 'True' without asking when @yes@ is set. Otherwise exits with an
+-- error when standard input isn't a terminal, and returns 'False' at the
+-- end of input.
+confirm :: Text -> Bool -> IO Bool
+confirm verb yes
+  | yes = pure True
+  | otherwise = do
+      terminal <- hIsTerminalDevice stdin
+      if terminal
+        then do
+          putText (Text.toUpper (Text.take 1 verb) <> Text.drop 1 verb <> "? [y/N] ")
+          hFlush stdout
+          eof <- hIsEOF stdin
+          if eof
+            then putLine "" >> pure False
+            else do
+              answer <- Text.toLower . Text.strip <$> Text.getLine
+              pure (answer `elem` ["y", "yes"])
+        else errLine ("error: add --yes to " <> verb <> " without asking") >> exitFailure
 
 renderUninstallProblem :: UninstallProblem -> Text
 renderUninstallProblem = \case
@@ -361,6 +411,22 @@ commands =
                   <*> switch (long "force" <> help "Delete the folder even when its files changed")
               )
               (progDesc "Remove installed skills.")
+          )
+        <> command
+          "status"
+          ( info
+              (pure Status)
+              (progDesc "Show which installed skills have an update or changed.")
+          )
+        <> command
+          "upgrade"
+          ( info
+              ( Upgrade
+                  <$> many (strArgument (metavar "NAME..." <> help "CATALOG/ENTRY, or ENTRY; none upgrades every install with an update"))
+                  <*> switch (long "force" <> help "Replace a folder whose files changed")
+                  <*> switch (long "yes" <> help "Upgrade without asking")
+              )
+              (progDesc "Install the newer version of installed skills.")
           )
         <> command
           "site"

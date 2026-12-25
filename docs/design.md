@@ -221,6 +221,28 @@ is a stored copy for this reason: upstream calls it `in-your-own-words`.
   default catalog's `sharpen`, that is about 500 KB instead of the whole
   cursor/plugins repository.
 
+## Keeping installs current
+
+`pantry catalog update` moves a catalog, but installed skills stay as
+they were. `pantry status` shows which ones have a newer version, and
+`pantry upgrade` installs it.
+
+- **Fetching stays explicit.** Neither command fetches catalogs, so
+  `status` answers from what's on disk, the same way `list` does. You run
+  `pantry catalog update` when you want news. `upgrade` fetches upstream
+  folders, as `install` does, because it can't install without them.
+- **An update is a change in what install would copy.** For a stored
+  entry, Pantry compares file hashes, so a catalog commit that only
+  touches other entries doesn't mark every install as outdated. For a
+  referenced entry, the pinned `source.commit` is the version, and the
+  install record keeps the one Pantry fetched.
+- **Your edits win.** An install whose files changed is never replaced
+  without `--force`. `pantry upgrade` with no names skips it and says so,
+  so one edited skill doesn't block upgrading the rest.
+- **Same tools as before.** `upgrade` replaces what you installed and
+  adds nothing. Installing into a newly supported tool stays an explicit
+  `pantry install`.
+
 ## Trust
 
 Adding a catalog means trusting its authors. Skills are instructions the
@@ -326,9 +348,6 @@ machine that stopped starting, shows up there before the next release.
   needs an entry in `settings.json`, which uninstall must remove.
 - **Project installs.** Both tools also read skills from the project,
   in `.claude/skills` and `.agents/skills`. Pantry installs user-wide only.
-- **Keeping installs current.** After `pantry catalog update` moves a
-  catalog, installed entries stay at the commit they came from. A
-  command to show and apply those updates is still to design.
 - **Editing the subscriptions file during `catalog add`.** Pantry reads
   the file before it clones and writes it after. An edit made during the
   clone fails the read-back check, and Pantry rewrites the whole file from

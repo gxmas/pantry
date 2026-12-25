@@ -18,7 +18,8 @@ why Pantry works the way it does.
 - [Manage your catalogs](manage-catalogs.md): follow catalogs from git or
   a directory, update them, find entries, and stop following them.
 - [Install skills](install-skills.md): install into one tool or both,
-  replace a folder, and remove skills, including ones you changed.
+  replace a folder, keep skills current, and remove skills, including
+  ones you changed.
 - [Release a new version](release.md): for maintainers. Tag a release,
   build the arm64 macOS binary on a Mac, and update the Homebrew tap.
 
@@ -29,7 +30,8 @@ why Pantry works the way it does.
 - [Catalog format](catalog-format.md): every field and rule in
   `catalog.yaml`.
 - [Installs](installs.md): where `pantry install` puts skills, what it
-  copies, the checks it runs, and the install record.
+  copies, the checks it runs, how `status` and `upgrade` work, and the
+  install record.
 - [Subscriptions](subscriptions.md): the file that lists the catalogs you
   follow, the state file, the cache, and how the `catalog` commands
   change them.
@@ -38,7 +40,8 @@ why Pantry works the way it does.
 
 - [Design](design.md): why entries are stored, referenced, or planned,
   how licenses travel, why the checks work the way they do, how Pantry
-  fetches catalogs and edits your files, where installs go, why the
+  fetches catalogs and edits your files, where installs go, how installs
+  stay current, why the
   browse page is one static file, and how releases are built.
 
 ## Keeping these docs current

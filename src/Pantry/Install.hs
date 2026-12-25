@@ -22,6 +22,15 @@ module Pantry.Install
   , installRecordFile
   , sourcesCache
 
+    -- * For Pantry.Upgrade
+  , planOne
+  , planBlock
+  , Origin
+  , cachedSource
+  , expectedFiles
+  , folderChanges
+  , qualified
+
     -- * Uninstalling
   , UninstallRequest (..)
   , FileChange (..)
@@ -331,6 +340,9 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                   , installedTool = tool
                   , installedFolder = folder
                   , installedFiles = files
+                  , installedSourceCommit = case componentAvailability c of
+                      Referenced {referencedCommit = h} -> Just (commitHashText h)
+                      _ -> Nothing
                   }
               )
         pure $ case r of
@@ -357,29 +369,32 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
 
 -- | The plan as @pantry install@ prints it before asking.
 renderPlan :: [PlanItem] -> Text
-renderPlan = Text.concat . map block
+renderPlan = Text.concat . map (Text.unlines . planBlock "install" Nothing)
+
+-- | One entry's lines in a plan: the verb and the entry, where it comes
+-- from, followed by @, was OLD@ when an old commit is given, and where it
+-- goes.
+planBlock :: Text -> Maybe Text -> PlanItem -> [Text]
+planBlock verb was (PlanItem entry@(Entry ref c) folders tools) =
+  (verb <> " " <> qualified entry)
+    : ("  from: " <> from <> maybe "" ((", was " <>) . Text.take 7) was)
+    : zipWith into [0 :: Int ..] (zip folders tools)
+    <> caveats
   where
-    block (PlanItem entry@(Entry ref c) folders tools) =
-      Text.unlines $
-        ("install " <> qualified entry)
-          : ("  from: " <> from)
-          : zipWith into [0 :: Int ..] (zip folders tools)
-          <> caveats
-      where
-        from = case componentAvailability c of
-          Stored {storedPath = p} -> catalogLabel <> ", " <> Text.pack (locValue p)
-          Referenced {referencedCommit = h} -> sourceLabelFull <> " at " <> Text.take 7 (commitHashText h)
-          Planned -> "nowhere"
-        catalogLabel =
-          "the catalog " <> refName ref <> maybe (" in " <> Text.pack (refDir ref)) ((" at " <>) . Text.take 7) (refCommit ref)
-        sourceLabelFull = maybe "" (\s' -> sourceRepo s' <> " " <> sourcePath s') (componentSource c)
-        into i (folder, tool) =
-          (if i == 0 then "  into: " else "        ") <> Text.pack folder <> " (" <> toolText tool <> ")"
-        caveats = case componentAvailability c of
-          Stored {storedStatus = NeedsWork} -> caveatLine
-          Referenced {referencedStatus = NeedsWork} -> caveatLine
-          _ -> []
-        caveatLine = ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
+    from = case componentAvailability c of
+      Stored {storedPath = p} -> catalogLabel <> ", " <> Text.pack (locValue p)
+      Referenced {referencedCommit = h} -> sourceLabelFull <> " at " <> Text.take 7 (commitHashText h)
+      Planned -> "nowhere"
+    catalogLabel =
+      "the catalog " <> refName ref <> maybe (" in " <> Text.pack (refDir ref)) ((" at " <>) . Text.take 7) (refCommit ref)
+    sourceLabelFull = maybe "" (\s' -> sourceRepo s' <> " " <> sourcePath s') (componentSource c)
+    into i (folder, tool) =
+      (if i == 0 then "  into: " else "        ") <> Text.pack folder <> " (" <> toolText tool <> ")"
+    caveats = case componentAvailability c of
+      Stored {storedStatus = NeedsWork} -> caveatLine
+      Referenced {referencedStatus = NeedsWork} -> caveatLine
+      _ -> []
+    caveatLine = ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
 
 -- | One entry installed in one tool's folder.
 data Installed = Installed
@@ -391,6 +406,9 @@ data Installed = Installed
   , installedFiles :: Map FilePath Text
   -- ^ Each file's path inside the folder, and its SHA-256 hash in
   -- lowercase hex.
+  , installedSourceCommit :: Maybe Text
+  -- ^ The upstream commit fetched, for a referenced entry. 'Nothing' for
+  -- a stored entry, and for installs recorded by Pantry 0.1.0.
   }
   deriving stock (Eq, Show)
 
@@ -412,7 +430,7 @@ readInstalls dirs = do
       withFields "install record" ["format", "installs"] root $ \fs ->
         withFormat fs (fromMaybe [] <$> optional "installs" (list install) fs)
     install key node =
-      withFields key ["entry", "catalog", "catalog_commit", "tool", "folder", "files"] node $ \fs ->
+      withFields key ["entry", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files"] node $ \fs ->
         Installed
           <$> required "entry" text fs
           <*> required "catalog" text fs
@@ -420,6 +438,7 @@ readInstalls dirs = do
           <*> required "tool" tool fs
           <*> required "folder" (\k n -> Text.unpack <$> text k n) fs
           <*> required "files" files fs
+          <*> optional "source_commit" text fs
     tool key node = text key node `andThen` \t ->
       case [x | x <- [minBound .. maxBound], toolText x == t] of
         x : _ -> pure x
@@ -523,9 +542,7 @@ locateSource dirs entry@(Entry ref c) = case componentAvailability c of
   Stored {storedPath = p} -> pure (Right (Origin (refDir ref </> locValue p) (refDir ref)))
   Referenced {referencedCommit = h} | Just src <- componentSource c -> do
     let commit = commitHashText h
-        path = joinPath [d | d <- splitDirectories (Text.unpack (Text.dropAround (== '/') (sourcePath src))), d /= "."]
-        key = hexHash (Text.encodeUtf8 (sourceRepo src <> "\n" <> sourcePath src))
-        dest = sourcesCache dirs </> Text.unpack (Text.take 16 key) </> Text.unpack commit
+        (dest, path) = upstreamPaths dirs src commit
     ready <- doesDirectoryExist dest
     fetched <-
       if ready
@@ -555,6 +572,41 @@ locateSource dirs entry@(Entry ref c) = case componentAvailability c of
               then Left (HasSymlink (qualified entry) (Text.unpack (sourcePath src)))
               else Left (FetchFailed (qualified entry) (GitFailed (Text.pack path <> " isn't in " <> sourceRepo src <> " at " <> commit)))
   _ -> pure (Left (IsPlanned (qualified entry)))
+
+-- | Returns where a referenced entry's upstream copy lives in
+-- 'sourcesCache', and @source.path@ normalised: no leading or trailing @/@, no @.@, and empty
+-- for the repository's root.
+upstreamPaths :: Dirs -> Source -> Text -> (FilePath, FilePath)
+upstreamPaths dirs src commit = (dest, path)
+  where
+    path = joinPath [d | d <- splitDirectories (Text.unpack (Text.dropAround (== '/') (sourcePath src))), d /= "."]
+    key = hexHash (Text.encodeUtf8 (sourceRepo src <> "\n" <> sourcePath src))
+    dest = sourcesCache dirs </> Text.unpack (Text.take 16 key) </> Text.unpack commit
+
+-- | Finds an entry's folder without fetching: the catalog's folder for a
+-- stored entry, or the upstream copy already in 'sourcesCache'. 'Nothing' when
+-- the upstream copy isn't there, or for a planned entry.
+cachedSource :: Dirs -> Entry -> IO (Maybe Origin)
+cachedSource dirs (Entry ref c) = case componentAvailability c of
+  Stored {storedPath = p} -> pure (Just (Origin (refDir ref </> locValue p) (refDir ref)))
+  Referenced {referencedCommit = h} | Just src <- componentSource c -> do
+    let (dest, path) = upstreamPaths dirs src (commitHashText h)
+        folder = if null path then dest else dest </> path
+    exists <- doesDirectoryExist folder
+    pure (if exists then Just (Origin folder dest) else Nothing)
+  _ -> pure Nothing
+
+-- | Lists the files @pantry install@ would copy from this folder, with
+-- their SHA-256 hashes: the folder's files without a top @.git@, and the
+-- nearest license file above it as @LICENSE@ when the folder has none.
+expectedFiles :: Origin -> IO (Map FilePath Text)
+expectedFiles origin@(Origin folder _) = do
+  entries <- listTree True folder
+  files <- Map.fromList <$> mapM (hashEntry folder) entries
+  license <- findLicense origin
+  case license of
+    Just (path, False) -> (\h -> Map.insert "LICENSE" h files) . hexHash <$> BS.readFile path
+    _ -> pure files
 
 -- | The folder itself, and the license files in it and above it.
 sparsePatterns :: FilePath -> [String]
@@ -616,11 +668,14 @@ folderChanges i = do
 hashTree :: FilePath -> IO (Map FilePath Text)
 hashTree top = do
   entries <- listTree False top
-  Map.fromList <$> mapM hashOne entries
-  where
-    hashOne (rel, isLink)
-      | isLink = (rel,) . hexHash . Text.encodeUtf8 . ("symlink " <>) . Text.pack <$> getSymbolicLinkTarget (top </> rel)
-      | otherwise = (rel,) . hexHash <$> BS.readFile (top </> rel)
+  Map.fromList <$> mapM (hashEntry top) entries
+
+-- | Hashes one file and returns its path with the hash. A symlink is
+-- hashed from where it points.
+hashEntry :: FilePath -> (FilePath, Bool) -> IO (FilePath, Text)
+hashEntry top (rel, isLink)
+  | isLink = (rel,) . hexHash . Text.encodeUtf8 . ("symlink " <>) . Text.pack <$> getSymbolicLinkTarget (top </> rel)
+  | otherwise = (rel,) . hexHash <$> BS.readFile (top </> rel)
 
 -- | Every file and symlink under a folder, relative to it, sorted, with
 -- 'True' for a symlink. Doesn't follow symlinks. With the flag set, skips
@@ -684,6 +739,7 @@ renderRecord installs =
       , "    catalog: " <> str (installedCatalog i)
       ]
         <> ["    catalog_commit: " <> c | Just c <- [installedCatalogCommit i]]
+        <> ["    source_commit: " <> c | Just c <- [installedSourceCommit i]]
         <> [ "    tool: " <> toolText (installedTool i)
            , "    folder: " <> str (Text.pack (installedFolder i))
            , "    files:"

@@ -2,7 +2,7 @@ module Pantry.CliSpec (spec) where
 
 import Data.List (isPrefixOf)
 import Options.Applicative
-import Pantry.Cli (parseArgs, printable, versionString)
+import Pantry.Cli (Command (..), parseArgs, printable, versionString)
 import System.Exit (ExitCode (..))
 import Test.Hspec
 
@@ -10,6 +10,13 @@ import Test.Hspec
 rendered :: [String] -> Maybe (String, ExitCode)
 rendered args = case parseArgs args of
   Failure failure -> Just (renderFailure failure "pantry")
+  _ -> Nothing
+
+-- | Parses the arguments. Returns the command, or 'Nothing' when they
+-- don't parse.
+parsed :: [String] -> Maybe Command
+parsed args = case parseArgs args of
+  Success c -> Just c
   _ -> Nothing
 
 spec :: Spec
@@ -22,6 +29,41 @@ spec = do
     it "prints the help text" $
       fmap (("Usage: pantry" `isPrefixOf`) . fst) (rendered [])
         `shouldBe` Just True
+
+  describe "status" $ do
+    it "parses with no arguments" $
+      parsed ["status"] `shouldBe` Just Status
+
+    it "rejects an argument" $
+      parsed ["status", "official/restate"] `shouldBe` Nothing
+
+  describe "upgrade" $ do
+    it "parses with no names as upgrade-everything, without force or yes" $
+      parsed ["upgrade"] `shouldBe` Just (Upgrade [] False False)
+
+    it "takes one name" $
+      parsed ["upgrade", "official/restate"]
+        `shouldBe` Just (Upgrade ["official/restate"] False False)
+
+    it "takes several names in order, bare or qualified" $
+      parsed ["upgrade", "restate", "mine/sharpen"]
+        `shouldBe` Just (Upgrade ["restate", "mine/sharpen"] False False)
+
+    it "takes --force" $
+      parsed ["upgrade", "official/restate", "--force"]
+        `shouldBe` Just (Upgrade ["official/restate"] True False)
+
+    it "takes --yes" $
+      parsed ["upgrade", "--yes"] `shouldBe` Just (Upgrade [] False True)
+
+    it "takes --force and --yes together, before or after the names" $ do
+      parsed ["upgrade", "--force", "--yes", "restate"]
+        `shouldBe` Just (Upgrade ["restate"] True True)
+      parsed ["upgrade", "restate", "--yes", "--force"]
+        `shouldBe` Just (Upgrade ["restate"] True True)
+
+    it "rejects an unknown option" $
+      parsed ["upgrade", "--tool", "codex"] `shouldBe` Nothing
 
   describe "printable" $ do
     it "turns ESC into \\x1b" $

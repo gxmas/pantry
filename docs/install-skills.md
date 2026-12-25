@@ -1,7 +1,7 @@
 # Install skills
 
-This guide shows how to install a skill into Claude Code and Codex, and
-how to remove it. For every option and message, see the
+This guide shows how to install a skill into Claude Code and Codex, keep
+it current, and remove it. For every option and message, see the
 [command-line reference](cli.md#pantry-install). For where the files go
 and what Pantry checks, see [Installs](installs.md).
 
@@ -63,7 +63,7 @@ came from somewhere else.
    pantry install official/restate --force
    ```
 
-## Get a newer version of an installed skill
+## Keep your skills current
 
 1. Fetch the latest catalogs:
 
@@ -71,8 +71,30 @@ came from somewhere else.
    pantry catalog update
    ```
 
-2. Install the skill again. Pantry replaces the folder when you haven't
-   changed its files.
+2. See which skills have an update:
+
+   ```sh
+   pantry status
+   ```
+
+3. Upgrade them all:
+
+   ```sh
+   pantry upgrade
+   ```
+
+   Or name the ones you want: `pantry upgrade official/restate`.
+
+4. Read the plan. It shows the old and the new commit for each skill.
+   Type `y` to upgrade.
+
+Pantry skips a skill whose files you changed, and says so. To replace
+your changes with the new version, keep a copy of anything you need, then
+name the skill with `--force`:
+
+```sh
+pantry upgrade official/restate --force
+```
 
 ## Remove a skill
 

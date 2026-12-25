@@ -1,0 +1,338 @@
+-- | Checking installs against their catalogs, and installing newer
+-- versions. See docs/installs.md, "Checking for updates" and "Upgrading".
+module Pantry.Upgrade
+  ( -- * Status
+    Unavailable (..)
+  , Update (..)
+  , InstallStatus (..)
+  , installStatus
+  , renderStatus
+  , unavailableText
+
+    -- * Upgrading
+  , UpgradeRequest (..)
+  , UpgradeItem (..)
+  , UpgradeNote (..)
+  , UpgradeProblem (..)
+  , planUpgrade
+  , runUpgrade
+  , renderUpgradePlan
+  ) where
+
+import Data.List (nub, sort, sortOn)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Pantry.Catalog
+import Pantry.Catalogs (CatalogError (..), Dirs (..))
+import Pantry.Entries
+import Pantry.Install
+import Pantry.Subscriptions (Subscription (..), readSubscriptions)
+import System.Directory (doesDirectoryExist)
+import System.FilePath (takeDirectory)
+
+-- | Why an install's entry can't be installed from its catalog now.
+data Unavailable
+  = -- | You no longer follow the catalog.
+    CatalogRemoved
+  | -- | The catalog isn't fetched, or its fetched copy is missing.
+    CatalogNotFetched
+  | -- | The catalog fails the checks of @pantry validate@.
+    CatalogHasProblems
+  | -- | The catalog has no entry with this name.
+    EntryRemoved
+  | NowPlanned
+  | NoLongerASkill
+  | -- | The entry's @works_with@ no longer lists the install's tool.
+    NoLongerWorksWith Tool
+  deriving stock (Eq, Show)
+
+-- | Whether the catalog has a newer version than the install.
+data Update
+  = UpToDate
+  | UpdateAvailable
+  | -- | The install predates @source_commit@, and the upstream copy is gone
+    -- from the cache.
+    UpdateUnknown
+  | Unavailable Unavailable
+  deriving stock (Eq, Show)
+
+-- | One install and its state.
+data InstallStatus = InstallStatus
+  { statusInstall :: Installed
+  , statusUpdate :: Update
+  , statusChanges :: [FileChange]
+  -- ^ Differences between the folder and the record, sorted by path.
+  -- Empty when the files are as Pantry installed them.
+  }
+  deriving stock (Eq, Show)
+
+-- | Returns every install in the record with its state, sorted by catalog,
+-- entry, then tool. Reads only the disk. 'Left' when the subscriptions
+-- file has problems or the catalogs can't be loaded.
+installStatus :: Dirs -> IO (Either CatalogError [InstallStatus])
+installStatus dirs = fmap (map fst . fst) <$> statusesWithEntries dirs
+
+-- | Renders the table @pantry status@ prints, or @nothing installed@.
+renderStatus :: [InstallStatus] -> Text
+renderStatus [] = "nothing installed\n"
+renderStatus statuses = Text.unlines (map row (header : map columns statuses))
+  where
+    header = ["ENTRY", "TOOL", "STATE"]
+    columns st =
+      let i = statusInstall st
+       in [installedCatalog i <> "/" <> installedEntry i, toolText (installedTool i), stateText st]
+    widths = foldr (zipWith max . map Text.length) (repeat 0) (header : map columns statuses)
+    row cells =
+      Text.stripEnd . Text.intercalate "  " $
+        zipWith (\w cell -> Text.justifyLeft w ' ' cell) widths (init cells) <> [last cells]
+
+-- | Renders the STATE column: the update state, then @changed@ when files
+-- changed. An install that is up to date and changed is just @changed@.
+stateText :: InstallStatus -> Text
+stateText st = case (statusUpdate st, null (statusChanges st)) of
+  (UpToDate, True) -> "up to date"
+  (UpToDate, False) -> "changed"
+  (u, True) -> updateText u
+  (u, False) -> updateText u <> ", changed"
+  where
+    updateText = \case
+      UpToDate -> "up to date"
+      UpdateAvailable -> "update available"
+      UpdateUnknown -> "unknown"
+      Unavailable why -> unavailableText why
+
+-- | Renders the state text, such as @entry removed@ or
+-- @no longer works with codex@.
+unavailableText :: Unavailable -> Text
+unavailableText = \case
+  CatalogRemoved -> "catalog removed"
+  CatalogNotFetched -> "catalog not fetched"
+  CatalogHasProblems -> "catalog has problems"
+  EntryRemoved -> "entry removed"
+  NowPlanned -> "now planned"
+  NoLongerASkill -> "no longer a skill"
+  NoLongerWorksWith t -> "no longer works with " <> toolText t
+
+-- | What @pantry upgrade@ was given.
+data UpgradeRequest = UpgradeRequest
+  { upgradeNames :: [Text]
+  -- ^ Each @CATALOG/ENTRY@ or bare @ENTRY@. Empty means every install
+  -- with an update.
+  , upgradeForce :: Bool
+  -- ^ @--force@.
+  }
+  deriving stock (Eq, Show)
+
+-- | One entry to upgrade.
+data UpgradeItem = UpgradeItem
+  { upgradePlan :: PlanItem
+  -- ^ The new version, and the folders and tools to replace.
+  , upgradeWas :: Maybe Text
+  -- ^ The full old commit: the catalog commit for a stored entry, the
+  -- upstream commit for a referenced one. 'Nothing' when unknown.
+  }
+  deriving stock (Eq, Show)
+
+-- | Something @pantry upgrade@ reports without stopping. Names are
+-- @CATALOG/ENTRY@.
+data UpgradeNote
+  = -- | A named entry with nothing to upgrade.
+    AlreadyUpToDate Text
+  | -- | The entry, the tool it no longer lists, and the folder left as it
+    -- is.
+    ToolDropped Text Tool FilePath
+  | -- | Without names: the entry, the tool, and the folder whose files
+    -- changed.
+    SkippedChanged Text Tool FilePath
+  | -- | Without names: the entry, and why it can't be installed.
+    SkippedUnavailable Text Unavailable
+  deriving stock (Eq, Show)
+
+-- | Why Pantry upgrades nothing.
+data UpgradeProblem
+  = -- | The name as given.
+    UpgradeNotInstalled Text
+  | -- | The bare name, and each @CATALOG/ENTRY@ installed, sorted.
+    UpgradeAmbiguous Text [Text]
+  | -- | A named entry, as @CATALOG/ENTRY@, and why it can't be installed.
+    CantUpgrade Text Unavailable
+  | -- | A named entry's folder changed, without @--force@.
+    UpgradeFolderChanged FilePath
+  | -- | A check of @pantry install@ failed on the new version.
+    UpgradeCheckFailed InstallProblem
+  | -- | The subscriptions file or a catalog couldn't be read.
+    UpgradeLoadFailed CatalogError
+  deriving stock (Eq, Show)
+
+-- | Decides what to upgrade, runs every check, and fetches upstream
+-- folders as needed. Changes no skills folder. On success, returns the
+-- notes and the items, which are empty when nothing needs upgrading.
+-- 'Left' with every problem found.
+planUpgrade :: Dirs -> UpgradeRequest -> IO (Either [UpgradeProblem] ([UpgradeNote], [UpgradeItem]))
+planUpgrade dirs req =
+  statusesWithEntries dirs >>= \case
+    Left err -> pure (Left [UpgradeLoadFailed err])
+    Right (statuses, entries) -> do
+      records <- readInstalls dirs
+      let (problems, notes, picked) = case upgradeNames req of
+            [] -> pickAll req statuses
+            names -> pickNamed req statuses names
+          -- The installs to replace, grouped by entry, sorted by catalog and entry.
+          groups =
+            [ (e, [i | (e', i) <- picked, entryKey e' == entryKey e])
+            | e <- nubOn entryKey (map fst picked)
+            ]
+          requested = map fst groups
+      planned <- mapM (planGroup records entries requested) groups
+      let checkProblems = [UpgradeCheckFailed p | Left ps <- planned, p <- ps]
+          allProblems = problems <> checkProblems
+      pure $
+        if null allProblems
+          then Right (nub notes, [item | Right item <- planned])
+          else Left allProblems
+  where
+    planGroup records entries requested (entry, installs) = do
+      let folders = [ToolFolder (installedTool i) (takeDirectory (installedFolder i)) | i <- installs]
+          -- Folders were checked against the record before this, so the
+          -- install check that refuses changed folders is skipped.
+          request = InstallRequest [] Nothing True
+          was = case componentAvailability (entryComponent entry) of
+            Referenced {} -> installedSourceCommit =<< firstInstall installs
+            _ -> installedCatalogCommit =<< firstInstall installs
+      fmap (`UpgradeItem` was) <$> planOne dirs request folders records entries requested entry
+    firstInstall = \case
+      i : _ -> Just i
+      [] -> Nothing
+
+-- | Without names: every install with an update, skipping changed folders
+-- and entries that can't be installed.
+pickAll :: UpgradeRequest -> [(InstallStatus, Maybe Entry)] -> ([UpgradeProblem], [UpgradeNote], [(Entry, Installed)])
+pickAll req statuses = (mempty, notes, picked)
+  where
+    results = map one statuses
+    notes = concat [ns | (ns, _) <- results]
+    picked = concat [ps | (_, ps) <- results]
+    one (st, entry) =
+      let i = statusInstall st
+          entryName = installedCatalog i <> "/" <> installedEntry i
+       in case (statusUpdate st, entry) of
+            (Unavailable (NoLongerWorksWith t), _) -> ([ToolDropped entryName t (installedFolder i)], [])
+            (Unavailable why, _) -> ([SkippedUnavailable entryName why], [])
+            (UpToDate, _) -> ([], [])
+            (_, Just e)
+              | not (null (statusChanges st)) && not (upgradeForce req) ->
+                  ([SkippedChanged entryName (installedTool i) (installedFolder i)], [])
+              | otherwise -> ([], [(e, i)])
+            (_, Nothing) -> ([], [])
+
+-- | With names: each named install, where any problem is an error.
+pickNamed :: UpgradeRequest -> [(InstallStatus, Maybe Entry)] -> [Text] -> ([UpgradeProblem], [UpgradeNote], [(Entry, Installed)])
+pickNamed req statuses names = (concat problems, concat notes, concat picked)
+  where
+    (problems, notes, picked) = unzip3 (map one (nub names))
+    one arg =
+      let matching = case Text.breakOn "/" arg of
+            (cat, rest)
+              | Just e <- Text.stripPrefix "/" rest -> [x | x@(st, _) <- statuses, installedCatalog (statusInstall st) == cat, installedEntry (statusInstall st) == e]
+              | otherwise -> [x | x@(st, _) <- statuses, installedEntry (statusInstall st) == arg]
+          catalogs = sort (nub [installedCatalog (statusInstall st) | (st, _) <- matching])
+       in if null matching
+            then ([UpgradeNotInstalled arg], [], [])
+            else
+              if length catalogs > 1
+                then ([UpgradeAmbiguous arg [c <> "/" <> arg | c <- catalogs]], [], [])
+                else
+                  let results = map install matching
+                      entryName = case matching of
+                        (st, _) : _ -> installedCatalog (statusInstall st) <> "/" <> installedEntry (statusInstall st)
+                        [] -> arg
+                      chosen = concat [ps | (_, _, ps) <- results]
+                      upToDate = all (\(st, _) -> statusUpdate st == UpToDate) matching
+                   in ( concat [ps | (ps, _, _) <- results]
+                      , concat [ns | (_, ns, _) <- results] <> [AlreadyUpToDate entryName | upToDate]
+                      , chosen
+                      )
+    install (st, entry) =
+      let i = statusInstall st
+          entryName = installedCatalog i <> "/" <> installedEntry i
+       in case (statusUpdate st, entry) of
+            (Unavailable (NoLongerWorksWith t), _) -> ([], [ToolDropped entryName t (installedFolder i)], [])
+            (Unavailable why, _) -> ([CantUpgrade entryName why], [], [])
+            (UpToDate, _) -> ([], [], [])
+            (_, Just e)
+              | not (null (statusChanges st)) && not (upgradeForce req) -> ([UpgradeFolderChanged (installedFolder i)], [], [])
+              | otherwise -> ([], [], [(e, i)])
+            (_, Nothing) -> ([], [], [])
+
+-- | Installs the new versions, all or nothing, and updates the record.
+runUpgrade :: Dirs -> [UpgradeItem] -> IO (Either [InstallProblem] [Installed])
+runUpgrade dirs = runInstall dirs . map upgradePlan
+
+-- | Renders the plan as @pantry upgrade@ prints it before asking.
+renderUpgradePlan :: [UpgradeItem] -> Text
+renderUpgradePlan = Text.concat . map (\item -> Text.unlines (planBlock "upgrade" (upgradeWas item) (upgradePlan item)))
+
+-- Helpers -------------------------------------------------------------------
+
+-- | Returns every install with its state and its entry, when the catalog
+-- has one, and every entry of every catalog.
+statusesWithEntries :: Dirs -> IO (Either CatalogError ([(InstallStatus, Maybe Entry)], [Entry]))
+statusesWithEntries dirs =
+  readSubscriptions (dirsSubscriptions dirs) >>= \case
+    Left ds -> pure (Left (SubscriptionsProblems ds))
+    Right subs ->
+      loadEntries dirs >>= \case
+        Left err -> pure (Left err)
+        Right (entries, skipped) -> do
+          records <- readInstalls dirs
+          let names = map subscriptionName subs
+          statuses <- mapM (statusOne dirs names entries skipped) (sortOn installKey records)
+          pure (Right (statuses, entries))
+  where
+    installKey i = (installedCatalog i, installedEntry i, fromEnum (installedTool i))
+
+statusOne :: Dirs -> [Text] -> [Entry] -> [Skipped] -> Installed -> IO (InstallStatus, Maybe Entry)
+statusOne dirs names entries skipped i = do
+  exists <- doesDirectoryExist (installedFolder i)
+  changes <-
+    if exists
+      then folderChanges i
+      else pure [FileDeleted f | f <- Map.keys (installedFiles i)]
+  case lookupEntry of
+    Left why -> pure (InstallStatus i (Unavailable why) changes, Nothing)
+    Right entry -> do
+      update <- newer entry
+      pure (InstallStatus i update changes, Just entry)
+  where
+    cat = installedCatalog i
+    lookupEntry
+      | cat `notElem` names = Left CatalogRemoved
+      | any (\case NotFetched n -> n == cat; CacheMissing n -> n == cat; _ -> False) skipped = Left CatalogNotFetched
+      | any (\case HasProblems n _ -> n == cat; _ -> False) skipped = Left CatalogHasProblems
+      | otherwise = case [e | e <- entries, refName (entryCatalog e) == cat, locValue (componentName (entryComponent e)) == installedEntry i] of
+          [] -> Left EntryRemoved
+          e : _ -> available e
+    available e
+      | Planned <- componentAvailability c = Left NowPlanned
+      | componentType c /= Skill = Left NoLongerASkill
+      | installedTool i `notElem` componentWorksWith c = Left (NoLongerWorksWith (installedTool i))
+      | otherwise = Right e
+      where
+        c = entryComponent e
+    newer entry = case componentAvailability (entryComponent entry) of
+      Referenced {referencedCommit = h}
+        | Just recorded <- installedSourceCommit i ->
+            pure (if recorded == commitHashText h then UpToDate else UpdateAvailable)
+      _ ->
+        cachedSource dirs entry >>= \case
+          Nothing -> pure UpdateUnknown
+          Just origin -> do
+            files <- expectedFiles origin
+            pure (if files == installedFiles i then UpToDate else UpdateAvailable)
+
+entryKey :: Entry -> (Text, Text)
+entryKey e = (refName (entryCatalog e), locValue (componentName (entryComponent e)))
+
+nubOn :: Eq b => (a -> b) -> [a] -> [a]
+nubOn f = foldr (\x acc -> x : filter ((/= f x) . f) acc) []

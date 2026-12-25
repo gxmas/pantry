@@ -54,6 +54,7 @@ library
     Pantry.Skill
     Pantry.Spdx
     Pantry.Subscriptions
+    Pantry.Upgrade
     Pantry.Validate
     Pantry.Yaml
 
@@ -89,10 +90,12 @@ test-suite spec
   other-modules:
     Pantry.CatalogsSpec
     Pantry.EntriesSpec
+    Pantry.InstallFixtures
     Pantry.InstallSpec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.UpgradeSpec
     Pantry.ValidateSkillSpec
     Pantry.ValidateSpec
 

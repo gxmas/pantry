@@ -14,6 +14,8 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
 | [`pantry install`](#pantry-install) | Installs skills into Claude Code and Codex. |
 | [`pantry uninstall`](#pantry-uninstall) | Removes installed skills. |
+| [`pantry status`](#pantry-status) | Shows which installed skills have an update or changed. |
+| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills. |
 | [`pantry site`](#pantry-site) | Builds a browse page for a catalog. |
 
 `validate` prints problems on standard output. The other commands print
@@ -482,6 +484,136 @@ the record and prints the usual line.
 |---|---|
 | 0 | Every entry was removed. |
 | 1 | Nothing was removed. |
+
+## `pantry status`
+
+```
+pantry status
+```
+
+Shows each install in the [install record](installs.md#the-install-record)
+and whether it has an update or changed since Pantry installed it.
+[Installs](installs.md#checking-for-updates) says how Pantry decides.
+`status` reads only the files on disk. Run `pantry catalog update` first
+to see the latest versions.
+
+### Output
+
+One line per install on standard output, sorted by catalog, entry, then
+tool:
+
+```
+ENTRY             TOOL         STATE
+official/restate  claude-code  update available
+official/sharpen  claude-code  changed
+```
+
+| State | Meaning |
+|---|---|
+| `up to date` | The catalog has the version that's installed, and its files are as Pantry installed them. |
+| `update available` | The catalog has a newer version. `pantry upgrade` installs it. |
+| `changed` | Files in the folder changed, were added, or were deleted since Pantry installed it. |
+| `update available, changed` | Both. `pantry upgrade` needs `--force`. |
+| `unknown` | Pantry can't tell whether the catalog has a newer version, because the install predates `source_commit` and the upstream copy is gone from the cache. `pantry upgrade` installs the catalog's version. |
+| `catalog removed` | You no longer follow the entry's catalog. |
+| `catalog not fetched` | The catalog isn't fetched, or its fetched copy is missing. Run `pantry catalog update`. |
+| `catalog has problems` | The entry's catalog is a `path` catalog that fails the checks of `pantry validate`. |
+| `entry removed` | The catalog no longer has the entry. |
+| `now planned` | The entry is planned, so it can't be installed. |
+| `no longer a skill` | The entry's `type` isn't `skill` anymore. |
+| `no longer works with TOOL` | The entry's `works_with` no longer lists the tool. |
+
+A state about the catalog or the entry comes with `, changed` when the
+files changed too, such as `entry removed, changed`.
+
+When nothing is installed, Pantry prints `nothing installed`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Pantry printed the states. |
+| 1 | The subscriptions file has problems. |
+
+## `pantry upgrade`
+
+```
+pantry upgrade [NAME...] [--force] [--yes]
+```
+
+Installs the catalog's newer version of installed entries, into the tools
+they're installed for. Pantry finds `NAME` in the
+[install record](installs.md#the-install-record). With no `NAME`, Pantry
+upgrades every install whose state is `update available` or `unknown`.
+[Installs](installs.md#upgrading) gives the rules.
+
+| Argument or option | Meaning |
+|---|---|
+| `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
+| `--force` | Replace a folder whose files changed. |
+| `--yes` | Upgrade without asking. |
+
+`upgrade` doesn't fetch catalogs. Run `pantry catalog update` first. For
+a referenced entry, Pantry fetches upstream with `git`, unless the commit
+is already in its cache.
+
+### Output
+
+Pantry first prints the plan on standard output, one block per entry:
+
+```
+upgrade official/restate
+  from: the catalog official at a06d0c4, components/restate, was 902a16f
+  into: /home/you/.claude/skills/restate (claude-code)
+```
+
+- `from` is the same as for [`pantry install`](#pantry-install), followed
+  by `was OLD`. For a stored entry, `OLD` is the catalog commit at
+  install time. For a referenced entry, `OLD` is the upstream commit at
+  install time. `was` is left out when Pantry doesn't know the old
+  commit, such as for a `path` catalog.
+- `into` lists each folder to replace and its tool.
+
+Then Pantry asks `Upgrade? [y/N] `, as `pantry install` asks, with the
+same rules for `--yes`, standard input, and the end of input.
+
+After upgrading, one line per entry:
+
+```
+upgraded official/restate for claude-code
+```
+
+These lines go to standard output and don't stop the upgrade:
+
+- `NAME is up to date`, for a named entry with nothing to upgrade.
+- `nothing to upgrade`, when no entry has an update. Pantry doesn't ask.
+
+These notes go to standard error and don't stop the upgrade:
+
+- `note: NAME no longer works with TOOL; left FOLDER as it is`
+- `note: skipped NAME for TOOL: FOLDER changed since Pantry installed it; name it with --force to replace it`.
+  Only without `NAME`. A named entry with changed files is an error.
+- `note: skipped NAME: STATE`, for an install whose state is about its
+  catalog or entry, such as `entry removed`. Only without `NAME`.
+
+When a check fails, Pantry upgrades nothing, for any entry, and prints
+one line per problem on standard error:
+
+- `error: NAME isn't installed`
+- `error: "ENTRY" is installed from more than one catalog; name one of: A/ENTRY, B/ENTRY`
+- `error: NAME can't be upgraded: STATE`, where `STATE` is one of the
+  states about the catalog or the entry, such as `catalog removed`.
+- `error: FOLDER changed since Pantry installed it; use --force to replace it`
+- The errors of [`pantry install`](#pantry-install) for the checks it
+  runs on the new version, such as a missing `SKILL.md`, a missing
+  license, a symlink, or `requires`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Every entry was upgraded, or nothing needed it. |
+| 1 | Nothing was upgraded: a check failed, or you didn't confirm. |
 
 ## `pantry site`
 

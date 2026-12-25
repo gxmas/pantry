@@ -1,7 +1,9 @@
 # Installs
 
 `pantry install` copies a skill into the folder each tool reads, and
-records what it copied. `pantry uninstall` removes only what it recorded.
+records what it copied. `pantry status` compares each install with its
+catalog, `pantry upgrade` installs newer versions, and `pantry uninstall`
+removes only what Pantry recorded.
 [The command-line reference](cli.md#pantry-install) gives the options and
 output. [Design](design.md#where-installs-go) explains the choices.
 
@@ -94,6 +96,67 @@ any copy fails, Pantry deletes those folders and installs nothing. Then
 Pantry moves each folder into place, and records each install as soon as
 its folder is in place.
 
+## Checking for updates
+
+`pantry status` gives each install a state. It reads the install record,
+your catalogs at their recorded commits, and Pantry's caches. It doesn't
+fetch anything.
+
+Pantry first looks for the entry:
+
+- When you no longer follow the catalog, the state is `catalog removed`.
+- When the catalog can't be read, the state is `catalog not fetched` or
+  `catalog has problems`, as for
+  [`pantry list`](cli.md#catalogs-that-list-and-show-skip).
+- When the catalog has no entry with that name, the state is
+  `entry removed`.
+- When the entry is planned, isn't a skill, or no longer lists the
+  install's tool in `works_with`, the state says so.
+
+Otherwise Pantry decides whether the catalog has a newer version:
+
+- **Stored entry.** Pantry lists the files `pantry install` would copy
+  now, with their SHA-256 hashes, and compares them with the record. Any
+  difference is an update. A catalog commit that doesn't touch the
+  entry's folder isn't one.
+- **Referenced entry.** Pantry compares the entry's `source.commit` with
+  the install's `source_commit`. A different commit is an update.
+- **Referenced entry installed before Pantry recorded `source_commit`.**
+  Pantry compares file hashes, as for a stored entry, using the upstream
+  copy in `$XDG_CACHE_HOME/pantry/sources/`. When that copy is gone, the
+  state is `unknown`.
+
+Separately, Pantry compares the folder with the record, the same way
+`pantry uninstall` does. Any changed, added, or deleted file makes the
+install `changed`.
+
+## Upgrading
+
+`pantry upgrade` installs the catalog's current version of an entry over
+an install that has an update. It follows the rules of `pantry install`,
+with these differences:
+
+- Pantry finds the entry from the install record, and installs into the
+  tools the record lists for it, not every tool it finds. Use
+  `pantry install` to add a tool.
+- When the entry no longer lists a tool in `works_with`, Pantry leaves
+  that tool's folder as it is and prints a note.
+- The folder must be an install of the same entry from the same catalog.
+  When its files changed, `--force` replaces it.
+- Pantry runs every check of `pantry install` on the new version, so a
+  new version that adds a `requires`, or loses its `SKILL.md`, isn't
+  installed.
+
+With no `NAME`, Pantry upgrades every install whose state is
+`update available` or `unknown`. It skips installs whose files changed,
+and installs whose catalog or entry can't be installed, with a note for
+each. A named entry with one of those problems is an error, and Pantry
+upgrades nothing.
+
+Pantry upgrades the way it installs: it copies every new version beside
+its folder first, and installs nothing when a copy fails. Then it moves
+each folder into place and updates the record.
+
 ## Uninstalling
 
 `pantry uninstall NAME` looks up `NAME` in the install record, not in
@@ -114,19 +177,23 @@ Pantry writes the whole file each time. Don't edit it.
 ```yaml
 format: 1
 installs:
-  - entry: restate
-    catalog: official
-    catalog_commit: cec90769d138b1fedc12e12530c281c6477fe295
+  - entry: "sharpen"
+    catalog: "official"
+    catalog_commit: 902a16f2841e2264a29270a5add8bfa4c3d52a35
+    source_commit: bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7
     tool: claude-code
-    folder: /home/you/.claude/skills/restate
+    folder: "/home/you/.claude/skills/sharpen"
     files:
-      LICENSE: 3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a
-      SKILL.md: 9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0
+      "LICENSE": bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e
+      "SKILL.md": aac4f8e6a1ffd70e3763314db37d3c2eb0cfea08bc63e98907aca6dae0343031
 ```
 
 - Each install is one entry in one tool's folder.
 - `catalog_commit` is the catalog's recorded commit at install time. A
   `path` catalog has none.
+- `source_commit` is the upstream commit Pantry fetched, for a referenced
+  entry. Stored entries have none. Installs made by Pantry 0.1.0 have
+  none either.
 - `files` maps each file's path inside `folder` to its SHA-256 hash.
 - A folder holds one install. Installing into a folder replaces any
   earlier install of that folder in the record.
