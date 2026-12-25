@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Install build tools
-        run: apk add --no-cache bash build-base curl file git gmp-dev gmp-static libffi-dev ncurses-dev perl tar xz zlib-dev zlib-static
+        run: apk add --no-cache bash build-base curl file git gmp-dev libffi-dev ncurses-dev perl tar xz zlib-dev zlib-static
 
       - uses: actions/checkout@v4
         with:
