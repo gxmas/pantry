@@ -285,24 +285,38 @@ A tag such as `v0.1.0` runs `release.yml`, which must match `version` in
   `pantry --version` in Ubuntu 20.04, Debian, and Alpine. Everyday
   `cabal build` stays an ordinary build. Only the release flags add
   `--enable-executable-static`.
-- **macOS: two binaries.** One builds on `macos-15` (arm64) and one on
-  `macos-15-intel`. They link only libraries that ship with macOS. They
-  aren't signed, because signing needs a paid Apple account.
+- **macOS: two binaries.** One is for Apple silicon (arm64) and one for
+  Intel. They need macOS 15 or later, and link only libraries that ship
+  with macOS. They aren't signed, because signing needs a paid Apple
+  account.
+- **The arm64 binary is built on a Mac.** GitHub never started an arm64
+  macOS machine for this repository: four jobs on `macos-latest` and
+  `macos-15` waited 15 minutes and failed, between 2026-12-24 and
+  2026-12-25. Other public projects got the same machines within
+  seconds, and GitHub's status page showed no incident, so the cause is
+  unknown. `scripts/build-macos-arm64.sh` builds the binary from the tag
+  on a maintainer's Mac, checks it, and uploads it. Anyone can read the
+  CI logs for the other two binaries, but not for this one.
+  `release.yml` keeps its `macos-arm64` job, so the binary comes from CI
+  again when GitHub starts providing the machines.
 - **macOS can't hold up a release.** The release goes out with the Linux
-  binary, and each macOS binary is added when its build finishes. When a
-  macOS machine never starts, run `release.yml` by hand with the tag to
-  rebuild that binary.
+  binary, and each macOS binary is added when it's ready. When the Intel
+  machine never starts, run `release.yml` by hand with the tag to rebuild
+  that binary.
 - **The tap moves last.** The Homebrew formula in `gxmas/homebrew-pantry`
   changes only when all three binaries are in the release, so it never
   points at a missing file. The workflow pushes it with the
-  `HOMEBREW_TAP_TOKEN` secret.
+  `HOMEBREW_TAP_TOKEN` secret. A manual run with `platform` set to
+  `none` only updates the formula, which the arm64 script uses after its
+  upload.
 - **GMP's license.** The binaries include GMP, which is under the LGPL.
   The release notes say so, and point to building from source to use a
   different GMP.
 
-`weekly.yml` builds the same binaries every Monday at 06:00 UTC and
-publishes nothing. A broken static build, or a macOS machine that stopped
-starting, shows up there before the next release.
+`weekly.yml` builds the Linux and Intel macOS binaries every Monday at
+06:00 UTC and publishes nothing. A broken static build, or an Intel
+machine that stopped starting, shows up there before the next release.
+[Release a new version](release.md) gives the steps.
 
 ## Open questions
 

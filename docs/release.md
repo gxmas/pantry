@@ -1,0 +1,107 @@
+# Release a new version
+
+A release publishes three binaries on GitHub and updates the Homebrew
+formula in [gxmas/homebrew-pantry](https://github.com/gxmas/homebrew-pantry).
+GitHub builds the Linux and Intel macOS binaries. You build the arm64
+macOS binary on an Apple silicon Mac, because GitHub hasn't started an
+arm64 macOS machine for this repository.
+[Design](design.md#build-and-release) explains the choices.
+
+You need:
+
+- push access to gxmas/pantry
+- an Apple silicon Mac with GHC 9.10.3, cabal, git, and `gh`, signed in to
+  GitHub
+- the `HOMEBREW_TAP_TOKEN` secret set in gxmas/pantry, with write access
+  to gxmas/homebrew-pantry
+
+## Tag the release
+
+1. Set `version` in `pantry.cabal`, such as `0.2.0`, and update the
+   version shown in [cli.md](cli.md) and the
+   [tutorial](getting-started.md). Commit and push.
+2. Tag the commit and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+   The tag must be `v` followed by the version in `pantry.cabal`, or
+   `release.yml` stops.
+
+`release.yml` publishes the release with the Linux binary within a few
+minutes. The Intel macOS binary follows in about 25 minutes. The arm64
+job waits for a machine and fails after 15 minutes. That failure is
+expected.
+
+## Build and upload the arm64 binary
+
+1. When the release exists, build the arm64 binary from the tag:
+
+   ```sh
+   scripts/build-macos-arm64.sh v0.2.0
+   ```
+
+   The script checks out the tag in a temporary folder, runs the tests,
+   and builds for macOS 15 and later. It stops when the binary isn't
+   arm64, needs a newer macOS, or links a library that doesn't ship with
+   macOS. The first run takes about 10 minutes, because it builds every
+   dependency. When it succeeds, it ends with the libraries and the
+   checksum:
+
+   ```
+   == built
+   macOS 15.0 or later, linked only to:
+     /usr/lib/libSystem.B.dylib
+     /usr/lib/libiconv.2.dylib
+     /usr/lib/libffi.dylib
+     /usr/lib/libcharset.1.dylib
+   5e69a79c3ac01c8b53f0ee6b52df7cdb4f69e9b8c645884a1761d8517bb670c8  pantry-0.1.0-arm64-macos.tar.gz
+   ```
+
+2. Run it again with `--upload`:
+
+   ```sh
+   scripts/build-macos-arm64.sh v0.2.0 --upload
+   ```
+
+   The script builds again, adds the file and its `.sha256` to the
+   release, and runs `release.yml` with `platform` set to `none`. That run
+   updates the Homebrew formula, because all three binaries are now in the
+   release.
+
+## Check the release
+
+1. Open the release on GitHub. It lists three `.tar.gz` files, each with
+   a `.sha256` file.
+2. Check the formula:
+
+   ```sh
+   brew update
+   brew upgrade gxmas/pantry/pantry || brew install gxmas/pantry/pantry
+   pantry --version
+   ```
+
+## When a GitHub build fails
+
+- **The Intel macOS job fails or never starts.** Run `release.yml` by
+  hand, with the tag and `platform` set to `x86_64`:
+
+  ```sh
+  gh workflow run release.yml -f tag=v0.2.0 -f platform=x86_64
+  ```
+
+  The run rebuilds the Intel binary, adds it to the release, and updates
+  the formula when all three binaries are there.
+- **The Linux job fails.** No release exists yet. Fix the problem, delete
+  the tag, and tag again:
+
+  ```sh
+  git push origin :refs/tags/v0.2.0
+  git tag -f v0.2.0 FIXED_COMMIT
+  git push origin v0.2.0
+  ```
+
+- **GitHub starts providing arm64 machines.** The `macos-arm64` job
+  succeeds and adds the arm64 binary itself. Skip the arm64 steps.

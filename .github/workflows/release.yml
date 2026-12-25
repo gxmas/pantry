@@ -3,8 +3,13 @@ name: Release
 # A tag such as v0.1.0 builds every binary and publishes a GitHub release.
 # The release goes out with the Linux binary first. Each macOS binary is
 # added when its build finishes, so a macOS machine that never starts
-# doesn't hold up the release. To rebuild a missing macOS binary for an
-# existing tag, run this workflow by hand.
+# doesn't hold up the release.
+#
+# GitHub hasn't started an arm64 macOS machine for this repository yet, so
+# the macos-arm64 job usually fails. scripts/build-macos-arm64.sh builds
+# that binary on a Mac instead, uploads it, and runs this workflow by hand
+# with platform "none" to update the Homebrew tap. docs/release.md has the
+# steps.
 on:
   push:
     tags: ["v*"]
@@ -14,9 +19,9 @@ on:
         description: The existing tag to rebuild, such as v0.1.0.
         required: true
       platform:
-        description: Which macOS binary to rebuild.
+        description: Which macOS binary to rebuild. "none" only updates the Homebrew tap.
         type: choice
-        options: [both, arm64, x86_64]
+        options: [both, arm64, x86_64, none]
         default: both
 
 permissions:
@@ -63,7 +68,7 @@ jobs:
 
   macos-arm64:
     needs: check
-    if: github.event_name == 'push' || inputs.platform != 'x86_64'
+    if: github.event_name == 'push' || inputs.platform == 'both' || inputs.platform == 'arm64'
     uses: ./.github/workflows/build-macos.yml
     with:
       runner: macos-15
@@ -72,7 +77,7 @@ jobs:
 
   macos-x86_64:
     needs: check
-    if: github.event_name == 'push' || inputs.platform != 'arm64'
+    if: github.event_name == 'push' || inputs.platform == 'both' || inputs.platform == 'x86_64'
     uses: ./.github/workflows/build-macos.yml
     with:
       runner: macos-15-intel
@@ -185,7 +190,7 @@ jobs:
             fi
           done
           if [ -n "$missing" ]; then
-            echo "::warning::not updating the tap; missing:$missing. Rebuild with this workflow's manual run."
+            echo "::warning::not updating the tap; missing:$missing. See docs/release.md."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"

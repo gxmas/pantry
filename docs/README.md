@@ -19,6 +19,8 @@ why Pantry works the way it does.
   a directory, update them, find entries, and stop following them.
 - [Install skills](install-skills.md): install into one tool or both,
   replace a folder, and remove skills, including ones you changed.
+- [Release a new version](release.md): for maintainers. Tag a release,
+  build the arm64 macOS binary on a Mac, and update the Homebrew tap.
 
 ## Reference
 
@@ -36,8 +38,8 @@ why Pantry works the way it does.
 
 - [Design](design.md): why entries are stored, referenced, or planned,
   how licenses travel, why the checks work the way they do, how Pantry
-  fetches catalogs and edits your files, where installs go, and why the
-  browse page is one static file.
+  fetches catalogs and edits your files, where installs go, why the
+  browse page is one static file, and how releases are built.
 
 ## Keeping these docs current
 

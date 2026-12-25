@@ -84,9 +84,8 @@ cabal test
 cabal run pantry -- --help
 ```
 
-To release, set `version` in `pantry.cabal`, then push the tag `vVERSION`,
-such as `v0.1.0`. [Design](docs/design.md#build-and-release) says what the
-release workflow does.
+[Release a new version](docs/release.md) gives the steps for a release,
+including the arm64 macOS binary, which you build on a Mac.
 
 A change that adds or changes behavior updates the docs in the same
 commit. [docs/README.md](docs/README.md#keeping-these-docs-current) lists
