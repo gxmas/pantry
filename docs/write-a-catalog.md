@@ -125,7 +125,17 @@ and on every pull request. The first run takes about three minutes.
    the catalog has problems. It reads the directory in place, so each
    edit shows up right away.
 
-2. After you publish the catalog, follow the published copy instead:
+2. See your entries the way users will:
+
+   ```sh
+   pantry list --catalog my-team
+   pantry show my-team/restate
+   ```
+
+   `pantry list` prints each `description` on one line, uncut, so keep
+   descriptions short.
+
+3. After you publish the catalog, follow the published copy instead:
 
    ```sh
    pantry catalog remove my-team

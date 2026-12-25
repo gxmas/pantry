@@ -22,7 +22,7 @@ It can't install anything yet. See the [roadmap](#roadmap).
 ## Documentation
 
 - [Getting started](docs/getting-started.md): build Pantry, write a
-  catalog, and follow it.
+  catalog, follow it, and browse its entries.
 - [Write a catalog](docs/write-a-catalog.md)
 - [Manage your catalogs](docs/manage-catalogs.md)
 - [Command-line reference](docs/cli.md)

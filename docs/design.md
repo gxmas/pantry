@@ -138,11 +138,11 @@ it. If the text doesn't read back as the expected catalogs, Pantry
 rewrites the whole file instead. You lose your comments in that case,
 but the file still works.
 
-## Fetching catalogs
+## Fetching and reading catalogs
 
-Only `pantry catalog add` and `pantry catalog update` go online.
-Everything else reads the recorded commit, so it works offline and gives
-the same answer until the next update. `apt` works the same way:
+Only `pantry catalog add` and `pantry catalog update` go online. Every
+other command reads what is already on disk, so it works offline and
+gives the same answer until the next update. `apt` works the same way:
 `apt update` fetches, and `apt install` uses what was fetched.
 
 - **A bad push doesn't reach you.** An update checks the new commit
@@ -189,8 +189,10 @@ a folder the tool never reads.
 ## Trust
 
 Adding a catalog means trusting its authors. Skills are instructions the
-model follows, and hooks run code on your machine. Before installing,
-Pantry will show what will run and which catalog commit it came from.
+model follows, and hooks run code on your machine. `pantry show` already
+prints where an entry comes from: the catalog and its commit, and the
+upstream repository and commit. Before installing, Pantry will show what
+will run and where it came from in the same way.
 
 `pantry validate` already guards the paths install will copy from. A
 stored entry's `path` must stay inside the catalog, as text and after

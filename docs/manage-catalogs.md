@@ -1,9 +1,9 @@
 # Manage your catalogs
 
 This guide shows how to follow a catalog, keep it up to date, find
-entries in it, and stop following it. For every option and message, see the
-[command-line reference](cli.md). For the files these commands change,
-see [Subscriptions](subscriptions.md).
+entries in it, and stop following it. For every option and message, see
+the [command-line reference](cli.md). For the files these commands
+change, see [Subscriptions](subscriptions.md).
 
 To add or update a catalog from a URL, you need `git` installed. It uses
 your usual git setup, so private repositories work the same way they do
@@ -67,7 +67,7 @@ pantry catalog add ~/code/my-catalog
    pantry list --tool codex --ready
    ```
 
-   You can also narrow by `--catalog`, `--type`, and `--category`.
+   To narrow further, add `--catalog`, `--type`, or `--category`.
 
 2. Show one entry in full:
 
@@ -75,11 +75,13 @@ pantry catalog add ~/code/my-catalog
    pantry show official/restate
    ```
 
-   A bare name such as `pantry show restate` works when only one catalog
-   has an entry by that name.
+   If only one catalog has an entry by that name, the bare name works:
+   `pantry show restate`.
 
-If `pantry list` prints a note that a catalog isn't fetched or its
-fetched copy is missing, run `pantry catalog update`.
+If `pantry list` notes that a catalog isn't fetched yet or that its
+fetched copy is missing, run `pantry catalog update`. If it reports that
+a catalog in a directory has problems, fix them in that directory. The
+problems use the same form as `pantry validate`.
 
 ## Stop following a catalog
 

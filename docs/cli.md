@@ -64,8 +64,8 @@ FILE: error: MESSAGE
 - `LINE` and `COLUMN` start at 1. `COLUMN` counts characters, not bytes.
 - The second form is for a problem with no position in the file, such as
   a missing `catalog.yaml`.
-- Every problem is reported in one run. When `format` holds a value other
-  than `1`, that is the only problem reported.
+- Pantry reports every problem in one run. When `format` holds a value
+  other than `1`, Pantry reports only that problem.
 
 ### Exit codes
 
@@ -211,35 +211,16 @@ are the first 7 characters of a commit.
 | 0 | Every catalog was updated, up to date, or local. |
 | 1 | At least one catalog was kept back or failed, or a name was unknown. |
 
-## How `list` and `show` read your catalogs
-
-`pantry list` and `pantry show` read every catalog in the
-[subscriptions file](subscriptions.md), and never use the network:
-
-- For a catalog with a `url`, Pantry reads the cache folder at the commit
-  recorded in the state file.
-- For a catalog with a `path`, Pantry reads the directory as it is now,
-  after the same checks as `pantry validate`.
-
-Pantry skips a catalog it can't read, prints why on standard error, and
-reads the rest:
-
-| Message | Meaning | Exit code |
-|---|---|---|
-| `note: NAME isn't fetched yet; run pantry catalog update` | No commit is recorded for the catalog. | 0 |
-| `note: NAME's fetched copy is missing; run pantry catalog update` | A commit is recorded, but the cache folder is missing or isn't at that commit. | 0 |
-| `error: NAME has problems:` | A `path` catalog fails the checks. The problems follow, one per line, in the same form as `pantry validate`. | 1 |
-
-When the subscriptions file has problems, Pantry prints them and exits
-with 1.
-
 ## `pantry list`
 
 ```
 pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready]
 ```
 
-Lists the entries in your catalogs, planned entries included.
+Lists the entries in your catalogs, planned entries included. Pantry
+skips a catalog it can't read, as
+[Catalogs that `list` and `show` skip](#catalogs-that-list-and-show-skip)
+describes.
 
 | Option | Keeps entries that |
 |---|---|
@@ -356,8 +337,10 @@ error and exits with 1:
 - `error: no catalog named "CATALOG"; see pantry catalog list`, when
   `NAME` is `CATALOG/ENTRY`.
 
-Pantry looks only in the catalogs it could read. It prints the notes and
-problems for the others first.
+Pantry looks only in the catalogs it could read. It first prints why it
+skipped the others, as
+[Catalogs that `list` and `show` skip](#catalogs-that-list-and-show-skip)
+describes.
 
 ### Exit codes
 
@@ -366,14 +349,36 @@ problems for the others first.
 | 0 | The entry was shown. |
 | 1 | The entry wasn't found or was ambiguous, or the subscriptions file has problems. |
 
+## Catalogs that `list` and `show` skip
+
+`pantry list` and `pantry show` read every catalog in the
+[subscriptions file](subscriptions.md). Neither uses the network:
+
+- For a catalog with a `url`, Pantry reads the cache folder at the commit
+  recorded in the state file.
+- For a catalog with a `path`, Pantry reads the directory as it is now,
+  after the same checks as `pantry validate`.
+
+Pantry skips a catalog it can't read, prints why on standard error, and
+reads the rest:
+
+| Message | Meaning | Exit code |
+|---|---|---|
+| `note: NAME isn't fetched yet; run pantry catalog update` | No commit is recorded for the catalog. | 0 |
+| `note: NAME's fetched copy is missing; run pantry catalog update` | A commit is recorded, but the cache folder is missing or isn't at that commit. | 0 |
+| `error: NAME has problems:` | A `path` catalog fails the checks. The problems follow, one per line, in the same form as `pantry validate`. | 1 |
+
+When the subscriptions file has problems, Pantry prints them and exits
+with 1.
+
 ## Files
 
-| Path | Used by | Access |
-|---|---|---|
-| `DIR/catalog.yaml` | `validate` | read |
-| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | `catalog` commands, `list`, and `show` | read. Created on first run. Written by `catalog add` and `remove`. |
-| `$XDG_STATE_HOME/pantry/catalogs.yaml` | `catalog` commands, `list`, and `show` | read by `catalog list`, `list`, and `show`. Written by `catalog add`, `remove`, and `update`. |
-| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | `catalog add`, `remove`, and `update`, `list`, and `show` | a git clone of each catalog with a `url`. Written by `catalog add` and `update`, deleted by `catalog remove`, read by `list` and `show`. |
+| Path | Holds | Read by | Changed by |
+|---|---|---|---|
+| `DIR/catalog.yaml` | a catalog | `validate` | nothing |
+| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
+| `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
+| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list` and `show` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
 
 When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
 Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.

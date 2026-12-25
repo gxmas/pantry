@@ -1,4 +1,4 @@
-# Getting started: write a catalog and follow it
+# Getting started: write, follow, and browse a catalog
 
 In this tutorial you build Pantry from source, write a catalog with one
 skill in it, and let `pantry validate` find a mistake in it. Then you
@@ -151,7 +151,7 @@ default catalog.
    official: updated to cec9076
    ```
 
-   You likely see a newer commit.
+   You likely see a newer commit than the `cec9076` in this tutorial.
 
 3. Follow the catalog you wrote:
 
@@ -179,7 +179,9 @@ default catalog.
    official  https://github.com/gxmas/pantry-catalog (main) at cec9076
    ```
 
-5. List the entries in all your catalogs:
+## Browse the entries
+
+1. List the entries in all your catalogs:
 
    ```sh
    pantry list
@@ -196,7 +198,7 @@ default catalog.
    official/unslop   skill  ready   claude-code,codex  Removes AI-sounding patterns from writing.
    ```
 
-6. Show your entry in full:
+2. Show your entry in full:
 
    ```sh
    pantry show sharpen
@@ -208,13 +210,14 @@ default catalog.
    error: "sharpen" is in more than one catalog; name one of: mine/sharpen, official/sharpen
    ```
 
-7. Name the catalog too:
+3. Name the catalog too:
 
    ```sh
    pantry show mine/sharpen
    ```
 
-   You see every field of the entry, and where install will get it from:
+   You see every field of the entry. `install from` says where a future
+   `pantry install` will get it: upstream, at the pinned commit.
 
    ```
    mine/sharpen
@@ -231,19 +234,21 @@ default catalog.
      license:         MIT
    ```
 
-8. Stop following your catalog:
+## Clean up
 
-   ```sh
-   pantry catalog remove mine
-   ```
+Stop following your catalog:
 
-   You see `removed mine`. The `my-catalog` directory stays on disk.
+```sh
+pantry catalog remove mine
+```
+
+You see `removed mine`. The `my-catalog` directory stays on disk.
 
 ## Next steps
 
 - [Write a catalog](write-a-catalog.md) covers stored entries, licenses,
   and running `pantry validate` in CI.
 - [Manage your catalogs](manage-catalogs.md) covers adding catalogs from
-  git, following a branch, and updates.
+  git, following a branch, updates, and finding entries.
 - [Design](design.md) explains why entries are stored, referenced, or
   planned.
