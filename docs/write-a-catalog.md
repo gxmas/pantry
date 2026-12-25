@@ -106,12 +106,16 @@ catalog but can't be installed.
 
 ## Check the catalog on every push
 
-Until Pantry publishes release binaries, CI builds it from source. Copy
-the workflow from the default catalog,
+Copy the workflow from the default catalog,
 [`.github/workflows/validate.yml`](https://github.com/gxmas/pantry-catalog/blob/main/.github/workflows/validate.yml),
-into the same path in your repository. It builds Pantry from
-`gxmas/pantry` `main` and runs `pantry validate .` on every push to `main`
-and on every pull request. The first run takes about three minutes.
+into the same path in your repository. On every push to `main` and on
+every pull request, it downloads the Linux binary of the latest Pantry
+release, checks its checksum, and runs `pantry validate .`.
+
+The workflow uses the latest release because that's what people who
+follow your catalog install. When a new release adds a check that your
+catalog fails, CI fails on the next push. Fix the catalog before you
+push to the branch your users follow.
 
 ## Try your catalog before you publish it
 
@@ -167,7 +171,7 @@ commands to follow the catalog and install each entry.
 3. Add `_site/` to `.gitignore`.
 
 To publish the page on every push to `main`, copy the "Build the browse
-page" step and the `deploy` job from the default catalog's
+page" and upload steps, and the `deploy` job, from the default catalog's
 [workflow](https://github.com/gxmas/pantry-catalog/blob/main/.github/workflows/validate.yml).
 Then, in your repository's **Settings**, under **Pages**, set
 **Source** to **GitHub Actions**.
