@@ -14,7 +14,7 @@ name: official
 categories:
   explanation: Help you understand code, decisions, goals, or ideas.
 components:
-  - name: teach
+  - name: restate
     ...
 ```
 
@@ -23,17 +23,18 @@ components:
   it. When `format` is missing, Pantry reports that and checks the rest as
   format 1.
 - `name`: optional. The short name the catalog suggests for itself, used
-  in `catalog/name` and as its key in the user's subscriptions. Lowercase
-  letters, digits, and hyphens, starting with a letter or digit.
-  `pantry catalog add` uses the first of:
-  the name the user passes, this field, the last part of the catalog's
-  URL or path. If that name is already taken by another subscription,
-  Pantry asks for a different one.
+  in `catalog/name` and as its key in the user's
+  [subscriptions file](subscriptions.md). Lowercase letters, digits, and
+  hyphens, starting with a letter or a digit. `pantry catalog add` uses
+  the first of these that exists: the name the user passes, this field,
+  and the last part of the catalog's URL or directory. When another
+  catalog the user follows has that name, Pantry asks for a different
+  one.
 - `categories`: every category this catalog uses, each with a one-line
   meaning. Each catalog defines its own. May be empty.
 - `components`: the entries. May be empty.
 
-`format`, `categories` and `components` are required. Unknown fields are
+`format`, `categories`, and `components` are required. Unknown fields are
 errors at every level, so a typo like `cateogry:` is caught instead of
 ignored.
 
@@ -43,7 +44,8 @@ Listed in the order a reader decides with them. Fields not marked
 optional are required for every entry, whatever its `type`.
 
 - `name`: what you install it as. Unique within the catalog. Lowercase
-  letters, digits, and hyphens, starting with a letter or digit, so it is safe to use as a folder name.
+  letters, digits, and hyphens, starting with a letter or a digit, so the
+  name is safe to use as a folder name.
 - `type`: `skill` | `agent` | `hook` | `script` | `library` | `cli`
   - `cli`: a program you install on your PATH and run by name.
   - `script`: a file that runs inside a project or component and isn't
@@ -51,7 +53,7 @@ optional are required for every entry, whatever its `type`.
 - `category`: one key from `categories`.
 - `tags`: optional. Extra labels for themes that cut across categories.
 - `path`: optional. Directory holding the files, relative to the
-  catalog's root, e.g. `components/teach`. Install copies from here. It
+  catalog's root, such as `components/restate`. Install copies from here. It
   must stay inside the catalog: no absolute paths, and no `..` that
   climbs above the catalog's root. It must hold a `LICENSE` file.
   Together with `source.commit`, it sets how an entry installs:
@@ -66,7 +68,7 @@ optional are required for every entry, whatever its `type`.
   `codex`, `cursor`. For planned entries, the tools upstream runs in.
   Stored and referenced entries must name at least one tool. Planned
   entries may leave the list empty.
-- `invocation`: `manual` (you start it, e.g. `/sharpen`) | `auto` (the
+- `invocation`: `manual` (you start it, such as with `/sharpen`) | `auto` (the
   model starts it when the request matches).
 - `description`: what you get, in one line.
 - `use_when`: optional. Requests or situations it's meant for.
@@ -79,12 +81,12 @@ optional are required for every entry, whatever its `type`.
 - `source`: optional. Omit for entries written in the catalog itself,
   which use the catalog's license.
   - `license`: the license the upstream item is under, as an
-    [SPDX license expression](https://spdx.org/licenses/), e.g. `MIT` or
+    [SPDX license expression](https://spdx.org/licenses/), such as `MIT` or
     `MIT OR Apache-2.0`. Identifiers must be on the SPDX license list, or
     use `LicenseRef-`. Pantry bundles a copy of the list, refreshed with
     `scripts/gen-spdx.sh`.
   - `repo`: full URL of the upstream repo, including its scheme and
-    host, e.g. `https://github.com/cursor/plugins`.
+    host, such as `https://github.com/cursor/plugins`.
   - `path`: upstream directory, relative to that repo's root.
   - `commit`: optional. A full 40-character lowercase commit hash. For
     stored entries, the upstream commit the copy started from. For

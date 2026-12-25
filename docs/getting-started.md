@@ -1,8 +1,9 @@
-# Getting started: write and check your first catalog
+# Getting started: write a catalog and follow it
 
 In this tutorial you build Pantry from source, write a catalog with one
-skill in it, and let `pantry validate` find a mistake in it. It takes
-about ten minutes, most of it the first build.
+skill in it, and let `pantry validate` find a mistake in it. Then you
+fetch the default catalog and follow your own. It takes about ten
+minutes, most of it the first build.
 
 You need GHC 9.10.3, cabal 3.14 or later, and git. `ghcup` installs the
 first two.
@@ -119,7 +120,10 @@ A catalog is a directory with a `catalog.yaml` in it.
 3. Change `MTI` to `MIT` and check once more. You see
    `my-catalog/catalog.yaml: valid`.
 
-## See the catalogs you follow
+## Follow catalogs
+
+Pantry keeps a list of the catalogs you follow. It starts with one, the
+default catalog.
 
 1. List your catalogs:
 
@@ -128,32 +132,66 @@ A catalog is a directory with a `catalog.yaml` in it.
    ```
 
    On the first run, Pantry creates `~/.config/pantry/catalogs.yaml` with
-   the default catalog in it, and lists it:
+   the default catalog in it. You see:
 
    ```
    official  https://github.com/gxmas/pantry-catalog (main) not fetched
    ```
 
-1. Fetch the catalogs:
+2. Fetch the default catalog:
 
    ```sh
    pantry catalog update
    ```
 
-   Pantry clones the default catalog, checks it, and prints the commit it
+   Pantry clones the catalog with git, checks it, and prints the commit it
    fetched:
 
    ```
    official: updated to cec9076
    ```
 
-   The commit you see is likely newer. Run `pantry catalog list` again,
-   and the line ends with `at` and the same commit.
+   You likely see a newer commit.
+
+3. Follow the catalog you wrote:
+
+   ```sh
+   pantry catalog add my-catalog
+   ```
+
+   Pantry checks the catalog and names it `mine`, from the `name` in its
+   `catalog.yaml`. You see the full path of your directory:
+
+   ```
+   added mine: /home/you/my-catalog
+   ```
+
+4. List your catalogs again:
+
+   ```sh
+   pantry catalog list
+   ```
+
+   You see both. The default catalog now shows the commit Pantry fetched:
+
+   ```
+   mine      /home/you/my-catalog
+   official  https://github.com/gxmas/pantry-catalog (main) at cec9076
+   ```
+
+5. Stop following your catalog:
+
+   ```sh
+   pantry catalog remove mine
+   ```
+
+   You see `removed mine`. The `my-catalog` directory stays on disk.
 
 ## Next steps
 
 - [Write a catalog](write-a-catalog.md) covers stored entries, licenses,
   and running `pantry validate` in CI.
-- [Catalog format](catalog-format.md) lists every field and rule.
+- [Manage your catalogs](manage-catalogs.md) covers adding catalogs from
+  git, following a branch, and updates.
 - [Design](design.md) explains why entries are stored, referenced, or
   planned.

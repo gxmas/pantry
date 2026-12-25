@@ -115,18 +115,24 @@ and on every pull request. The first run takes about three minutes.
 
 ## Try your catalog before you publish it
 
-To follow a catalog from a directory on your machine, add it to
-`~/.config/pantry/catalogs.yaml` with `path`:
+1. Follow the catalog from its directory:
 
-```yaml
-format: 1
-catalogs:
-  official:
-    url: https://github.com/gxmas/pantry-catalog
-    ref: main
-  my-team:
-    path: ~/code/my-team-catalog
-```
+   ```sh
+   pantry catalog add ~/code/my-team-catalog
+   ```
 
-Pantry reads a `path` catalog in place, so every edit shows up right away.
-Run `pantry catalog list` to confirm it's there.
+   Pantry runs the same checks as `pantry validate`, and adds nothing if
+   the catalog has problems. It reads the directory in place, so each
+   edit shows up right away.
+
+2. After you publish the catalog, follow the published copy instead:
+
+   ```sh
+   pantry catalog remove my-team
+   pantry catalog add https://github.com/my-org/my-team-catalog
+   ```
+
+Users who follow your catalog get a new commit when they run
+`pantry catalog update`. If the new commit fails the checks, they keep
+the previous one, so check the catalog in CI before you push to the
+branch they follow.

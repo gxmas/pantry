@@ -7,12 +7,14 @@ why Pantry works the way it does.
 ## Tutorial
 
 - [Getting started](getting-started.md): build Pantry, write a catalog,
-  and let `pantry validate` find a mistake in it.
+  let `pantry validate` find a mistake in it, and follow the catalog.
 
 ## How-to guides
 
 - [Write a catalog](write-a-catalog.md): add stored, referenced, and
   planned entries, and check the catalog on every push.
+- [Manage your catalogs](manage-catalogs.md): follow catalogs from git or
+  a directory, update them, and stop following them.
 
 ## Reference
 
@@ -20,13 +22,15 @@ why Pantry works the way it does.
   exit codes.
 - [Catalog format](catalog-format.md): every field and rule in
   `catalog.yaml`.
-- [Subscriptions file](subscriptions.md): the file that lists the
-  catalogs you follow.
+- [Subscriptions](subscriptions.md): the file that lists the catalogs you
+  follow, the state file, the cache, and how the `catalog` commands
+  change them.
 
 ## Explanation
 
 - [Design](design.md): why entries are stored, referenced, or planned,
-  how licenses travel, and why the checks work the way they do.
+  how licenses travel, why the checks work the way they do, and how
+  Pantry fetches catalogs and edits your files.
 
 ## Keeping these docs current
 
@@ -36,6 +40,8 @@ commit:
 - a new command or option goes in [cli.md](cli.md)
 - a new catalog field or rule goes in [catalog-format.md](catalog-format.md)
 - a new decision or tradeoff goes in [design.md](design.md)
+- a change to a Pantry file, such as the subscriptions file or the state
+  file, goes in [subscriptions.md](subscriptions.md)
 - a change to what a user types or sees updates the tutorial and guides
   that show it
 

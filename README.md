@@ -10,20 +10,22 @@ can add others, remove them, or write your own.
 
 Pantry is early. Today it can:
 
-- check a catalog with `pantry validate`, reporting every problem with its
-  line and column
-- show the catalogs you follow with `pantry catalog list`
+- check a catalog with `pantry validate`, which reports every problem
+  with its line and column
+- follow catalogs from git or from a directory with `pantry catalog add`,
+  `list`, `remove`, and `update`
 
 It can't install anything yet. See the [roadmap](#roadmap).
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): build Pantry and check your
-  first catalog.
+- [Getting started](docs/getting-started.md): build Pantry, write a
+  catalog, and follow it.
 - [Write a catalog](docs/write-a-catalog.md)
+- [Manage your catalogs](docs/manage-catalogs.md)
 - [Command-line reference](docs/cli.md)
 - [Catalog format](docs/catalog-format.md)
-- [Subscriptions file](docs/subscriptions.md)
+- [Subscriptions](docs/subscriptions.md)
 - [Design](docs/design.md): why Pantry works the way it does.
 
 ## Roadmap
@@ -45,7 +47,9 @@ release will publish binaries for macOS and Linux and a Homebrew tap.
 
 ## Development
 
-You need GHC 9.10.3 and cabal 3.14 or later, for example through `ghcup`.
+You need GHC 9.10.3, cabal 3.14 or later, and git. `ghcup` installs GHC
+and cabal. The tests create git repositories in temporary folders, so
+they need git too.
 
 ```sh
 cabal build
