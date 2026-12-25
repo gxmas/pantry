@@ -14,6 +14,7 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
 | [`pantry install`](#pantry-install) | Installs skills into Claude Code and Codex. |
 | [`pantry uninstall`](#pantry-uninstall) | Removes installed skills. |
+| [`pantry site`](#pantry-site) | Builds a browse page for a catalog. |
 
 `validate` prints problems on standard output. The other commands print
 errors, warnings, problems, and notes on standard error.
@@ -469,6 +470,78 @@ the record and prints the usual line.
 | 0 | Every entry was removed. |
 | 1 | Nothing was removed. |
 
+## `pantry site`
+
+```
+pantry site [DIR] [--out OUT] [--repo-url URL] [--ref REF]
+```
+
+Builds one HTML page that lists every entry of the catalog in `DIR`, for
+a catalog's maintainers to publish.
+
+| Argument or option | Default | Meaning |
+|---|---|---|
+| `DIR` | `.` | The catalog directory, which holds `catalog.yaml`. |
+| `--out OUT` | `_site` | The folder to write `index.html` into. |
+| `--repo-url URL` | none | The catalog's git URL, such as `https://github.com/gxmas/pantry-catalog`. |
+| `--ref REF` | `main` | The branch or tag that links to the catalog's files point at. |
+
+Pantry first runs the checks of `pantry validate`. When the catalog has
+problems, Pantry prints them the same way, writes nothing, and exits
+with 1.
+
+Otherwise Pantry writes `OUT/index.html`, creating `OUT` when it's
+missing, and prints `wrote OUT/index.html` on standard output. It writes
+the file through a temporary file beside it, and leaves the other files
+in `OUT` alone. It doesn't use the network.
+
+### The page
+
+The page shows, in this order:
+
+1. The catalog's name and its number of entries. The name is the
+   catalog's `name`, or the name of `DIR` when the catalog sets none.
+2. With `--repo-url`, the command to follow the catalog:
+   `pantry catalog add URL`.
+3. Filters by type, tool, category, and status, and a text search. They
+   need JavaScript. Without it, Pantry hides them, and the page lists
+   every entry.
+4. One section per category that has entries, in the order of
+   `categories`, with the category's meaning. Inside it, the entries,
+   sorted by name.
+
+Each entry shows:
+
+- its name, which is also the anchor `#ENTRY`, so `index.html#restate`
+  links to it
+- its type, status (`ready`, `needs-work`, or `planned`), tools, and
+  invocation
+- its `description`, `use_when`, `tags`, and `caveats`
+- `requires`, each a link to that entry's anchor
+- `includes`, as `TYPE NAME`
+- where it comes from:
+  - stored, with `--repo-url`: a link to `URL/tree/REF/PATH`
+  - stored, without `--repo-url`: `PATH in this catalog`
+  - with a `source`: a link to `REPO/tree/COMMIT/PATH`, shown as
+    `REPO PATH at COMMIT`, with the first 7 characters of the commit
+- `source.license`, `source.name`, and `source.note`, when set
+- the command to install it, `pantry install CATALOG/ENTRY`, except for a
+  planned entry, which shows `planned: not installable yet` instead
+
+Links to files use GitHub's form, `/tree/REF/PATH`.
+
+The page is one self-contained file: its CSS and JavaScript are inside
+it, and it loads nothing from the network. Pantry escapes every value
+from the catalog. The same catalog and options always give the same
+file, byte for byte. The footer names the Pantry version that built it.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The page was written. |
+| 1 | The catalog has problems, or the page couldn't be written. |
+
 ## Catalogs that `list` and `show` skip
 
 `pantry list` and `pantry show` read every catalog in the
@@ -495,7 +568,8 @@ with 1.
 
 | Path | Holds | Read by | Changed by |
 |---|---|---|---|
-| `DIR/catalog.yaml` | a catalog | `validate` | nothing |
+| `DIR/catalog.yaml` | a catalog | `validate` and `site` | nothing |
+| `OUT/index.html` | a catalog's browse page | nothing | `site` |
 | `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
 | `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |

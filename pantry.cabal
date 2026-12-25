@@ -50,6 +50,7 @@ library
     Pantry.Entries
     Pantry.Git
     Pantry.Install
+    Pantry.Site
     Pantry.Skill
     Pantry.Spdx
     Pantry.Subscriptions
@@ -68,6 +69,7 @@ library
     , directory             ^>=1.3
     , filepath              ^>=1.5
     , HsYAML                ^>=0.2
+    , lucid2                ^>=0.0.20260427
     , optparse-applicative  ^>=0.19
     , process               ^>=1.6
     , text                  ^>=2.1

@@ -234,6 +234,26 @@ symlinks are resolved, and no symlink inside it may lead outside.
 `pantry catalog add` and `pantry catalog update` run the same checks, so
 Pantry never records a commit that fails them.
 
+## The browse page
+
+`pantry site` is for maintainers: it turns `catalog.yaml` into a page
+people can read before they follow the catalog.
+
+- **One file.** The page and its CSS and JavaScript are one
+  `index.html`. Any static host serves it, and it opens from disk. A
+  catalog holds a few dozen entries, so one page stays small, and the
+  browser's find works across all of them.
+- **Readable without JavaScript.** The filters make a long catalog
+  easier to scan, but every entry is on the page without them.
+- **Byte-for-byte output.** No dates and no random IDs, so a rebuild of
+  the same catalog changes nothing, and a site deploy only happens when
+  the catalog changed.
+- **Built only from a valid catalog.** A page built from a broken
+  catalog would show entries that `pantry install` refuses.
+- **Escaped by default.** Catalogs come from other people. The page is
+  built with `lucid2`, which escapes every value unless the code says
+  otherwise, so a description holding HTML shows as text.
+
 ## Build and CI
 
 CI builds and tests on every push and pull request, on Ubuntu only. GitHub

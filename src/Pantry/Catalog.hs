@@ -6,6 +6,7 @@
 module Pantry.Catalog
   ( -- * Catalog
     Catalog (..)
+  , Category (..)
   , Component (..)
   , ComponentType (..)
   , Tool (..)
@@ -43,8 +44,15 @@ import Pantry.Yaml
 
 data Catalog = Catalog
   { catalogName :: Maybe (Located Text)
-  , catalogCategories :: [Located Text]
+  , catalogCategories :: [Category]
   , catalogComponents :: [Component]
+  }
+  deriving stock (Eq, Show)
+
+-- | A category and its one-line meaning, in the order of @categories@.
+data Category = Category
+  { categoryName :: Located Text
+  , categoryMeaning :: Text
   }
   deriving stock (Eq, Show)
 
@@ -183,7 +191,7 @@ catalog root =
     withFormat fs $
       Catalog
         <$> optional "name" (located safeName) fs
-        <*> required "categories" categories fs
+        <*> required "categories" categoryList fs
         <*> required "components" (list (const component)) fs
 
 categories :: Text -> Node -> Decode [Located Text]
@@ -195,6 +203,15 @@ categories key = \case
   node -> problem (nodePos node) (quoted key <> " must be a mapping")
   where
     category (k, v) = located text "category" k <* text "category description" v
+
+-- | The categories with their meanings.
+categoryList :: Text -> Node -> Decode [Category]
+categoryList key = \case
+  Y.Mapping _ _ m ->
+    let entries = sortOn (nodePos . fst) (Map.toList m)
+     in traverse (\(k, v) -> Category <$> located text "category" k <*> text "category description" v) entries
+          <* sequenceA_ (repeatedKeys [(t, nodePos k) | (k, _) <- entries, Just t <- [scalarText k]])
+  node -> problem (nodePos node) (quoted key <> " must be a mapping")
 
 -- Components ----------------------------------------------------------
 
