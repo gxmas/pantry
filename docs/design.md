@@ -28,6 +28,8 @@ Users follow any number of catalogs. Two catalogs can use the same entry
 name, so a name may be written `catalog/name`. A bare name works when only
 one catalog has it. When two do, Pantry asks rather than picking one by
 priority, because a silent pick installs something the user didn't choose.
+For the same reason, `pantry list` always shows `catalog/name`, so you
+never have to guess which catalog a line came from.
 
 ## How an entry installs
 
@@ -155,6 +157,13 @@ the same answer until the next update. `apt` works the same way:
   uses the user's, so a private catalog works wherever `git clone`
   works. Pantry sets `GIT_TERMINAL_PROMPT=0`, so a repository that needs
   a password fails with git's message instead of waiting for input.
+- **Reading never fetches.** `pantry list` and `pantry show` read only
+  the cache and `path` directories. When a fetched copy is missing, they
+  skip that catalog and point at `pantry catalog update`, instead of
+  fetching it behind your back.
+- **A `path` catalog is checked on every read.** Nobody checked it at
+  fetch time, and it can change between two commands. A catalog from a
+  URL was checked when Pantry recorded its commit.
 - **Shallow clones.** Pantry reads only the latest commit of a catalog,
   so it clones and fetches with `--depth 1`.
 - **`file://` URLs.** A repository on the same machine is a real git

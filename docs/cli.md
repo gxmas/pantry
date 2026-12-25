@@ -10,9 +10,11 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry catalog add`](#pantry-catalog-add) | Checks a catalog and follows it. |
 | [`pantry catalog remove`](#pantry-catalog-remove) | Stops following a catalog. |
 | [`pantry catalog update`](#pantry-catalog-update) | Fetches the latest commit of your catalogs. |
+| [`pantry list`](#pantry-list) | Lists the entries in your catalogs. |
+| [`pantry show`](#pantry-show) | Shows one entry in full. |
 
-`validate` prints problems on standard output. The `catalog` commands
-print errors and problems on standard error.
+`validate` prints problems on standard output. The other commands print
+errors, problems, and notes on standard error.
 
 ## `pantry`
 
@@ -209,14 +211,159 @@ are the first 7 characters of a commit.
 | 0 | Every catalog was updated, up to date, or local. |
 | 1 | At least one catalog was kept back or failed, or a name was unknown. |
 
+## How `list` and `show` read your catalogs
+
+`pantry list` and `pantry show` read every catalog in the
+[subscriptions file](subscriptions.md), and never use the network:
+
+- For a catalog with a `url`, Pantry reads the cache folder at the commit
+  recorded in the state file.
+- For a catalog with a `path`, Pantry reads the directory as it is now,
+  after the same checks as `pantry validate`.
+
+Pantry skips a catalog it can't read, prints why on standard error, and
+reads the rest:
+
+| Message | Meaning | Exit code |
+|---|---|---|
+| `note: NAME isn't fetched yet; run pantry catalog update` | No commit is recorded for the catalog. | 0 |
+| `note: NAME's fetched copy is missing; run pantry catalog update` | A commit is recorded, but the cache folder is missing or isn't at that commit. | 0 |
+| `error: NAME has problems:` | A `path` catalog fails the checks. The problems follow, one per line, in the same form as `pantry validate`. | 1 |
+
+When the subscriptions file has problems, Pantry prints them and exits
+with 1.
+
+## `pantry list`
+
+```
+pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready]
+```
+
+Lists the entries in your catalogs, planned entries included.
+
+| Option | Keeps entries that |
+|---|---|
+| `--catalog NAME` | are in catalog `NAME`. |
+| `--type TYPE` | have this `type`: `skill`, `agent`, `hook`, `script`, `library`, or `cli`. |
+| `--tool TOOL` | list this tool in `works_with`: `claude-code`, `codex`, or `cursor`. |
+| `--category NAME` | have this `category`. |
+| `--ready` | have status `ready`. |
+
+An entry must match every option given. When `--catalog` names a catalog
+you don't follow, Pantry prints
+`error: no catalog named "NAME"; see pantry catalog list` and exits with
+1.
+
+### Output
+
+A header line, then one line per entry on standard output, sorted by
+catalog name and then by entry name. Each column is padded to its
+longest value. When no entry matches, Pantry prints nothing on standard
+output.
+
+```
+NAME              TYPE   STATUS  TOOLS              DESCRIPTION
+official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why.
+```
+
+- `NAME` is `CATALOG/ENTRY`.
+- `STATUS` is `ready`, `needs-work`, or `planned`.
+- `TOOLS` is the `works_with` list joined by commas, or `-` when it's
+  empty.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Every catalog was read or skipped with a note. |
+| 1 | A catalog has problems, the subscriptions file has problems, or `--catalog` names an unknown catalog. |
+
+## `pantry show`
+
+```
+pantry show NAME
+```
+
+Shows one entry in full.
+
+| Argument | Meaning |
+|---|---|
+| `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one catalog has an entry by that name. |
+
+### Output
+
+The entry's `CATALOG/ENTRY` on the first line, then one line per field
+on standard output. Each field name ends with a colon, and the values
+line up. Pantry leaves out a field the entry doesn't have. A list holds
+one item per line, aligned under the first.
+
+```
+official/restate
+  description:     Has the agent say back what it thinks you want and why.
+  type:            skill
+  category:        explanation
+  status:          ready
+  works with:      claude-code, codex
+  invocation:      manual
+  catalog:         official at cec9076
+  install from:    the catalog, components/restate
+  upstream:        https://github.com/cursor/plugins pstack/skills/in-your-own-words
+  upstream commit: 37a77f767cd0a409a746e00bff005f6a9166d218
+  upstream name:   in-your-own-words
+  license:         MIT
+  note:            The copy renames the skill from in-your-own-words to restate.
+```
+
+The fields appear in this order:
+
+| Field | Value |
+|---|---|
+| `description` | `description`. |
+| `type` | `type`. |
+| `category` | `category`. |
+| `tags` | `tags`, joined by commas. |
+| `status` | `ready`, `needs-work`, or `planned`. |
+| `works with` | `works_with`, joined by commas. |
+| `invocation` | `manual` or `auto`. |
+| `use when` | `use_when`, one item per line. |
+| `requires` | `requires`, joined by commas. |
+| `includes` | `includes`, one per line, as `TYPE NAME`, such as `hook self-review-check`. |
+| `caveats` | `caveats`. |
+| `catalog` | `CATALOG at COMMIT` for a catalog with a `url`, with the first 7 characters of the commit. `CATALOG in DIRECTORY` for a catalog with a `path`. |
+| `install from` | `the catalog, PATH` for a stored entry. `upstream at COMMIT` for a referenced entry, with the first 7 characters of the commit. `not installable yet` for a planned entry. |
+| `upstream` | `source.repo` and `source.path`, separated by a space. |
+| `upstream commit` | `source.commit`, in full. |
+| `upstream name` | `source.name`. |
+| `license` | `source.license`. |
+| `note` | `source.note`. |
+
+When Pantry can't show the entry, it prints one of these on standard
+error and exits with 1:
+
+- `error: "ENTRY" is in more than one catalog; name one of: A/ENTRY, B/ENTRY`,
+  with the catalogs sorted by name.
+- `error: no entry named "NAME"; see pantry list`
+- `error: no catalog named "CATALOG"; see pantry catalog list`, when
+  `NAME` is `CATALOG/ENTRY`.
+
+Pantry looks only in the catalogs it could read. It prints the notes and
+problems for the others first.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The entry was shown. |
+| 1 | The entry wasn't found or was ambiguous, or the subscriptions file has problems. |
+
 ## Files
 
 | Path | Used by | Access |
 |---|---|---|
 | `DIR/catalog.yaml` | `validate` | read |
-| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | `catalog` commands | read. Created on first run. Written by `add` and `remove`. |
-| `$XDG_STATE_HOME/pantry/catalogs.yaml` | `catalog` commands | read by `list`. Written by `add`, `remove`, and `update`. |
-| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | `catalog add`, `remove`, and `update` | a git clone of each catalog with a `url`. Written by `add` and `update`, deleted by `remove`. |
+| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | `catalog` commands, `list`, and `show` | read. Created on first run. Written by `catalog add` and `remove`. |
+| `$XDG_STATE_HOME/pantry/catalogs.yaml` | `catalog` commands, `list`, and `show` | read by `catalog list`, `list`, and `show`. Written by `catalog add`, `remove`, and `update`. |
+| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | `catalog add`, `remove`, and `update`, `list`, and `show` | a git clone of each catalog with a `url`. Written by `catalog add` and `update`, deleted by `catalog remove`, read by `list` and `show`. |
 
 When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
 Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.

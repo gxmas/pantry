@@ -47,6 +47,7 @@ library
     Pantry.Catalog
     Pantry.Catalogs
     Pantry.Diagnostic
+    Pantry.Entries
     Pantry.Git
     Pantry.Spdx
     Pantry.Subscriptions
