@@ -17,7 +17,7 @@ You need git and Claude Code. On macOS, you also need
    ```
 
    On Linux without Homebrew, download
-   `pantry-0.2.0-x86_64-linux.tar.gz` from the
+   `pantry-0.3.0-x86_64-linux.tar.gz` from the
    [latest release](https://github.com/gxmas/pantry/releases/latest),
    unpack it, and put `pantry` on your PATH.
 
@@ -30,7 +30,7 @@ You need git and Claude Code. On macOS, you also need
    You see the version:
 
    ```
-   0.2.0
+   0.3.0
    ```
 
 ## Write a catalog
