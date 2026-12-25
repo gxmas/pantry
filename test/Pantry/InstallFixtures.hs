@@ -331,7 +331,7 @@ standard sc = do
   let es =
         [ stored "restate"
         , (stored "claude-only") {eTools = ["claude-code"]}
-        , (stored "hooky") {eType = "hook"}
+        , (stored "scripty") {eType = "script"}
         , planned "planned-thing"
         , (stored "cursory") {eTools = ["cursor", "claude-code"]}
         , (stored "cursor-only") {eTools = ["cursor"]}
@@ -380,13 +380,13 @@ installOk :: Sc -> Env -> InstallRequest -> IO [Installed]
 installOk sc env r = do
   (_, items) <- planOk sc env r
   runInstall (scDirs sc) items >>= \case
-    Right xs -> pure xs
+    Right (xs, _) -> pure xs
     Left ps -> fail ("runInstall failed: " <> show ps)
 
 uninstallOk :: Sc -> UninstallRequest -> IO [Uninstalled]
 uninstallOk sc r =
   uninstall (scDirs sc) r >>= \case
-    Right xs -> pure xs
+    Right (xs, _) -> pure xs
     Left ps -> fail ("uninstall failed: " <> show ps)
 
 uninstallProblems :: Sc -> UninstallRequest -> IO [UninstallProblem]

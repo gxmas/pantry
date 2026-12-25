@@ -93,14 +93,14 @@ toolFoldersSpec = describe "toolFolders: where agents go" $ do
       createDirectoryIfMissing True cfg
       createDirectoryIfMissing True (home sc </> ".claude")
       (fs, _) <- toolFolders (bareEnv sc) {envClaudeConfigDir = Just cfg}
-      fs `shouldBe` [ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents")]
+      fs `shouldBe` [ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents") (cfg </> "skills") Nothing]
 
   it "uses $CODEX_HOME/agents when CODEX_HOME is set, leaving skills in ~/.agents/skills" $
     withScene $ \sc -> do
       let ch = scRoot sc </> "codex-home"
       createDirectoryIfMissing True ch
       (fs, _) <- toolFolders (bareEnv sc) {envCodexHome = Just ch}
-      fs `shouldBe` [ToolFolder Codex (home sc </> ".agents" </> "skills") (ch </> "agents")]
+      fs `shouldBe` [ToolFolder Codex (home sc </> ".agents" </> "skills") (ch </> "agents") (ch </> "pantry" </> "hooks") (Just (ch </> "hooks.json"))]
 
   it "ignores ~/.codex/agents when CODEX_HOME is set and exists" $
     withScene $ \sc -> do
@@ -369,7 +369,7 @@ checksSpec = describe "checks that apply to every agent" $ do
     withScene $ \sc -> do
       void (stdCat sc)
       env <- withTools sc
-      probs sc env ["hook-thing"] `shouldReturn` [NotInstallable "official/hook-thing" Hook]
+      probs sc env ["script-thing"] `shouldReturn` [NotInstallable "official/script-thing" Script]
 
   it "reports CantInstallInto for --tool cursor" $
     withScene $ \sc -> do
@@ -430,10 +430,10 @@ checksSpec = describe "checks that apply to every agent" $ do
     withScene $ \sc -> do
       void (stdCat sc)
       env <- withClaudeOnly sc
-      ps <- probs sc env ["planned-agent", "hook-thing", "nofile", "code-reviewer", "mismatch-md"]
+      ps <- probs sc env ["planned-agent", "script-thing", "nofile", "code-reviewer", "mismatch-md"]
       [p | p <- ps, not (isMismatch p)]
         `shouldMatchList` [ IsPlanned "official/planned-agent"
-                          , NotInstallable "official/hook-thing" Hook
+                          , NotInstallable "official/script-thing" Script
                           , NoAgentFile "official/nofile" "agent.md" ClaudeCode
                           ]
       mismatches ps `shouldBe` [("official/mismatch-md", "other", "mismatch-md")]
@@ -897,6 +897,7 @@ recordSpec = describe "the install record of an agent" $ do
                               (Map.fromList [("LICENSE", shaMit), ("agent.md", md5)])
                               Nothing
                               Agent
+                              Nothing
                           , Installed
                               "code-reviewer"
                               "official"
@@ -906,6 +907,7 @@ recordSpec = describe "the install record of an agent" $ do
                               (Map.fromList [("LICENSE", shaMit), ("agent.toml", toml)])
                               Nothing
                               Agent
+                              Nothing
                           ]
 
   it "records the source commit of a referenced agent" $
@@ -971,6 +973,7 @@ recordSpec = describe "the install record of an agent" $ do
                            (Map.fromList [("LICENSE", hash), ("agent.toml", hash)])
                            Nothing
                            Agent
+                           Nothing
                        ]
 
   it "reads a record without type as a skill" $

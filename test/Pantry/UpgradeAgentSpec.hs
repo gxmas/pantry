@@ -222,7 +222,7 @@ typeChangeSpec = describe "an entry whose type changes" $ do
       _ <-
         setAgentEntries
           sc
-          [plainA ((stored "code-reviewer") {eType = "hook"}), plainA (stored "restate")]
+          [plainA ((stored "code-reviewer") {eType = "script"}), plainA (stored "restate")]
           []
       statusFor sc "official/code-reviewer" ClaudeCode `shouldReturn` (Unavailable (NoLongerA Agent), [])
 

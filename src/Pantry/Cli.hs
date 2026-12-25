@@ -17,8 +17,9 @@ import Data.Version (showVersion)
 import Options.Applicative
 import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
-import Pantry.Catalog (Component (..), Located (..), Tool (..))
+import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Tool (..))
 import Pantry.Entries
+import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
 import Pantry.Upgrade
 import Pantry.Site
@@ -129,10 +130,12 @@ run = \case
         unless confirmed exitFailure
         runInstall dirs plan >>= \case
           Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
-          Right installed ->
+          Right (installed, moved) -> do
             mapM_
               (\item -> putLine ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
               [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
+            mapM_ (errLine . renderMoved) moved
+            mapM_ (errLine . approveNote . qualifiedName . planEntry) (codexHooks plan)
   Status -> do
     dirs <- defaultDirs
     installStatus dirs >>= \case
@@ -152,10 +155,12 @@ run = \case
             unless confirmed exitFailure
             runUpgrade dirs items >>= \case
               Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
-              Right _ ->
+              Right (_, moved) -> do
                 mapM_
                   (\item -> putLine ("upgraded " <> qualifiedName (planEntry (upgradePlan item)) <> " for " <> tools (planTools (upgradePlan item))))
                   items
+                mapM_ (errLine . renderMoved) moved
+                mapM_ (errLine . approveNote . qualifiedName . planEntry) (codexHooks (map upgradePlan items))
     where
       showNote = \case
         AlreadyUpToDate n -> putLine (n <> " is up to date")
@@ -167,7 +172,9 @@ run = \case
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
       Left problems -> mapM_ (errText . renderUninstallProblem) problems >> exitFailure
-      Right removed -> mapM_ (\(Uninstalled n ts) -> putLine ("uninstalled " <> n <> " from " <> tools ts)) removed
+      Right (removed, moved) -> do
+        mapM_ (\(Uninstalled n ts) -> putLine ("uninstalled " <> n <> " from " <> tools ts)) removed
+        mapM_ (errLine . renderMoved) moved
   Site dir out opts ->
     buildSite opts dir out >>= \case
       Left ds -> mapM_ (putLine . renderDiagnostic) ds >> exitFailure
@@ -230,7 +237,7 @@ renderInstallProblem = \case
     NoCatalog c -> renderError (UnknownCatalog c)
     _ -> line ("no entry named \"" <> arg <> "\"; see pantry list")
   IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
-  NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills and agents for now")
+  NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills, agents, and hooks for now")
   DoesntWorkWith n t -> line (n <> " doesn't work with " <> toolText t)
   CantInstallInto t -> line ("Pantry can't install into " <> toolText t <> " yet")
   NoTool n -> line (n <> ": no tool to install into; Pantry found neither Claude Code nor Codex")
@@ -239,6 +246,9 @@ renderInstallProblem = \case
   NoAgentFile n f t -> line (n <> " has no " <> Text.pack f <> ", which " <> toolText t <> " needs")
   BadAgentFile n f t why -> line (n <> ": " <> Text.pack f <> " isn't an agent " <> toolLabel t <> " loads: " <> agentProblemText why)
   AgentNameMismatch n f other expected -> line (n <> ": " <> Text.pack f <> " is named \"" <> other <> "\", not \"" <> expected <> "\"")
+  NoHooksFile n -> line (n <> " has no hooks/hooks.json")
+  BadHooksFile n t why -> line (n <> ": hooks/hooks.json isn't a hook " <> toolLabel t <> " runs: " <> hookProblemText why)
+  BadCodexHooks f why -> line (badCodexHooks f why)
   MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which aren't installed for " <> toolText t)
   NoLicense n up -> line (n <> ": no license file in " <> up <> " or the folders above it")
   FolderNotOurs f -> line (Text.pack f <> " exists and Pantry didn't install it; use --force to replace it")
@@ -288,11 +298,32 @@ renderUninstallProblem = \case
   FolderDiffers f changes ->
     "error: " <> Text.pack f <> " changed since Pantry installed it; use --force to delete it\n"
       <> Text.concat (map change changes)
+  UninstallBadCodexHooks f why -> "error: " <> badCodexHooks f why <> "\n"
   where
     change = \case
       FileChanged p -> "  changed: " <> Text.pack p <> "\n"
       FileAdded p -> "  added: " <> Text.pack p <> "\n"
       FileDeleted p -> "  deleted: " <> Text.pack p <> "\n"
+      HooksChanged p event -> "  changed: " <> Text.pack p <> " (" <> event <> ")\n"
+
+-- | Renders why Pantry won't change Codex's @hooks.json@.
+badCodexHooks :: FilePath -> HookProblem -> Text
+badCodexHooks f why = Text.pack f <> " isn't a hooks file Codex reads: " <> hookProblemText why
+
+-- | Renders the note for other Codex hooks that moved in @hooks.json@.
+renderMoved :: HooksMoved -> Text
+renderMoved (HooksMoved event n) =
+  "note: Codex will ask you to approve " <> Text.pack (show n) <> " " <> event <> " hook" <> (if n == 1 then "" else "s")
+    <> " again, because " <> (if n == 1 then "its place" else "their places") <> " in hooks.json changed"
+
+-- | Renders the reminder to approve a hook in Codex.
+approveNote :: Text -> Text
+approveNote n =
+  "note: Codex runs " <> n <> " only after you approve it: start Codex and trust it under \"Hooks need review\", or use /hooks"
+
+-- | The planned hooks that go into Codex.
+codexHooks :: [PlanItem] -> [PlanItem]
+codexHooks plan = [item | item <- plan, componentType (entryComponent (planEntry item)) == Hook, Codex `elem` planTools item]
 
 renderSkipped :: Skipped -> Text
 renderSkipped = \case

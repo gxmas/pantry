@@ -37,12 +37,12 @@ Pantry is early. Today it can:
   `list`, `remove`, and `update`
 - browse the entries of all your catalogs with `pantry list` and
   `pantry show`
-- install skills and agents into Claude Code and Codex with
+- install skills, agents, and hooks into Claude Code and Codex with
   `pantry install`, keep them current with `pantry status` and
   `pantry upgrade`, and remove them with `pantry uninstall`
 - build a browse page for a catalog with `pantry site`
 
-It installs only skills and agents so far. See the [roadmap](#roadmap).
+It installs only skills, agents, and hooks so far. See the [roadmap](#roadmap).
 
 ## Documentation
 
@@ -72,8 +72,9 @@ The first version, in order:
 7. `pantry status` and `pantry upgrade`, which find and install newer
    versions of installed skills. Done.
 8. Agents for Claude Code and Codex, with the same commands. Done.
+9. Hooks for Claude Code and Codex, with the same commands.
 
-Next: hooks. After that, commands for catalog maintainers:
+Next: commands for catalog maintainers:
 `pantry vendor`, `pantry drift`, and `pantry watch`.
 
 Ideas for later:

@@ -1,13 +1,13 @@
 # Installs
 
-`pantry install` copies a skill or an agent into the folder each tool
-reads, and records what it copied. `pantry status` compares each install with its
+`pantry install` copies a skill, an agent, or a hook into the folder
+each tool reads, and records what it copied. `pantry status` compares each install with its
 catalog, `pantry upgrade` installs newer versions, and `pantry uninstall`
 removes only what Pantry recorded.
 [The command-line reference](cli.md#pantry-install) gives the options and
 output. [Design](design.md#where-installs-go) explains the choices.
 
-Pantry installs skills and agents. Other types come later.
+Pantry installs skills, agents, and hooks. Other types come later.
 
 <a id="where-skills-go"></a>
 
@@ -15,15 +15,26 @@ Pantry installs skills and agents. Other types come later.
 
 Pantry installs user-wide, into one folder per tool and type:
 
-| Tool | Skills folder | Agents folder | Pantry installs there when |
-|---|---|---|---|
-| `claude-code` | `$CLAUDE_CONFIG_DIR/skills/`, or `~/.claude/skills/` when `CLAUDE_CONFIG_DIR` isn't set | `$CLAUDE_CONFIG_DIR/agents/`, or `~/.claude/agents/` | `$CLAUDE_CONFIG_DIR` or `~/.claude` exists |
-| `codex` | `~/.agents/skills/` | `$CODEX_HOME/agents/`, or `~/.codex/agents/` when `CODEX_HOME` isn't set | `$CODEX_HOME` or `~/.codex` exists |
+| Tool | Skills folder | Agents folder | Hooks folder | Pantry installs there when |
+|---|---|---|---|---|
+| `claude-code` | `$CLAUDE_CONFIG_DIR/skills/`, or `~/.claude/skills/` when `CLAUDE_CONFIG_DIR` isn't set | `$CLAUDE_CONFIG_DIR/agents/`, or `~/.claude/agents/` | the skills folder | `$CLAUDE_CONFIG_DIR` or `~/.claude` exists |
+| `codex` | `~/.agents/skills/` | `$CODEX_HOME/agents/`, or `~/.codex/agents/` when `CODEX_HOME` isn't set | `$CODEX_HOME/pantry/hooks/`, or `~/.codex/pantry/hooks/` | `$CODEX_HOME` or `~/.codex` exists |
 
 Each install goes in its own folder, `FOLDER/ENTRY/`, named after the
-entry. Pantry creates the skills or agents folder when it's missing.
-Both tools also read agents from subfolders of their agents folder, so
-each agent can have a folder of its own.
+entry. Pantry creates the skills, agents, or hooks folder when it's
+missing. Both tools also read agents from subfolders of their agents
+folder, so each agent can have a folder of its own.
+
+A hook also needs each tool to find it:
+
+- **Claude Code** loads a folder in its skills folder that holds
+  `.claude-plugin/plugin.json` as a plugin, named `ENTRY@skills-dir`, and
+  runs the hooks in its `hooks/hooks.json`. Pantry writes that
+  `plugin.json`, and never edits `settings.json`.
+- **Codex** reads hooks from `$CODEX_HOME/hooks.json`, a file that also
+  holds your own hooks. Pantry adds the hook's groups at the end of that
+  file, and records which groups it added. The groups run the scripts in
+  the hook's folder.
 
 Some cases have their own rules:
 
@@ -34,6 +45,11 @@ Some cases have their own rules:
 - Pantry never installs into `$CODEX_HOME/skills/`. Codex still reads
   that folder, but its documentation calls it deprecated.
 - Pantry can't install into `cursor` yet.
+- An organization's managed settings can stop Claude Code from loading
+  plugins from the skills folder, through `strictPluginOnlyCustomization`
+  or `strictKnownMarketplaces`. Claude Code then skips the hook without
+  an error. When `/status` in Claude Code lists `Enterprise managed
+  settings`, ask your administrator.
 
 ## Which tools
 
@@ -77,11 +93,39 @@ An agent's folder holds only two files: the tool's agent file and
   a skill: in the folder that holds the agent file, or in the nearest
   folder above it.
 
+A hook's folder holds the entry's folder without the parts that Claude
+Code would load as something other than a hook, listed in
+[Hook files](catalog-format.md#hook-files). Pantry adds one file to
+Claude Code's folder, `.claude-plugin/plugin.json`, holding
+`{"name": "ENTRY"}`. Codex's folder gets the same files without
+`plugin.json`.
+
+For Codex, Pantry adds each group of `hooks/hooks.json` to
+`$CODEX_HOME/hooks.json`, under the same event, after the groups already
+there. Each command starts with `export CLAUDE_PLUGIN_ROOT='FOLDER'; `,
+where `FOLDER` is the hook's folder, followed by the command as written:
+
+```json
+{"command":"export CLAUDE_PLUGIN_ROOT='/home/you/.codex/pantry/hooks/guard-rm'; \"${CLAUDE_PLUGIN_ROOT}\"/scripts/guard.sh","type":"command"}
+```
+
+Before each change to `$CODEX_HOME/hooks.json`, Pantry copies it to
+`$CODEX_HOME/hooks.json.pantry-backup`, replacing the copy from the last
+change. Then it writes the new file beside it and moves it into place,
+so the file is never half written. Pantry writes the file in its own
+layout, so the indentation and the order of fields can change. Codex's
+approvals don't depend on either.
+
+Codex runs a hook only after you approve it. When you next start Codex,
+it lists the new hooks under "Hooks need review". Choose to trust them
+there, or later with `/hooks`. Codex asks again whenever a hook's
+command, matcher, or event changes, which includes each upgrade.
+
 ## Checks before Pantry installs
 
 Pantry installs nothing, and reports why, when any of these is true:
 
-- The entry is planned, or its `type` is neither `skill` nor `agent`.
+- The entry is planned, or its `type` isn't `skill`, `agent`, or `hook`.
 - No tool is left to install into.
 - A skill's folder has no `SKILL.md`.
 - An agent has no file for a tool Pantry installs it into: `agent.md`
@@ -91,15 +135,21 @@ Pantry installs nothing, and reports why, when any of these is true:
   skip such a file without saying so.
 - An agent file sets a `name` other than the entry's `source.name`, when
   the entry sets one, or the entry's name otherwise.
+- A hook has no `hooks/hooks.json`, or it fails a check in
+  [Hook files](catalog-format.md#hook-files) for a tool Pantry installs
+  it into.
+- `$CODEX_HOME/hooks.json` exists and isn't a hooks file Codex reads,
+  when Pantry installs a hook into Codex. Pantry doesn't change a file it
+  can't read.
 - The folder contains a symlink, or `source.path` goes through one.
   Pantry never copies what a link points to.
 - `SKILL.md` sets a `name` other than the entry's name. Both tools use
   that `name` as the command you type.
 - The entry `requires` an entry from its catalog that isn't installed
   for the same tool, and isn't named in the same command. Pantry lists
-  the missing entries. Required entries that are planned, or that are
-  neither skills nor agents, don't count, because Pantry can't install
-  them yet.
+  the missing entries. Required entries that are planned, or that
+  aren't skills, agents, or hooks, don't count, because Pantry can't
+  install them yet.
 - The target folder exists and Pantry didn't install it. `--force`
   replaces the folder.
 - The target folder holds an install of the same entry name from
@@ -155,7 +205,8 @@ Otherwise Pantry decides whether the catalog has a newer version:
 
 Separately, Pantry compares the folder with the record, the same way
 `pantry uninstall` does. Any changed, added, or deleted file makes the
-install `changed`.
+install `changed`. For a Codex hook, so does a recorded group that is no
+longer in `$CODEX_HOME/hooks.json` exactly as Pantry wrote it.
 
 ## Upgrading
 
@@ -182,6 +233,9 @@ and installs whose catalog or entry can't be installed, with a note for
 each. A named entry with one of those problems is an error, and Pantry
 upgrades nothing.
 
+For a Codex hook, Pantry removes the old groups from
+`$CODEX_HOME/hooks.json` and adds the new ones at the end.
+
 Pantry upgrades the way it installs: it copies every new version beside
 its folder first, and installs nothing when a copy fails. Then it moves
 each folder into place and updates the record.
@@ -196,6 +250,18 @@ record: no file changed, added, or deleted. Files inside a `.git` folder
 count, so Pantry won't delete a repository you created there. A symlink
 counts as a file, and Pantry compares where it points. Otherwise Pantry deletes
 nothing and lists the differences. `--force` deletes the folder anyway.
+
+For a Codex hook, Pantry also removes the recorded groups from
+`$CODEX_HOME/hooks.json`. When a recorded group isn't there exactly as
+Pantry wrote it, Pantry deletes nothing and says so. With `--force`,
+Pantry removes every group with a command that starts with the hook's
+`export CLAUDE_PLUGIN_ROOT=` prefix.
+
+Codex records each approval by the hook's place in `hooks.json`, such
+as the third `PreToolUse` group. Removing a group moves each later group
+of the same event up one place, and Codex asks you to approve those
+again. Pantry prints a note naming how many groups moved for each
+event.
 
 ## The install record
 
@@ -219,7 +285,7 @@ installs:
 ```
 
 - Each install is one entry in one tool's folder.
-- `type` is `skill` or `agent`. Records written by Pantry 0.2.0 and
+- `type` is `skill`, `agent`, or `hook`. Records written by Pantry 0.2.0 and
   earlier have none, and Pantry reads them as `skill`.
 - `catalog_commit` is the catalog's recorded commit at install time. A
   `path` catalog has none.
@@ -227,6 +293,9 @@ installs:
   entry. Stored entries have none. Installs made by Pantry 0.1.0 have
   none either.
 - `files` maps each file's path inside `folder` to its SHA-256 hash.
+- `hooks` is set only for a Codex hook. It holds, as one line of JSON,
+  the groups Pantry added to `$CODEX_HOME/hooks.json`, by event, as
+  Pantry wrote them.
 - A folder holds one install. Installing into a folder replaces any
   earlier install of that folder in the record.
 

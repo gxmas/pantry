@@ -1,5 +1,5 @@
--- | Installing skills and agents into Claude Code and Codex, and removing
--- them. See docs/installs.md.
+-- | Installing skills, agents, and hooks into Claude Code and Codex, and
+-- removing them. See docs/installs.md.
 module Pantry.Install
   ( -- * Where tools read skills
     Env (..)
@@ -36,6 +36,7 @@ module Pantry.Install
   , FileChange (..)
   , UninstallProblem (..)
   , Uninstalled (..)
+  , HooksMoved (..)
   , uninstall
   ) where
 
@@ -60,6 +61,23 @@ import Pantry.Catalog
 import Pantry.Catalogs (CatalogError (..), Dirs (..))
 import Pantry.Entries
 import Pantry.Git qualified as Git
+import Pantry.Hook
+  ( HookGroups
+  , HookProblem
+  , codexGroups
+  , codexHooksFile
+  , decodeGroups
+  , encodeGroups
+  , leftOutParts
+  , missingGroups
+  , pluginManifest
+  , readCodexHooks
+  , readHooks
+  , removeGroups
+  , removePrefixed
+  , writeCodexHooks
+  , addGroups
+  )
 import Pantry.Skill (skillName)
 import Pantry.Subscriptions (Subscription (..), readSubscriptions)
 import Pantry.Yaml (andThen, decodeDocument, list, nodePos, optional, problem, quoted, required, runDecode, text, withFields, withFormat)
@@ -96,6 +114,12 @@ data ToolFolder = ToolFolder
   -- ^ Such as @~/.claude/skills@. May not exist yet.
   , folderAgents :: FilePath
   -- ^ Such as @~/.claude/agents@. May not exist yet.
+  , folderHooks :: FilePath
+  -- ^ Where hooks go: the skills folder for Claude Code, and
+  -- @CODEX_HOME/pantry/hooks@ for Codex. May not exist yet.
+  , folderHooksFile :: Maybe FilePath
+  -- ^ Codex's @CODEX_HOME/hooks.json@. 'Nothing' for Claude Code. May
+  -- not exist yet.
   }
   deriving stock (Eq, Show)
 
@@ -124,8 +148,10 @@ toolFolders env = do
           else if xdgExists then Left ClaudeXdgOnly else Right Nothing
   codex <- or <$> mapM doesDirectoryExist (maybe [] pure (envCodexHome env) <> [home </> ".codex"])
   pure
-    ( [ToolFolder ClaudeCode (dir </> "skills") (dir </> "agents") | Right (Just dir) <- [claude]]
-        <> [ToolFolder Codex (home </> ".agents" </> "skills") (codexHome </> "agents") | codex]
+    ( [ToolFolder ClaudeCode (dir </> "skills") (dir </> "agents") (dir </> "skills") Nothing | Right (Just dir) <- [claude]]
+        <> [ ToolFolder Codex (home </> ".agents" </> "skills") (codexHome </> "agents") (codexHome </> "pantry" </> "hooks") (Just (codexHome </> "hooks.json"))
+           | codex
+           ]
     , [w | Left w <- [claude]]
     )
   where
@@ -160,7 +186,7 @@ data InstallProblem
     LoadFailed CatalogError
   | LookupFailed Text Lookup
   | IsPlanned Text
-  | -- | The entry's type is neither skill nor agent.
+  | -- | The entry's type isn't skill, agent, or hook.
     NotInstallable Text ComponentType
   | -- | @--tool@ names a tool the entry doesn't list in @works_with@.
     DoesntWorkWith Text Tool
@@ -183,6 +209,14 @@ data InstallProblem
   | -- | The entry's name, the file, the @name@ it sets, and the name it
     -- must set: @source.name@ when the entry sets it, else the entry's.
     AgentNameMismatch Text FilePath Text Text
+  | -- | A hook has no @hooks/hooks.json@: the entry's name.
+    NoHooksFile Text
+  | -- | The tool wouldn't run the hook: the entry's name, the tool, and
+    -- why.
+    BadHooksFile Text Tool HookProblem
+  | -- | Codex's @hooks.json@ can't be read, so Pantry won't change it: the
+    -- file, and why.
+    BadCodexHooks FilePath HookProblem
   | -- | The entry's name, the tool, and the missing entries, bare.
     MissingRequires Text Tool [Text]
   | -- | The entry's name, and @source.path@.
@@ -242,7 +276,7 @@ planInstall dirs env req =
 planOne :: Dirs -> InstallRequest -> [ToolFolder] -> [Installed] -> [Entry] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
 planOne dirs req folders records everything requested entry@(Entry ref c)
   | Planned <- componentAvailability c = pure (Left [IsPlanned q])
-  | componentType c `notElem` [Skill, Agent] = pure (Left [NotInstallable q (componentType c)])
+  | componentType c `notElem` [Skill, Agent, Hook] = pure (Left [NotInstallable q (componentType c)])
   | Just t <- installTool req, t `notElem` componentWorksWith c = pure (Left [DoesntWorkWith q t])
   | null targets = pure (Left [NoTool q])
   | otherwise =
@@ -254,6 +288,7 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
             if null links
               then case componentType c of
                 Agent -> concat <$> mapM (checkAgent source . folderTool) targets
+                Hook -> checkHooks source
                 _ -> checkSkill source
               else pure []
           license <- findLicense source
@@ -273,7 +308,13 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
       , folderTool t `elem` componentWorksWith c
       , maybe True (== folderTool t) (installTool req)
       ]
-    folderFor t = (if componentType c == Agent then folderAgents t else folderSkills t) </> Text.unpack name
+    folderFor t =
+      ( case componentType c of
+          Agent -> folderAgents t
+          Hook -> folderHooks t
+          _ -> folderSkills t
+      )
+        </> Text.unpack name
     -- Pantry can't rename an upstream agent, so its name is source.name.
     agentName = case componentAvailability c of
       Referenced {} -> fromMaybe name (sourceName =<< componentSource c)
@@ -292,6 +333,20 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
               Right set
                 | set /= agentName -> [AgentNameMismatch q shown set agentName]
                 | otherwise -> []
+    -- The hooks file must be one each tool runs, and Codex's hooks.json
+    -- one Pantry can change.
+    checkHooks source = do
+      let file = hooksFileIn (sourceFolder source)
+      exists <- doesFileExist file
+      if not exists
+        then pure [NoHooksFile q]
+        else do
+          bytes <- BS.readFile file
+          codexFileProblems <- forM [f | t <- targets, Just f <- [folderHooksFile t]] $ \f ->
+            either (\why -> [BadCodexHooks f why]) (const []) <$> readCodexHooks f
+          pure $
+            [BadHooksFile q (folderTool t) why | t <- targets, Left why <- [readHooks (folderTool t) bytes]]
+              <> concat codexFileProblems
     checkSkill source = do
       let file = sourceFolder source </> "SKILL.md"
       exists <- doesFileExist file
@@ -310,14 +365,14 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
       not (installable r)
         || any (\i -> installedEntry i == r && installedCatalog i == refName ref && installedTool i == tool) records
         || any (\e -> refName (entryCatalog e) == refName ref && locValue (componentName (entryComponent e)) == r) requested
-    -- A required entry that is planned, or is neither a skill nor an
-    -- agent, can't be installed yet, so it doesn't block this one.
+    -- A required entry that is planned, or isn't a skill, an agent, or a
+    -- hook, can't be installed yet, so it doesn't block this one.
     installable r =
       any
         ( \e ->
             refName (entryCatalog e) == refName ref
               && locValue (componentName (entryComponent e)) == r
-              && componentType (entryComponent e) `elem` [Skill, Agent]
+              && componentType (entryComponent e) `elem` [Skill, Agent, Hook]
               && not (isPlanned (entryComponent e))
         )
         everything
@@ -347,9 +402,11 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
             changes <- folderChanges i
             pure [FolderChanged folder | not (null changes)]
 
--- | Copy each planned entry into its folders and update the install
--- record. Returns what was installed.
-runInstall :: Dirs -> [PlanItem] -> IO (Either [InstallProblem] [Installed])
+-- | Copy each planned entry into its folders, add a Codex hook's groups
+-- to Codex's @hooks.json@, and update the install record. Returns what was
+-- installed, and the other groups in @hooks.json@ that moved to an
+-- earlier place, by event.
+runInstall :: Dirs -> [PlanItem] -> IO (Either [InstallProblem] ([Installed], [HooksMoved]))
 runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
   -- First copy every entry beside its targets. Nothing is in place yet,
   -- so a failure here installs nothing.
@@ -369,12 +426,26 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                 forM_ ((,) <$> agentSource source tool <*> agentFile tool) $ \(from, to) ->
                   copyFile from (tmp </> to)
                 forM_ license $ \(path, _) -> copyFile path (tmp </> "LICENSE")
+              Hook -> do
+                copyHookTree (sourceFolder source) tmp
+                case license of
+                  Just (path, False) -> copyFile path (tmp </> "LICENSE")
+                  _ -> pure ()
+                case tool of
+                  ClaudeCode -> do
+                    createDirectoryIfMissing True (tmp </> ".claude-plugin")
+                    BS.writeFile (tmp </> pluginJson) (pluginManifest (locValue (componentName c)))
+                  _ -> pure ()
               _ -> do
                 copyTree (sourceFolder source) tmp
                 case license of
                   Just (path, False) -> copyFile path (tmp </> "LICENSE")
                   _ -> pure ()
             files <- hashTree tmp
+            groups <-
+              if componentType c == Hook && tool == Codex
+                then either (const Nothing) (Just . codexGroups folder) . readHooks Codex <$> BS.readFile (hooksFileIn tmp)
+                else pure Nothing
             pure
               ( tmp
               , Installed
@@ -388,6 +459,7 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                       Referenced {referencedCommit = h} -> Just (commitHashText h)
                       _ -> Nothing
                   , installedType = componentType c
+                  , installedHooks = groups
                   }
               )
         pure $ case r of
@@ -396,18 +468,22 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
   case [p | Left p <- staged] of
     problems@(_ : _) -> pure (Left problems)
     [] -> do
-      -- Then move each folder into place, and record it right away.
+      -- Then move each folder into place, swap a Codex hook's groups in
+      -- hooks.json, and record it right away.
       old <- readInstalls dirs
-      let go record [] = pure record
-          go record ((tmp, i) : rest) = do
+      let go _ moved [] = pure moved
+          go record moved ((tmp, i) : rest) = do
             removePathForcibly (installedFolder i)
             renameDirectory tmp (installedFolder i)
+            moved' <- case installedHooks i of
+              Just groups -> swapCodexGroups (installedFolder i) groups
+              Nothing -> pure []
             let record' = filter ((/= installedFolder i) . installedFolder) record <> [i]
             writeInstalls dirs record'
-            go record' rest
+            go record' (moved <> moved') rest
           done = concat [d | Right d <- staged]
-      _ <- go old done
-      pure (Right (map snd done))
+      moved <- go old [] done
+      pure (Right (map snd done, totalMoved moved))
   where
     tmpFor folder = takeDirectory folder </> (".pantry-tmp-" <> takeFileName folder)
     allTmps = [tmpFor f | item <- items, f <- planFolders item]
@@ -460,8 +536,11 @@ data Installed = Installed
   -- ^ The upstream commit fetched, for a referenced entry. 'Nothing' for
   -- a stored entry, and for installs recorded by Pantry 0.1.0.
   , installedType :: ComponentType
-  -- ^ 'Skill' or 'Agent'. 'Skill' for installs recorded by Pantry 0.2.0
-  -- and earlier.
+  -- ^ 'Skill', 'Agent', or 'Hook'. 'Skill' for installs recorded by
+  -- Pantry 0.2.0 and earlier.
+  , installedHooks :: Maybe HookGroups
+  -- ^ The groups Pantry added to Codex's @hooks.json@, as it wrote them.
+  -- 'Nothing' for everything but a Codex hook.
   }
   deriving stock (Eq, Show)
 
@@ -483,7 +562,7 @@ readInstalls dirs = do
       withFields "install record" ["format", "installs"] root $ \fs ->
         withFormat fs (fromMaybe [] <$> optional "installs" (list install) fs)
     install key node =
-      withFields key ["entry", "type", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files"] node $ \fs ->
+      withFields key ["entry", "type", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files", "hooks"] node $ \fs ->
         Installed
           <$> required "entry" text fs
           <*> required "catalog" text fs
@@ -493,10 +572,13 @@ readInstalls dirs = do
           <*> required "files" files fs
           <*> optional "source_commit" text fs
           <*> (fromMaybe Skill <$> optional "type" installType fs)
+          <*> optional "hooks" groups fs
     installType key node = text key node `andThen` \t ->
-      case [x | x <- [Skill, Agent], typeText x == t] of
+      case [x | x <- [Skill, Agent, Hook], typeText x == t] of
         x : _ -> pure x
-        [] -> problem (nodePos node) (quoted key <> " must be skill or agent")
+        [] -> problem (nodePos node) (quoted key <> " must be skill, agent, or hook")
+    groups key node = text key node `andThen` \t ->
+      maybe (problem (nodePos node) (quoted key <> " must be hook groups as JSON")) pure (decodeGroups t)
     tool key node = text key node `andThen` \t ->
       case [x | x <- [minBound .. maxBound], toolText x == t] of
         x : _ -> pure x
@@ -528,6 +610,9 @@ data FileChange
   = FileChanged FilePath
   | FileAdded FilePath
   | FileDeleted FilePath
+  | -- | A recorded group of a Codex hook isn't in Codex's @hooks.json@ as
+    -- Pantry wrote it: the file, and the group's event.
+    HooksChanged FilePath Text
   deriving stock (Eq, Show)
 
 data UninstallProblem
@@ -537,6 +622,9 @@ data UninstallProblem
     AmbiguousInstall Text [Text]
   | -- | The folder, and its differences, sorted by path.
     FolderDiffers FilePath [FileChange]
+  | -- | Codex's @hooks.json@ can't be read, so Pantry won't change it: the
+    -- file, and why.
+    UninstallBadCodexHooks FilePath HookProblem
   deriving stock (Eq, Show)
 
 -- | One entry removed, as @CATALOG/ENTRY@, and the tools it was removed
@@ -544,9 +632,16 @@ data UninstallProblem
 data Uninstalled = Uninstalled Text [Tool]
   deriving stock (Eq, Show)
 
+-- | Other groups in Codex's @hooks.json@ that moved to an earlier place
+-- when Pantry removed a hook's groups: the event, and how many. Codex
+-- asks you to approve each again.
+data HooksMoved = HooksMoved Text Int
+  deriving stock (Eq, Show)
+
 -- | Remove the named entries. Removes nothing when any name has a
--- problem. 'Left' holds every problem found.
-uninstall :: Dirs -> UninstallRequest -> IO (Either [UninstallProblem] [Uninstalled])
+-- problem. Returns what was removed, and the other groups in Codex's
+-- @hooks.json@ that moved, by event. 'Left' holds every problem found.
+uninstall :: Dirs -> UninstallRequest -> IO (Either [UninstallProblem] ([Uninstalled], [HooksMoved]))
 uninstall dirs req = do
   records <- readInstalls dirs
   checked <- forM (nub (uninstallNames req)) $ \arg -> do
@@ -565,7 +660,15 @@ uninstall dirs req = do
             diffs <- forM selected $ \i -> do
               exists <- doesDirectoryExist (installedFolder i)
               changes <- if exists then folderChanges i else pure []
-              pure [FolderDiffers (installedFolder i) changes | not (null changes), not (uninstallForce req)]
+              unreadable <- case installedHooks i of
+                Just _ -> do
+                  let f = codexHooksFile (installedFolder i)
+                  either (\why -> [UninstallBadCodexHooks f why]) (const []) <$> readCodexHooks f
+                Nothing -> pure []
+              -- An unreadable hooks.json says nothing about the groups in
+              -- it, so report only the folder's own differences alongside it.
+              let shown = if null unreadable then changes else [c | c <- changes, not (isHooksChange c)]
+              pure (unreadable <> [FolderDiffers (installedFolder i) shown | not (null shown), not (uninstallForce req)])
             let problems = concat diffs
             pure (if null problems then Right selected else Left problems)
   let problems = concat (lefts checked)
@@ -574,14 +677,33 @@ uninstall dirs req = do
     else do
       let removed = concat (rights checked)
       forM_ removed (removePathForcibly . installedFolder)
+      moved <- forM removed $ \i -> case installedHooks i of
+        Just groups -> do
+          let f = codexHooksFile (installedFolder i)
+              -- Without --force the groups are as Pantry wrote them, so
+              -- remove exactly those. With it, remove what still runs
+              -- from the hook's folder.
+              remove
+                | uninstallForce req = removePrefixed (installedFolder i)
+                | otherwise = removeGroups groups
+          readCodexHooks f >>= \case
+            Right top -> do
+              let (top', m) = remove top
+              writeCodexHooks f top'
+              pure m
+            Left _ -> pure []
+        Nothing -> pure []
       let gone = map installedFolder removed
       writeInstalls dirs (filter ((`notElem` gone) . installedFolder) records)
-      pure . Right $
+      pure . Right . (,totalMoved (concat moved)) $
         [ Uninstalled (installedCatalog i <> "/" <> installedEntry i) (sort' [installedTool x | x <- is])
         | is@(i : _) <- rights checked
         ]
   where
     sort' = sortOn fromEnum . nub
+    isHooksChange = \case
+      HooksChanged {} -> True
+      _ -> False
 
 -- Helpers -------------------------------------------------------------------
 
@@ -658,20 +780,22 @@ cachedSource dirs (Entry ref c) = case componentAvailability c of
     pure (if exists then Just (originAt single folder dest) else Nothing)
   _ -> pure Nothing
 
--- | Lists the files @pantry install@ would copy into a tool's folder,
--- with their SHA-256 hashes. For a skill: the folder's files without a
--- top @.git@, and the nearest license file above it as @LICENSE@ when
--- the folder has none. For an agent: the tool's 'agentFile' and
--- @LICENSE@, each when there is one.
-expectedFiles :: Origin -> ComponentType -> Tool -> IO (Map FilePath Text)
-expectedFiles origin ty tool = do
+-- | Lists the files @pantry install@ would copy into a tool's folder for
+-- the named entry, with their SHA-256 hashes. For a skill: the folder's
+-- files without a top @.git@, and the nearest license file above it as
+-- @LICENSE@ when the folder has none. For an agent: the tool's
+-- 'agentFile' and @LICENSE@, each when there is one. For a hook: as for a
+-- skill, without 'leftOutParts', and with @.claude-plugin/plugin.json@
+-- for Claude Code.
+expectedFiles :: Origin -> ComponentType -> Tool -> Text -> IO (Map FilePath Text)
+expectedFiles origin ty tool name = do
   license <- findLicense origin
   case ty of
     Agent -> do
       agent <- case (,) <$> agentFile tool <*> agentSource origin tool of
-        Just (name, path) -> do
+        Just (file, path) -> do
           exists <- doesFileExist path
-          if exists then (\h -> [(name, h)]) . hexHash <$> BS.readFile path else pure []
+          if exists then (\h -> [(file, h)]) . hexHash <$> BS.readFile path else pure []
         Nothing -> pure []
       licensed <- case license of
         Just (path, _) -> (\h -> [("LICENSE", h)]) . hexHash <$> BS.readFile path
@@ -679,11 +803,14 @@ expectedFiles origin ty tool = do
       pure (Map.fromList (agent <> licensed))
     _ -> do
       let folder = sourceFolder origin
-      entries <- listTree True folder
+          hook = ty == Hook
+      entries <- filter (\(rel, _) -> not (hook && leftOut rel)) <$> listTree True folder
       files <- Map.fromList <$> mapM (hashEntry folder) entries
-      case license of
+      let manifest = [(pluginJson, hexHash (pluginManifest name)) | hook, tool == ClaudeCode]
+      licensed <- case license of
         Just (path, False) -> (\h -> Map.insert "LICENSE" h files) . hexHash <$> BS.readFile path
         _ -> pure files
+      pure (Map.union (Map.fromList manifest) licensed)
 
 -- | The folder itself, and the license files in it and above it.
 -- With the flag set, the path is one file, and the license files are
@@ -747,7 +874,9 @@ sourceLabel c = maybe (either (const "") (Text.pack . locValue) storedP) sourceP
 qualified :: Entry -> Text
 qualified (Entry ref c) = refName ref <> "/" <> locValue (componentName c)
 
--- | Differences between an installed folder and its record.
+-- | Differences between an installed folder and its record. For a Codex
+-- hook, also each event with a recorded group that isn't in Codex's
+-- @hooks.json@ as Pantry wrote it, after the folder's differences.
 folderChanges :: Installed -> IO [FileChange]
 folderChanges i = do
   actual <- hashTree (installedFolder i)
@@ -755,12 +884,19 @@ folderChanges i = do
       changed = [FileChanged p | (p, h) <- Map.toList recorded, Just h' <- [Map.lookup p actual], h /= h']
       added = [FileAdded p | p <- Map.keys actual, Map.notMember p recorded]
       deleted = [FileDeleted p | p <- Map.keys recorded, Map.notMember p actual]
-  pure (sortOn changePath (changed <> added <> deleted))
+  hooks <- case installedHooks i of
+    Just groups -> do
+      let f = codexHooksFile (installedFolder i)
+      missing <- either (const (map fst groups)) (missingGroups groups) <$> readCodexHooks f
+      pure [HooksChanged f e | e <- missing]
+    Nothing -> pure []
+  pure (sortOn changePath (changed <> added <> deleted) <> hooks)
   where
     changePath = \case
       FileChanged p -> p
       FileAdded p -> p
       FileDeleted p -> p
+      HooksChanged p _ -> p
 
 -- | Each file under a folder, relative to it, with its SHA-256 hash. A
 -- symlink counts as a file, hashed from where it points, and is never
@@ -817,6 +953,55 @@ copyTree from to = do
         createDirectoryIfMissing True (takeDirectory (to </> rel))
         copyFile (from </> rel) (to </> rel)
 
+-- | A hook's @hooks/hooks.json@ in a folder.
+hooksFileIn :: FilePath -> FilePath
+hooksFileIn folder = folder </> "hooks" </> "hooks.json"
+
+-- | Where Pantry writes a Claude Code hook's plugin manifest.
+pluginJson :: FilePath
+pluginJson = ".claude-plugin/plugin.json"
+
+-- | True for a path, inside a hook's folder, that 'leftOutParts' names:
+-- a file at the top, or anything under a folder at the top.
+leftOut :: FilePath -> Bool
+leftOut rel = any covers leftOutParts
+  where
+    (top, rest) = break (== '/') rel
+    covers part = case reverse part of
+      '/' : folder -> reverse folder == top && not (null rest)
+      _ -> part == rel
+
+-- | Copies a hook's folder as 'copyTree' does, without 'leftOutParts'.
+copyHookTree :: FilePath -> FilePath -> IO ()
+copyHookTree from to = do
+  entries <- filter (not . leftOut . fst) <$> listTree True from
+  createDirectoryIfMissing True to
+  forM_ entries $ \(rel, isLink) ->
+    if isLink
+      then ioError (userError (rel <> " is a symlink"))
+      else do
+        createDirectoryIfMissing True (takeDirectory (to </> rel))
+        copyFile (from </> rel) (to </> rel)
+
+-- | Replaces a Codex hook's groups in Codex's @hooks.json@: removes what
+-- runs from the folder and adds the groups at the end. Returns the other
+-- groups that moved, by event.
+swapCodexGroups :: FilePath -> HookGroups -> IO [(Text, Int)]
+swapCodexGroups folder groups = do
+  let f = codexHooksFile folder
+  readCodexHooks f >>= \case
+    Right top -> do
+      let (top', moved) = removePrefixed folder top
+      writeCodexHooks f (addGroups groups top')
+      pure moved
+    -- planInstall refused an unreadable file, so this only happens when
+    -- it changed since. Leave it as it is.
+    Left _ -> pure []
+
+-- | Adds up moved groups by event, sorted by event.
+totalMoved :: [(Text, Int)] -> [HooksMoved]
+totalMoved moved = [HooksMoved e n | (e, n) <- Map.toList (Map.fromListWith (+) moved)]
+
 hexHash :: BS.ByteString -> Text
 hexHash = Text.decodeUtf8 . BL.toStrict . Builder.toLazyByteString . Builder.byteStringHex . SHA256.hash
 
@@ -846,6 +1031,7 @@ renderRecord installs =
            , "    files:"
            ]
         <> ["      " <> str (Text.pack p) <> ": " <> h | (p, h) <- Map.toList (installedFiles i)]
+        <> ["    hooks: " <> str (encodeGroups g) | Just g <- [installedHooks i]]
     -- Always double-quoted, so any path reads back unchanged.
     str t = "\"" <> Text.concatMap esc t <> "\""
     esc = \case

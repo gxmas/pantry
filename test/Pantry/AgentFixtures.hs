@@ -168,10 +168,10 @@ extras :: Up -> Up -> ([AE], [(FilePath, Text)])
 extras up bare =
   ( [ plainA ((agentE "needs-reviewer") {eRequires = ["code-reviewer"]})
     , plainA ((agentE "needs-skill") {eRequires = ["restate"]})
-    , plainA ((agentFor ["claude-code"] "needs-loose") {eRequires = ["planned-agent", "hook-thing"]})
+    , plainA ((agentFor ["claude-code"] "needs-loose") {eRequires = ["planned-agent", "script-thing"]})
     , plainA ((stored "skill-needs-agent") {eRequires = ["code-reviewer"]})
     , plainA ((planned "planned-agent") {eType = "agent"})
-    , plainA ((stored "hook-thing") {eType = "hook"})
+    , plainA ((stored "script-thing") {eType = "script"})
     , plainA (agentFor ["cursor"] "cursor-agent")
     , plainA (refAgent up ["claude-code", "codex"] "md-only-ref" "crew/md-only")
     , plainA (refAgent up ["claude-code", "codex"] "toml-only-ref" "crew/toml-only")
@@ -198,7 +198,7 @@ extras up bare =
       , storedAgentFiles "needs-loose" [ClaudeCode]
       , [ ("components/skill-needs-agent/LICENSE", mit)
         , ("components/skill-needs-agent/SKILL.md", skillMd "skill-needs-agent")
-        , ("components/hook-thing/LICENSE", mit)
+        , ("components/script-thing/LICENSE", mit)
         , ("components/cursor-agent/LICENSE", mit)
         ]
       ]
@@ -304,7 +304,7 @@ upgradeAll sc names = do
     Left ps -> fail ("planUpgrade failed: " <> show ps)
     Right (notes, items) ->
       runUpgrade (scDirs sc) items >>= \case
-        Right xs -> pure (notes, xs)
+        Right (xs, _) -> pure (notes, xs)
         Left ps -> fail ("runUpgrade failed: " <> show ps)
 
 upgradeProblemsOf :: Sc -> [Text] -> Bool -> IO [UpgradeProblem]

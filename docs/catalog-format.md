@@ -61,7 +61,8 @@ optional are required for every entry, whatever its `type`.
   `LICENSE` file. For a
   `skill`, it must also hold a `SKILL.md`. When that file's frontmatter
   sets `name`, the `name` must equal the entry's `name`. For an `agent`,
-  see [Agent files](#agent-files).
+  see [Agent files](#agent-files). For a `hook`, see
+  [Hook files](#hook-files).
   Together with `source.commit`, it sets how an entry installs:
   - stored: has `path`. Install reads the catalog. Local edits allowed.
   - referenced: no `path`, has `source.commit`. Install fetches upstream
@@ -198,3 +199,102 @@ A referenced agent that is one file upstream, with another name there:
 ```
 
 The agent shows up in Claude Code as `review-bot`.
+
+## Hook files
+
+A hook runs a command when something happens in a session, such as
+before the agent runs a Bash command. A hook entry's folder holds:
+
+- `hooks/hooks.json`: the hooks, in the format of a Claude Code plugin's
+  `hooks/hooks.json`.
+- The scripts the hooks run, in any folder other than the ones listed
+  below, such as `scripts/`.
+- `LICENSE`.
+
+`hooks/hooks.json` holds one object. Its `hooks` field maps each event
+to a list of groups. A group has an optional `matcher`, a string, and a
+`hooks` list of handlers. A handler is an object whose `type` is
+`command` and whose `command` is the shell command to run:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/guard.sh"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+A command finds the hook's own files through `${CLAUDE_PLUGIN_ROOT}`,
+the folder Pantry installed the hook into. Claude Code fills it in
+itself. For Codex, Pantry sets it before the command. Put the variable
+in double quotes, so a path with spaces stays one word.
+
+Pantry checks `hooks/hooks.json` against each tool in `works_with`:
+
+- It parses as JSON and has the shape above, with at least one handler.
+- Every handler's `type` is `command`. Pantry doesn't install the other
+  types, `http`, `mcp_tool`, `prompt`, and `agent`, yet.
+- No command runs a file in a folder Pantry doesn't copy, such as
+  `${CLAUDE_PLUGIN_ROOT}/bin/guard.sh`.
+- For `codex`:
+  - Every event is one Codex has: `PreModelRequest`,
+    `PostModelRequest`, `PreToolUse`, `PermissionRequest`,
+    `PostToolUse`, `PreCompact`, `PostCompact`, `SessionStart`,
+    `SessionEnd`, `UserPromptSubmit`, `SubagentStart`, `SubagentStop`,
+    `Stop`, and `Interrupt`.
+  - Every handler field is one Codex reads: `type`, `command`,
+    `commandWindows`, `timeout`, `async`, `statusMessage`, and
+    `onFailure`. Codex ignores other fields, such as `args`, `shell`, and
+    `if`, so the hook would run differently there.
+  - No command uses `CLAUDE_PLUGIN_DATA`, `CLAUDE_PROJECT_DIR`, or a
+    `CLAUDE_PLUGIN_OPTION_` variable. Codex doesn't set them.
+
+Claude Code also loads other parts of a plugin folder, such as skills,
+agents, and MCP servers. So a hook's folder can't hold these, and
+`pantry validate` rejects a stored hook that does:
+
+- `.claude-plugin/`
+- `skills/`, or a `SKILL.md` at the top of the folder
+- `commands/`
+- `agents/`
+- `.mcp.json`
+- `.lsp.json`
+- `output-styles/`
+- `workflows/`
+- `themes/`
+- `monitors/`
+- `bin/`, which Claude Code adds to the Bash tool's `PATH`
+
+A referenced hook's `source.path` names a folder laid out the same way,
+such as a Claude Code plugin's root. Pantry checks its `hooks/hooks.json`
+when it installs it, and leaves out the folders above when it copies
+it. So you can point at an upstream plugin and install only its hooks.
+
+## Example: hooks
+
+A stored hook for both tools:
+
+```yaml
+- name: guard-rm
+  type: hook
+  category: safety
+  path: components/guard-rm
+  status: ready
+  works_with: [claude-code, codex]
+  invocation: auto
+  description: Stops the agent from running rm -rf on your home folder.
+```
+
+```
+components/guard-rm/
+  hooks/hooks.json
+  scripts/guard.sh
+  LICENSE
+```

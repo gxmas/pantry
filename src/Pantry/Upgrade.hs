@@ -26,6 +26,7 @@ import Data.Text qualified as Text
 import Pantry.Catalog
 import Pantry.Catalogs (CatalogError (..), Dirs (..))
 import Pantry.Entries
+import Pantry.Hook (codexHooksFile)
 import Pantry.Install
 import Pantry.Subscriptions (Subscription (..), readSubscriptions)
 import System.Directory (doesDirectoryExist)
@@ -194,7 +195,13 @@ planUpgrade dirs req =
           else Left allProblems
   where
     planGroup records entries requested (entry, installs) = do
-      let folders = [ToolFolder (installedTool i) (takeDirectory (installedFolder i)) (takeDirectory (installedFolder i)) | i <- installs]
+      let folders =
+            [ ToolFolder tool dir dir dir hooksFile
+            | i <- installs
+            , let tool = installedTool i
+                  dir = takeDirectory (installedFolder i)
+                  hooksFile = if tool == Codex then Just (codexHooksFile (installedFolder i)) else Nothing
+            ]
           -- Folders were checked against the record before this, so the
           -- install check that refuses changed folders is skipped.
           request = InstallRequest [] Nothing True
@@ -270,7 +277,7 @@ pickNamed req statuses names = (concat problems, concat notes, concat picked)
             (_, Nothing) -> ([], [], [])
 
 -- | Installs the new versions, all or nothing, and updates the record.
-runUpgrade :: Dirs -> [UpgradeItem] -> IO (Either [InstallProblem] [Installed])
+runUpgrade :: Dirs -> [UpgradeItem] -> IO (Either [InstallProblem] ([Installed], [HooksMoved]))
 runUpgrade dirs = runInstall dirs . map upgradePlan
 
 -- | Renders the plan as @pantry upgrade@ prints it before asking.
@@ -337,7 +344,7 @@ statusOne dirs names entries skipped i = do
         cachedSource dirs entry >>= \case
           Nothing -> pure UpdateUnknown
           Just origin -> do
-            files <- expectedFiles origin (installedType i) (installedTool i)
+            files <- expectedFiles origin (installedType i) (installedTool i) (installedEntry i)
             pure (if files == installedFiles i then UpToDate else UpdateAvailable)
 
 entryKey :: Entry -> (Text, Text)

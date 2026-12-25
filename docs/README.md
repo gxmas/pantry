@@ -22,6 +22,8 @@ why Pantry works the way it does.
   ones you changed.
 - [Install agents](install-agents.md): install an agent, and find it in
   each tool.
+- [Install hooks](install-hooks.md): install a hook, approve it in
+  Codex, check it in Claude Code, and remove it.
 - [Release a new version](release.md): for maintainers. Tag a release,
   build the arm64 macOS binary on a Mac, and update the Homebrew tap.
 

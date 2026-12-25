@@ -65,7 +65,7 @@ toolFoldersSpec = describe "toolFolders" $ do
       let cfg = scRoot sc </> "claude-cfg"
       createDirectoryIfMissing True cfg
       toolFolders (bareEnv sc) {envClaudeConfigDir = Just cfg}
-        `shouldReturn` ([ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents")], [])
+        `shouldReturn` ([ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents") (cfg </> "skills") Nothing], [])
 
   it "prefers CLAUDE_CONFIG_DIR over ~/.claude when both exist" $
     withScene $ \sc -> do
@@ -73,13 +73,13 @@ toolFoldersSpec = describe "toolFolders" $ do
       createDirectoryIfMissing True cfg
       createDirectoryIfMissing True (home sc </> ".claude")
       toolFolders (bareEnv sc) {envClaudeConfigDir = Just cfg}
-        `shouldReturn` ([ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents")], [])
+        `shouldReturn` ([ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents") (cfg </> "skills") Nothing], [])
 
   it "finds claude-code through ~/.claude when CLAUDE_CONFIG_DIR isn't set" $
     withScene $ \sc -> do
       void (withClaudeOnly sc)
       toolFolders (bareEnv sc)
-        `shouldReturn` ([ToolFolder ClaudeCode (home sc </> ".claude" </> "skills") (home sc </> ".claude" </> "agents")], [])
+        `shouldReturn` ([ToolFolder ClaudeCode (home sc </> ".claude" </> "skills") (home sc </> ".claude" </> "agents") (home sc </> ".claude" </> "skills") Nothing], [])
 
   it "skips claude-code when CLAUDE_CONFIG_DIR is set but missing" $
     withScene $ \sc -> do
@@ -103,7 +103,7 @@ toolFoldersSpec = describe "toolFolders" $ do
       createDirectoryIfMissing True (xdg </> "claude")
       createDirectoryIfMissing True (home sc </> ".codex")
       toolFolders (bareEnv sc) {envXdgConfigHome = Just xdg}
-        `shouldReturn` ([ToolFolder Codex (codexSkills sc) (home sc </> ".codex" </> "agents")], [ClaudeXdgOnly])
+        `shouldReturn` ([ToolFolder Codex (codexSkills sc) (home sc </> ".codex" </> "agents") (home sc </> ".codex" </> "pantry" </> "hooks") (Just (home sc </> ".codex" </> "hooks.json"))], [ClaudeXdgOnly])
 
   it "doesn't warn when ~/.claude exists too" $
     withScene $ \sc -> do
@@ -122,7 +122,7 @@ toolFoldersSpec = describe "toolFolders" $ do
       (folders, warnings) <-
         toolFolders (bareEnv sc) {envXdgConfigHome = Just xdg, envClaudeConfigDir = Just cfg}
       warnings `shouldBe` []
-      folders `shouldBe` [ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents")]
+      folders `shouldBe` [ToolFolder ClaudeCode (cfg </> "skills") (cfg </> "agents") (cfg </> "skills") Nothing]
 
   it "doesn't warn when $XDG_CONFIG_HOME has no claude folder" $
     withScene $ \sc -> do
@@ -134,14 +134,14 @@ toolFoldersSpec = describe "toolFolders" $ do
     withScene $ \sc -> do
       createDirectoryIfMissing True (home sc </> ".codex")
       toolFolders (bareEnv sc)
-        `shouldReturn` ([ToolFolder Codex (home sc </> ".agents" </> "skills") (home sc </> ".codex" </> "agents")], [])
+        `shouldReturn` ([ToolFolder Codex (home sc </> ".agents" </> "skills") (home sc </> ".codex" </> "agents") (home sc </> ".codex" </> "pantry" </> "hooks") (Just (home sc </> ".codex" </> "hooks.json"))], [])
 
   it "finds codex through CODEX_HOME, still installing into ~/.agents/skills" $
     withScene $ \sc -> do
       let ch = scRoot sc </> "codex-home"
       createDirectoryIfMissing True ch
       toolFolders (bareEnv sc) {envCodexHome = Just ch}
-        `shouldReturn` ([ToolFolder Codex (home sc </> ".agents" </> "skills") (ch </> "agents")], [])
+        `shouldReturn` ([ToolFolder Codex (home sc </> ".agents" </> "skills") (ch </> "agents") (ch </> "pantry" </> "hooks") (Just (ch </> "hooks.json"))], [])
 
   it "never uses $CODEX_HOME/skills" $
     withScene $ \sc -> do
@@ -154,8 +154,8 @@ toolFoldersSpec = describe "toolFolders" $ do
     withScene $ \sc -> do
       void (withTools sc)
       toolFolders (bareEnv sc)
-        `shouldReturn` ( [ ToolFolder ClaudeCode (claudeSkills sc) (home sc </> ".claude" </> "agents")
-                         , ToolFolder Codex (codexSkills sc) (home sc </> ".codex" </> "agents")
+        `shouldReturn` ( [ ToolFolder ClaudeCode (claudeSkills sc) (home sc </> ".claude" </> "agents") (claudeSkills sc) Nothing
+                         , ToolFolder Codex (codexSkills sc) (home sc </> ".codex" </> "agents") (home sc </> ".codex" </> "pantry" </> "hooks") (Just (home sc </> ".codex" </> "hooks.json"))
                          ]
                        , []
                        )
@@ -343,8 +343,8 @@ planSpec = describe "planInstall" $ do
       withScene $ \sc -> do
         void (standard sc)
         env <- withTools sc
-        planProblems sc env (req ["official/hooky"])
-          `shouldReturn` [NotInstallable "official/hooky" Hook]
+        planProblems sc env (req ["official/scripty"])
+          `shouldReturn` [NotInstallable "official/scripty" Script]
 
     it "reports NoSkillMd for a referenced folder without SKILL.md" $
       withScene $ \sc -> do
@@ -500,10 +500,10 @@ planSpec = describe "planInstall" $ do
           planProblems
             sc
             env
-            (req ["official/planned-thing", "official/hooky", "nope", "official/mismatch", "official/restate"])
+            (req ["official/planned-thing", "official/scripty", "nope", "official/mismatch", "official/restate"])
         ps
           `shouldMatchList` [ IsPlanned "official/planned-thing"
-                            , NotInstallable "official/hooky" Hook
+                            , NotInstallable "official/scripty" Script
                             , LookupFailed "nope" NoEntry
                             , NameMismatch "official/mismatch" "other"
                             ]
@@ -628,8 +628,8 @@ runSpec = describe "runInstall" $ do
             Map.fromList
               [("LICENSE", shaMit), ("SKILL.md", shaRestateSkill), ("refs/guide.md", shaGuide)]
       installed
-        `shouldMatchList` [ Installed "restate" "official" (Just (stCommit std)) ClaudeCode (claudeSkills sc </> "restate") files Nothing Skill
-                          , Installed "restate" "official" (Just (stCommit std)) Codex (codexSkills sc </> "restate") files Nothing Skill
+        `shouldMatchList` [ Installed "restate" "official" (Just (stCommit std)) ClaudeCode (claudeSkills sc </> "restate") files Nothing Skill Nothing
+                          , Installed "restate" "official" (Just (stCommit std)) Codex (codexSkills sc </> "restate") files Nothing Skill Nothing
                           ]
 
   it "hashes the referenced entry's files as installed, with the copied license" $
@@ -653,6 +653,7 @@ runSpec = describe "runInstall" $ do
                        )
                        (Just (upC1 (stUp std)))
                        Skill
+                       Nothing
                    ]
 
   it "records every hash as 64 lowercase hex digits" $
@@ -774,8 +775,8 @@ readInstallsSpec = describe "readInstalls" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "restate" "official" (Just "cec90769d138b1fedc12e12530c281c6477fe295") ClaudeCode "/home/you/.claude/skills/restate" (Map.fromList [("LICENSE", hash), ("SKILL.md", hash)]) Nothing Skill
-                       , Installed "mine" "local" Nothing Codex "/home/you/.agents/skills/mine" (Map.fromList [("SKILL.md", hash)]) Nothing Skill
+        `shouldReturn` [ Installed "restate" "official" (Just "cec90769d138b1fedc12e12530c281c6477fe295") ClaudeCode "/home/you/.claude/skills/restate" (Map.fromList [("LICENSE", hash), ("SKILL.md", hash)]) Nothing Skill Nothing
+                       , Installed "mine" "local" Nothing Codex "/home/you/.agents/skills/mine" (Map.fromList [("SKILL.md", hash)]) Nothing Skill Nothing
                        ]
 
 -- ---------------------------------------------------------------------
@@ -1338,11 +1339,11 @@ hardeningSpec = describe "hardening" $ do
               sc
               "rq"
               [ (stored "needs-planned") {eRequires = ["pl"]}
-              , (stored "needs-hook") {eRequires = ["hk"]}
+              , (stored "needs-script") {eRequires = ["hk"]}
               , (stored "needs-both") {eRequires = ["pl", "hk"]}
               , (stored "needs-all") {eRequires = ["pl", "hk", "sk"]}
               , planned "pl"
-              , (stored "hk") {eType = "hook"}
+              , (stored "hk") {eType = "script"}
               , stored "sk"
               ]
               []
@@ -1353,12 +1354,12 @@ hardeningSpec = describe "hardening" $ do
         (_, items) <- planOk sc env (req ["rq/needs-planned"])
         map itemName items `shouldBe` ["needs-planned"]
 
-    it "doesn't block an install when the required entry can't be installed, such as a hook" $
+    it "doesn't block an install when the required entry can't be installed, such as a script" $
       withScene $ \sc -> do
         scene sc
         env <- withClaudeOnly sc
-        (_, items) <- planOk sc env (req ["rq/needs-hook"])
-        map itemName items `shouldBe` ["needs-hook"]
+        (_, items) <- planOk sc env (req ["rq/needs-script"])
+        map itemName items `shouldBe` ["needs-script"]
 
     it "doesn't block when it requires only planned and uninstallable entries" $
       withScene $ \sc -> do
@@ -1543,5 +1544,5 @@ uninstallHardeningSpec = describe "uninstall of folders with extra content" $ do
       folder <- installed sc
       createFileLink "." (folder </> "loop")
       result <- timeout 20000000 (uninstall (scDirs sc) (ureq ["restate"]) {uninstallForce = True})
-      result `shouldBe` Just (Right [Uninstalled "official/restate" [ClaudeCode]])
+      result `shouldBe` Just (Right ([Uninstalled "official/restate" [ClaudeCode]], []))
       doesPathExist folder `shouldReturn` False

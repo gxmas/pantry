@@ -155,7 +155,7 @@ upgradeOk :: Sc -> UpgradeRequest -> IO ([UpgradeNote], [Installed])
 upgradeOk sc r = do
   (notes, items) <- planUp sc r
   runUpgrade (scDirs sc) items >>= \case
-    Right xs -> pure (notes, xs)
+    Right (xs, _) -> pure (notes, xs)
     Left ps -> fail ("runUpgrade failed: " <> show ps)
 
 -- | Table rows without trailing spaces.
@@ -164,7 +164,7 @@ rows = map Text.stripEnd . Text.lines
 
 inst :: Text -> Text -> Tool -> Installed
 inst entry catalog tool =
-  Installed entry catalog Nothing tool ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill
+  Installed entry catalog Nothing tool ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill Nothing
 
 st :: Text -> Text -> Tool -> Update -> [FileChange] -> InstallStatus
 st entry catalog tool = InstallStatus (inst entry catalog tool)
@@ -237,7 +237,7 @@ recordSpec = describe "the install record" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "tidy" "official" (Just commit) Codex "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill
+        `shouldReturn` [ Installed "tidy" "official" (Just commit) Codex "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill Nothing
                        ]
 
 -- ---------------------------------------------------------------------
@@ -1347,7 +1347,7 @@ runSpec' = describe "runUpgrade" $ do
       _ <- simple sc
       env <- withClaudeOnly sc
       installed <- installOk sc env (req ["official/restate"])
-      runUpgrade (scDirs sc) [] `shouldReturn` Right []
+      runUpgrade (scDirs sc) [] `shouldReturn` Right ([], [])
       readInstalls (scDirs sc) `shouldReturn` installed
       doesDirectoryExist (claudeSkills sc </> "restate") `shouldReturn` True
 

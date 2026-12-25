@@ -126,6 +126,31 @@ differs from the entry's name, set `source.name` to it:
 Pantry checks the upstream file when someone installs it, not when you
 run `pantry validate`.
 
+### Add a hook
+
+A hook is a `hooks/hooks.json` file in the format of a Claude Code
+plugin, plus the scripts it runs.
+[Hook files](catalog-format.md#hook-files) gives what the file must hold
+and which folders a hook can't have.
+
+To keep a copy in the catalog:
+
+1. Put `hooks/hooks.json`, the scripts, and a `LICENSE` file in a
+   folder, such as `components/guard-rm/`. Keep the scripts out of
+   `bin/`, such as in `scripts/`.
+2. In each command, find the scripts through
+   `"${CLAUDE_PLUGIN_ROOT}"`, such as
+   `"${CLAUDE_PLUGIN_ROOT}"/scripts/guard.sh`.
+3. Add the entry with `type: hook` and `path`, as for a stored skill.
+   List `codex` in `works_with` only when the hook uses events and
+   fields Codex has.
+
+To point at the hooks of an upstream Claude Code plugin, set
+`source.path` to the plugin's folder. Pantry installs only the hooks and
+the files they run, not the plugin's skills, agents, or MCP servers.
+Pantry checks the upstream `hooks/hooks.json` when someone installs it,
+not when you run `pantry validate`.
+
 ### List something you plan to add (planned)
 
 Leave out `path`, `status`, and `source.commit`. The entry shows up in the

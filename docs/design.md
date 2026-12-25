@@ -235,6 +235,45 @@ the file. Pantry installs upstream files unchanged and can't rename one,
 so a referenced agent's `name` must equal `source.name`, and the install
 plan shows that name.
 
+## How hooks install
+
+Both tools describe a hook the same way: an event, such as
+`PreToolUse`, a matcher, such as `Bash`, and a command to run. They
+differ in where they read hooks from.
+
+Claude Code reads hooks from `settings.json`, which also holds your
+other settings and which Claude Code rewrites itself, and from plugins.
+A folder in the skills folder that holds `.claude-plugin/plugin.json`
+loads as a plugin without an install step, as
+[Claude Code's plugin loading reference](https://code.claude.com/docs/en/plugins/loading)
+describes. So Pantry installs a Claude Code hook as such a folder, and
+never edits `settings.json`. Status, upgrade, and uninstall then work on
+the folder, as for a skill. An organization's managed settings can turn
+these plugins off without an error, which is the cost of this choice.
+
+Codex has no such folder. It reads hooks from `$CODEX_HOME/hooks.json`
+and from `[hooks]` in `config.toml`, as `discovery.rs` in
+`codex-rs/hooks/src/engine/` shows. Pantry writes to `hooks.json`,
+because `config.toml` also holds Codex's record of the hooks you
+approved. Codex rejects unknown fields in `hooks.json`, so Pantry can't
+mark its groups. It records them instead, exactly as it wrote them, and
+finds them by matching.
+
+Codex records each approval by the hook's place in the file. Adding at
+the end moves nothing, so Pantry always adds there. Removing a group
+moves the later ones, and Codex asks for those again, so Pantry says how
+many moved. Pantry never writes approvals itself: that would run a
+command you never saw.
+
+A catalog writes a hook once, as a Claude Code plugin's
+`hooks/hooks.json`. Many hooks already ship that way, so a referenced
+entry can point at an upstream plugin unchanged. Codex reads the same
+event, matcher, and handler fields. Where the tools differ, such as
+events only Claude Code has, or `args`, which Codex ignores, Pantry
+refuses the hook for Codex instead of installing one that behaves
+differently. Codex sets no `CLAUDE_PLUGIN_ROOT` for hooks in
+`hooks.json`, so Pantry puts an `export` of it before each command.
+
 ## What install promises
 
 - **Uninstall removes only what install wrote.** The install record keeps
@@ -378,10 +417,6 @@ machine that stopped starting, shows up there before the next release.
 
 - **`requires` across catalogs.** Format 1 only resolves names within the
   same catalog.
-- **Hooks.** A hook is a script plus an entry in a settings file:
-  `~/.claude/settings.json` for Claude Code, which also holds your other
-  settings, and `~/.codex/hooks.json` for Codex. Install must add exactly
-  one entry there, and uninstall must remove exactly that entry.
 - **Project installs.** Both tools also read skills from the project,
   in `.claude/skills` and `.agents/skills`. Pantry installs user-wide only.
 - **Editing the subscriptions file during `catalog add`.** Pantry reads

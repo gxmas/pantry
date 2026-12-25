@@ -12,10 +12,10 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry catalog update`](#pantry-catalog-update) | Fetches the latest commit of your catalogs. |
 | [`pantry list`](#pantry-list) | Lists the entries in your catalogs. |
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
-| [`pantry install`](#pantry-install) | Installs skills and agents into Claude Code and Codex. |
-| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills and agents. |
+| [`pantry install`](#pantry-install) | Installs skills, agents, and hooks into Claude Code and Codex. |
+| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills, agents, and hooks. |
 | [`pantry status`](#pantry-status) | Shows which installs have an update or changed. |
-| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills and agents. |
+| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills, agents, and hooks. |
 | [`pantry site`](#pantry-site) | Builds a browse page for a catalog. |
 
 `validate` prints problems on standard output. The other commands print
@@ -412,11 +412,18 @@ After installing, one line per entry:
 installed official/restate for claude-code, codex
 ```
 
+After installing a hook into Codex, Pantry prints a note on standard
+error:
+
+```
+note: Codex runs official/guard-rm only after you approve it: start Codex and trust it under "Hooks need review", or use /hooks
+```
+
 When a check fails, Pantry installs nothing, for any entry, and prints
 one line per problem on standard error:
 
 - `error: NAME is planned, so it can't be installed yet`
-- `error: NAME is a TYPE; Pantry installs only skills and agents for now`
+- `error: NAME is a TYPE; Pantry installs only skills, agents, and hooks for now`
 - `error: NAME doesn't work with TOOL`
 - `error: Pantry can't install into cursor yet`
 - `error: NAME: no tool to install into; Pantry found neither Claude Code nor Codex`
@@ -441,6 +448,22 @@ one line per problem on standard error:
     `name: 123`.
 - `error: NAME: FILE is named "OTHER", not "EXPECTED"`. `EXPECTED` is the
   entry's `source.name` when it sets one, and the entry's name otherwise.
+- `error: NAME has no hooks/hooks.json`
+- `error: NAME: hooks/hooks.json isn't a hook TOOL runs: REASON`, where
+  `TOOL` is `Claude Code` or `Codex`, and `WHERE` names a place in the
+  file, such as `hooks.PreToolUse[0].hooks[1]`, or `the file` itself.
+  `REASON` is one of:
+  - `it isn't valid JSON: MESSAGE`
+  - `WHERE must be an object`, `WHERE must be a list`, or
+    `WHERE must be a string`
+  - `it has no hooks`
+  - `WHERE has type "TYPE"; Pantry installs only "command" hooks`
+  - `WHERE runs a file in FOLDER, which Pantry doesn't copy`
+  - `Codex has no event "EVENT"`
+  - `Codex ignores "FIELD" in WHERE`
+  - `Codex doesn't set VARIABLE, which WHERE uses`
+- `error: CODEX_HOME/hooks.json isn't a hooks file Codex reads: REASON`,
+  with the path in full. Pantry doesn't change it.
 - `error: NAME requires A, B, which aren't installed for TOOL`
 - `error: NAME: no license file in UPSTREAM or the folders above it`
 - `error: FOLDER exists and Pantry didn't install it; use --force to replace it`
@@ -473,7 +496,7 @@ stop following the catalog.
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
 | `--tool TOOL` | Remove from this tool only. |
-| `--force` | Delete the folder even when its files changed. |
+| `--force` | Delete the folder even when its files changed. For a Codex hook, also remove its groups from `hooks.json` when you edited them. |
 
 ### Output
 
@@ -490,7 +513,18 @@ and prints one of these on standard error:
 - `error: "ENTRY" is installed from more than one catalog; name one of: A/ENTRY, B/ENTRY`
 - `error: FOLDER changed since Pantry installed it; use --force to delete it`,
   followed by one line per changed, added, or deleted file:
-  `  changed: FILE`, `  added: FILE`, or `  deleted: FILE`.
+  `  changed: FILE`, `  added: FILE`, or `  deleted: FILE`. For a Codex
+  hook, a group that isn't in `hooks.json` as Pantry wrote it adds
+  `  changed: HOOKS_FILE (EVENT)`.
+- `error: CODEX_HOME/hooks.json isn't a hooks file Codex reads: REASON`,
+  as for `pantry install`.
+
+After removing a Codex hook, Pantry prints a note on standard error for
+each event where your other groups moved:
+
+```
+note: Codex will ask you to approve 1 PreToolUse hook again, because its place in hooks.json changed
+```
 
 When the installed folder is already gone, Pantry removes the entry from
 the record and prints the usual line.
@@ -591,6 +625,9 @@ upgrade official/restate
   install time. `was` is left out when Pantry doesn't know the old
   commit, such as for a `path` catalog.
 - `into` lists each folder to replace and its tool.
+
+After upgrading a hook in Codex, Pantry prints the same approval note as
+`pantry install`, because Codex asks again for each changed hook.
 
 Then Pantry asks `Upgrade? [y/N] `, as `pantry install` asks, with the
 same rules for `--yes`, standard input, and the end of input.
@@ -743,7 +780,9 @@ with 1.
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
 | `$XDG_STATE_HOME/pantry/installed.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
 | `$XDG_CACHE_HOME/pantry/sources/` | upstream folders fetched for referenced entries | `install` | `install` |
-| Each tool's skills and agents folders | installed skills and agents, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
+| Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
+| `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` add or remove Pantry's groups. |
+| `$CODEX_HOME/hooks.json.pantry-backup` | `hooks.json` as it was before Pantry's last change | nothing | `install`, `upgrade`, and `uninstall` |
 
 When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
 Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.

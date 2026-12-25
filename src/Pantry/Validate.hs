@@ -4,6 +4,7 @@ module Pantry.Validate
   ) where
 
 import Control.Exception (IOException, try)
+import Control.Monad (filterM)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as BL
 import Data.List (isPrefixOf, sort, sortOn)
@@ -15,6 +16,7 @@ import Pantry.Catalog
 import Data.Text.Encoding qualified as Text
 import Pantry.Diagnostic (Diagnostic (..), Pos)
 import Pantry.Agent (agentFile, agentProblemText, readAgent, toolLabel)
+import Pantry.Hook (hookProblemText, leftOutParts, readHooks)
 import Pantry.Skill (skillName)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
 import System.FilePath (isAbsolute, splitDirectories, (</>))
@@ -102,6 +104,7 @@ checkFiles dir outline = do
                     skill <- case entryType e of
                       Just "skill" -> checkSkill e path target
                       Just "agent" -> checkAgent e path target
+                      Just "hook" -> checkHook e path target
                       _ -> pure []
                     pure $
                       [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink; install doesn't copy symlinks")
@@ -145,6 +148,32 @@ checkFiles dir outline = do
                     | set /= locValue name ->
                         [at name (Text.pack file <> " in " <> shown path <> " sets name " <> quoted set <> "; it must match the entry's name " <> quoted (locValue name))]
                   _ -> []
+    -- A hook's folder holds hooks/hooks.json, which each tool in
+    -- works_with runs, and none of the parts Claude Code would load as
+    -- more than a hook.
+    checkHook e path target = do
+      parts <- filterM (present target) leftOutParts
+      let partProblems =
+            [ at path (shown path <> " has " <> Text.pack part <> ", which Claude Code would load as more than a hook")
+            | part <- parts
+            ]
+          file = target </> "hooks" </> "hooks.json"
+      exists <- doesFileExist file
+      fileProblems <-
+        if not exists
+          then pure [at path (shown path <> " has no hooks/hooks.json, which a hook needs")]
+          else do
+            bytes <- BS.readFile file
+            pure
+              [ at path ("hooks/hooks.json in " <> shown path <> " isn't a hook " <> toolLabel tool <> " runs: " <> hookProblemText why)
+              | tool <- [ClaudeCode, Codex]
+              , toolName tool `elem` fromMaybe [] (entryWorksWith e)
+              , Left why <- [readHooks tool bytes]
+              ]
+      pure (partProblems <> fileProblems)
+    present target part = case reverse part of
+      '/' : folder -> doesDirectoryExist (target </> reverse folder)
+      _ -> doesFileExist (target </> part)
     shown p = "path " <> quoted (Text.pack (locValue p))
 
 -- | True when the path, with symlinks resolved, is the root or under it.
