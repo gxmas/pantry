@@ -31,8 +31,8 @@ You need:
    The tag must be `v` followed by the version in `pantry.cabal`, or
    `release.yml` stops.
 
-`release.yml` publishes the release with the Linux binary within a few
-minutes. The arm64 macOS binary follows when GitHub starts a machine
+`release.yml` publishes the release with the Linux binary and
+`install.sh`, with the version written in, within a few minutes. The arm64 macOS binary follows when GitHub starts a machine
 for it, and the Intel macOS binary in about 25 to 60 minutes. When all
 three are there, `release.yml` updates the formula.
 
@@ -78,8 +78,14 @@ when GitHub starts no machine for it.
 ## Check the release
 
 1. Open the release on GitHub. It lists three `.tar.gz` files, each with
-   a `.sha256` file.
-2. Check the formula:
+   a `.sha256` file, and `install.sh`.
+2. Check the install script in a throwaway folder:
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | PANTRY_INSTALL_DIR=/tmp/pantry-check sh
+   /tmp/pantry-check/pantry --version
+   ```
+3. Check the formula:
 
    ```sh
    brew update

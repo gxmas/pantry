@@ -35,6 +35,8 @@ why Pantry works the way it does.
 
 - [Command-line reference](cli.md): every command, its output, and its
   exit codes.
+- [Install script](install-script.md): what `install.sh` does, its
+  environment variables, its messages, and its exit codes.
 - [Catalog format](catalog-format.md): every field and rule in
   `catalog.yaml`.
 - [Installs](installs.md): where `pantry install` puts skills, what it

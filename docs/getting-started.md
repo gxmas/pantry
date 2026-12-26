@@ -5,21 +5,19 @@ it, and let `pantry validate` find a mistake in it. Then you fetch the
 default catalog, follow your own, browse the entries of both, and install
 your skill into Claude Code. It takes about ten minutes.
 
-You need git and Claude Code. On macOS, you also need
-[Homebrew](https://brew.sh).
+You need git, curl, and Claude Code.
 
 ## Install Pantry
 
-1. Install Pantry with Homebrew:
+1. Install Pantry:
 
    ```sh
-   brew install gxmas/pantry/pantry
+   curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
    ```
 
-   On Linux without Homebrew, download
-   `pantry-0.4.0-x86_64-linux.tar.gz` from the
-   [latest release](https://github.com/gxmas/pantry/releases/latest),
-   unpack it, and put `pantry` on your PATH.
+   The script puts `pantry` in `~/.local/bin`. When it prints a line to
+   add to your shell's startup file, add it and open a new terminal.
+   With Homebrew, `brew install gxmas/pantry/pantry` works too.
 
 2. Check that it runs:
 

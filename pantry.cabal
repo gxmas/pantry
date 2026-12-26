@@ -105,6 +105,7 @@ test-suite spec
     Pantry.InstallFixtures
     Pantry.InstallAgentSpec
     Pantry.InstallHookSpec
+    Pantry.InstallScriptSpec
     Pantry.InstallSpec
     Pantry.DriftSpec
     Pantry.MaintainCliSpec

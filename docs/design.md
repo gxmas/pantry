@@ -443,6 +443,21 @@ A tag such as `v0.1.0` runs `release.yml`, which must match `version` in
   `HOMEBREW_TAP_TOKEN` secret. A manual run with `platform` set to
   `none` only updates the formula, which the arm64 script uses after its
   upload.
+- **An install script beside the binaries.** `release.yml` writes the
+  version into `scripts/install.sh` and attaches it to the release, so
+  `releases/latest/download/install.sh` always matches the newest
+  binaries and needs no API call to learn the version. It goes out with
+  the Linux binary, before the macOS files exist, because the latest
+  release changes the moment it's published: a later upload would leave
+  that URL broken for everyone. A Mac user in that hour gets an error
+  that says the files can take an hour to appear.
+- **The script never edits your files.** It doesn't touch your shell
+  startup files and never asks a question. When its folder isn't on your
+  PATH, it prints the line to add. It installs into `~/.local/bin`
+  without root, the same XDG layout as Pantry's own files.
+- **The script stops when there's no binary.** It doesn't fall back to
+  building from source, which needs GHC and takes ten minutes, or to a
+  binary for another system. It says how to build from source instead.
 - **GMP's license.** The binaries include GMP, which is under the LGPL.
   The release notes say so, and point to building from source to use a
   different GMP.

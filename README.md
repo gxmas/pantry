@@ -8,7 +8,17 @@ can add others, remove them, or write your own.
 
 ## Install
 
-With [Homebrew](https://brew.sh), on macOS or Linux:
+On macOS or Linux, run this as yourself, not as root:
+
+```sh
+curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
+```
+
+It puts `pantry` in `~/.local/bin`, and tells you the line to add when
+that folder isn't on your PATH. [Install script](docs/install-script.md)
+says what it does and how to pick the version or the folder.
+
+With [Homebrew](https://brew.sh):
 
 ```sh
 brew install gxmas/pantry/pantry
@@ -52,6 +62,7 @@ It installs only skills, agents, and hooks so far. See the [roadmap](#roadmap).
 - [Manage your catalogs](docs/manage-catalogs.md)
 - [Install skills](docs/install-skills.md)
 - [Command-line reference](docs/cli.md)
+- [Install script](docs/install-script.md)
 - [Catalog format](docs/catalog-format.md)
 - [Subscriptions](docs/subscriptions.md)
 - [Installs](docs/installs.md)
