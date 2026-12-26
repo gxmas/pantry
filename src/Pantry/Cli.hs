@@ -318,7 +318,7 @@ renderInstallProblem = \case
   NoHooksFile n -> line (n <> " has no hooks/hooks.json")
   BadHooksFile n t why -> line (n <> ": hooks/hooks.json isn't a hook " <> toolLabel t <> " runs: " <> hookProblemText why)
   BadCodexHooks f why -> line (badCodexHooks f why)
-  MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which aren't installed for " <> toolText t)
+  MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which " <> (if length missing == 1 then "isn't" else "aren't") <> " installed for " <> toolText t)
   NoLicense n up -> line (n <> ": no license file in " <> up <> " or the folders above it")
   FolderNotOurs f -> line (Text.pack f <> " exists and Pantry didn't install it; use --force to replace it")
   FolderChanged f -> line (Text.pack f <> " changed since Pantry installed it; use --force to replace it")

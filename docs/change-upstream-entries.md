@@ -4,8 +4,8 @@ A referenced entry installs a component as upstream publishes it. To
 change it, store a copy in your catalog, edit the copy, and check it
 against upstream from time to time.
 
-The examples use the `unslop` entry of the default catalog, which points
-at `pstack/skills/unslop` in cursor/plugins. Run every command in the
+The examples use a catalog with an `unslop` entry that points at
+`pstack/skills/unslop` in cursor/plugins. Run every command in the
 folder that holds your `catalog.yaml`, or pass `--dir DIR`.
 
 ## Store a copy

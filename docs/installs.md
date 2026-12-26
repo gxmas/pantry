@@ -160,8 +160,8 @@ Pantry installs nothing, and reports why, when any of these is true:
 For an entry with status `needs-work`, Pantry prints its `caveats` and
 installs it.
 
-When you name the same entry twice, such as `restate` and
-`official/restate`, Pantry installs it once. When you name two entries
+When you name the same entry twice, such as `tldr` and
+`staples/tldr`, Pantry installs it once. When you name two entries
 with the same name from different catalogs, Pantry installs neither,
 because both would go in the same folder.
 
@@ -274,7 +274,7 @@ format: 1
 installs:
   - entry: "sharpen"
     type: skill
-    catalog: "official"
+    catalog: "team"
     catalog_commit: 902a16f2841e2264a29270a5add8bfa4c3d52a35
     source_commit: bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7
     tool: claude-code

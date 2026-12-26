@@ -10,11 +10,11 @@ through writing one.
 
 ```yaml
 format: 1
-name: official
+name: staples
 categories:
-  explanation: Help you understand code, decisions, goals, or ideas.
+  reading: Make an answer or a document easier to read.
 components:
-  - name: restate
+  - name: tldr
     ...
 ```
 
@@ -54,7 +54,7 @@ optional are required for every entry, whatever its `type`.
 - `tags`: optional. A list of extra labels for themes that cut across
   categories.
 - `path`: optional. Directory holding the files, relative to the
-  catalog's root, such as `components/restate`. Install copies from here. It
+  catalog's root, such as `components/tldr`. Install copies from here. It
   must stay inside the catalog: no absolute paths, and no `..` that
   climbs above the catalog's root. Nothing inside it can be a symlink,
   because install would copy what the link points to. It must hold a
@@ -75,7 +75,7 @@ optional are required for every entry, whatever its `type`.
   `codex`, `cursor`. For planned entries, the tools upstream runs in.
   Stored and referenced entries must name at least one tool. Planned
   entries may leave the list empty.
-- `invocation`: `manual` (you start it, such as with `/sharpen`) | `auto` (the
+- `invocation`: `manual` (you start it, such as with `/tldr`) | `auto` (the
   model starts it when the request matches).
 - `description`: what you get, in one line.
 - `use_when`: optional. A list of requests or situations it's meant

@@ -10,20 +10,24 @@ and what Pantry checks, see [Installs](installs.md).
 1. Find the entry, and check that its `works with` line lists your tool:
 
    ```sh
-   pantry show official/restate
+   pantry show staples/tldr
    ```
 
 2. Install it:
 
    ```sh
-   pantry install official/restate
+   pantry install staples/tldr
    ```
 
 3. Read the plan. It shows where the skill comes from and each folder it
    goes into. Type `y` to install.
 
-To install several skills, name them all: `pantry install restate
-unslop`. If any of them fails a check, Pantry installs none of them.
+To install several skills, name them all: `pantry install tldr
+plain`. If any of them fails a check, Pantry installs none of them.
+
+Some skills need another skill installed first. `pantry show` lists them
+on its `requires` line. `plain` requires `tldr`, so install them
+together or install `tldr` first.
 
 To install from a script, add `--yes`. Pantry doesn't ask.
 
@@ -32,7 +36,7 @@ To install from a script, add `--yes`. Pantry doesn't ask.
 Add `--tool`:
 
 ```sh
-pantry install official/restate --tool codex
+pantry install staples/tldr --tool codex
 ```
 
 Without `--tool`, Pantry installs into every tool in the entry's
@@ -60,7 +64,7 @@ came from somewhere else.
 2. Install with `--force`:
 
    ```sh
-   pantry install official/restate --force
+   pantry install staples/tldr --force
    ```
 
 ## Keep your skills current
@@ -83,7 +87,7 @@ came from somewhere else.
    pantry upgrade
    ```
 
-   Or name the ones you want: `pantry upgrade official/restate`.
+   Or name the ones you want: `pantry upgrade staples/tldr`.
 
 4. Read the plan. It shows the old and the new commit for each skill.
    Type `y` to upgrade.
@@ -93,13 +97,13 @@ your changes with the new version, keep a copy of anything you need, then
 name the skill with `--force`:
 
 ```sh
-pantry upgrade official/restate --force
+pantry upgrade staples/tldr --force
 ```
 
 ## Remove a skill
 
 ```sh
-pantry uninstall official/restate
+pantry uninstall staples/tldr
 ```
 
 To remove it from one tool only, add `--tool codex`.

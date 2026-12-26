@@ -53,7 +53,7 @@ text, and an error on the screen is still red.
 
 `--color WHEN` overrides that choice for both, before or after the
 command name, such as `pantry --color never status` or
-`pantry drift unslop --color always | less -R`:
+`pantry status --color always | less -R`:
 
 | `WHEN` | Effect |
 |---|---|
@@ -146,7 +146,7 @@ NAME  LOCATION
 - The names are padded to the same width.
 
 When the subscriptions file doesn't exist, the command first creates it
-with the `official` catalog. It doesn't use the network.
+with the `staples` catalog. It doesn't use the network.
 
 ### Exit codes
 
@@ -301,10 +301,12 @@ longest value. When no entry matches, Pantry prints nothing on standard
 output.
 
 ```
-NAME              TYPE   STATUS  TOOLS              DESCRIPTION
-mine/sharpen      skill  ready   claude-code        Rewrites your prompt to ask for a deeper version of the task.
-official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why, so you can correct it before it starts.
-official/unslop   skill  ready   claude-code,codex  Removes AI-sounding patterns from writing.
+NAME                 TYPE   STATUS  TOOLS              DESCRIPTION
+mine/sharpen         skill  ready   claude-code        Rewrites your prompt to ask for a deeper version of the task.
+staples/brief-skill  skill  ready   claude-code,codex  Turns a skill idea, or a change to an existing skill, into a ready-to-use authoring prompt.
+staples/plain        skill  ready   claude-code,codex  Rewords your last answer, or a file, link, or pasted text, so it reads clearly without cutting anything.
+staples/tldr         skill  ready   claude-code,codex  Shortens your last answer, or a file, link, or pasted text, keeping facts, caveats, and open questions.
+staples/write-skill  skill  ready   claude-code,codex  Writes, revises, and reviews skills for Claude Code and Codex.
 ```
 
 - `NAME` is `CATALOG/ENTRY`.
@@ -345,22 +347,18 @@ on standard output:
 - Some fields hold one item per line, aligned under the first.
 
 ```
-official/restate
-  description:     Has the agent say back what it thinks you want and why, so you can correct it before it starts.
+staples/plain
+  description:     Rewords your last answer, or a file, link, or pasted text, so it reads clearly without cutting anything.
   type:            skill
-  category:        explanation
+  category:        reading
   status:          ready
   works with:      claude-code, codex
   invocation:      manual
-  use when:        /restate
-                   before a large task
-  catalog:         official at cec9076
-  install from:    the catalog, components/restate
-  upstream:        https://github.com/cursor/plugins pstack/skills/in-your-own-words
-  upstream commit: 37a77f767cd0a409a746e00bff005f6a9166d218
-  upstream name:   in-your-own-words
-  license:         MIT
-  note:            The copy renames the skill from in-your-own-words to restate, so it runs as /restate.
+  use when:        /plain
+                   an answer is hard to follow
+  requires:        tldr
+  catalog:         staples at 46ad646
+  install from:    the catalog, components/plain
 ```
 
 The fields appear in this order:
@@ -432,10 +430,10 @@ commit is already in its cache.
 Pantry first prints the plan on standard output, one block per entry:
 
 ```
-install official/restate
-  from: the catalog official at cec9076, components/restate
-  into: /home/you/.claude/skills/restate (claude-code)
-        /home/you/.agents/skills/restate (codex)
+install staples/tldr
+  from: the catalog staples at 46ad646, components/tldr
+  into: /home/you/.claude/skills/tldr (claude-code)
+        /home/you/.agents/skills/tldr (codex)
 ```
 
 - `from` is `the catalog CATALOG at COMMIT, PATH` or
@@ -456,14 +454,14 @@ terminal and `--yes` isn't given, Pantry installs nothing and prints
 After installing, one line per entry:
 
 ```
-installed official/restate for claude-code, codex
+installed staples/tldr for claude-code, codex
 ```
 
 After installing a hook into Codex, Pantry prints a note on standard
 error:
 
 ```
-note: Codex runs official/guard-rm only after you approve it: start Codex and trust it under "Hooks need review", or use /hooks
+note: Codex runs mine/guard-rm only after you approve it: start Codex and trust it under "Hooks need review", or use /hooks
 ```
 
 When a check fails, Pantry installs nothing, for any entry, and prints
@@ -511,7 +509,7 @@ one line per problem on standard error:
   - `Codex doesn't set VARIABLE, which WHERE uses`
 - `error: CODEX_HOME/hooks.json isn't a hooks file Codex reads: REASON`,
   with the path in full. Pantry doesn't change it.
-- `error: NAME requires A, B, which aren't installed for TOOL`
+- `error: NAME requires A, B, which aren't installed for TOOL`, or `which isn't` for one
 - `error: NAME: no license file in UPSTREAM or the folders above it`
 - `error: FOLDER exists and Pantry didn't install it; use --force to replace it`
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
@@ -560,7 +558,7 @@ stop following the catalog.
 One line per entry on standard output:
 
 ```
-uninstalled official/restate from claude-code, codex
+uninstalled staples/tldr from claude-code, codex
 ```
 
 When Pantry can't remove an entry, it removes nothing, for any entry,
@@ -611,9 +609,9 @@ One line per install on standard output, sorted by catalog, entry, then
 tool:
 
 ```
-ENTRY             TOOL         STATE
-official/restate  claude-code  update available
-official/sharpen  claude-code  changed
+ENTRY          TOOL         STATE
+staples/plain  claude-code  changed
+staples/tldr   claude-code  update available
 ```
 
 | State | Meaning |
@@ -671,9 +669,9 @@ is already in its cache.
 Pantry first prints the plan on standard output, one block per entry:
 
 ```
-upgrade official/restate
-  from: the catalog official at a06d0c4, components/restate, was 902a16f
-  into: /home/you/.claude/skills/restate (claude-code)
+upgrade staples/tldr
+  from: the catalog staples at 08b2366, components/tldr, was 46ad646
+  into: /home/you/.claude/skills/tldr (claude-code)
 ```
 
 - `from` is the same as for [`pantry install`](#pantry-install), followed
@@ -692,7 +690,7 @@ same rules for `--yes`, standard input, and the end of input.
 After upgrading, one line per entry:
 
 ```
-upgraded official/restate for claude-code
+upgraded staples/tldr for claude-code
 ```
 
 These lines go to standard output and don't stop the upgrade:
@@ -980,7 +978,7 @@ The page shows, in this order:
 
 Each entry shows:
 
-- its name, which is also the anchor `#ENTRY`, so `index.html#restate`
+- its name, which is also the anchor `#ENTRY`, so `index.html#tldr`
   links to it
 - its type, status (`ready`, `needs-work`, or `planned`), tools, and
   invocation

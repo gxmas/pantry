@@ -52,7 +52,7 @@ pantry catalog add ~/code/my-catalog
    pantry catalog update
    ```
 
-   To update only some, name them: `pantry catalog update official team`.
+   To update only some, name them: `pantry catalog update staples team`.
 
 2. Read the line for each catalog. If a line says `kept`, the latest
    commit of that catalog has problems. Pantry keeps using the commit it
@@ -72,11 +72,11 @@ pantry catalog add ~/code/my-catalog
 2. Show one entry in full:
 
    ```sh
-   pantry show official/restate
+   pantry show staples/tldr
    ```
 
    If only one catalog has an entry by that name, the bare name works:
-   `pantry show restate`.
+   `pantry show tldr`.
 
 If `pantry list` notes that a catalog isn't fetched yet or that its
 fetched copy is missing, run `pantry catalog update`. If it reports that
@@ -94,7 +94,7 @@ stays on disk.
 
 ## Get the default catalog back
 
-- If you removed only `official`, add it again:
+- If you removed only `staples`, add it again:
 
   ```sh
   pantry catalog add https://github.com/gxmas/pantry-catalog --ref main

@@ -7,6 +7,18 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+### Changed
+
+- The default catalog is now named `staples`, and offers four skills:
+  `brief-skill`, `write-skill`, `tldr`, and `plain`. Pantry gives the
+  name only to a new subscriptions file. An existing file keeps
+  `official`, which points at the same catalog.
+
+### Fixed
+
+- The message for a missing `requires` entry says "which isn't
+  installed" for one entry, instead of "which aren't".
+
 ## 0.5.0 - 2026-12-25
 
 ### Added

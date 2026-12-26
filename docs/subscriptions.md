@@ -18,7 +18,7 @@ When an `XDG_*` variable isn't set, Pantry uses its XDG default:
 ```yaml
 format: 1
 catalogs:
-  official:
+  staples:
     url: https://github.com/gxmas/pantry-catalog
     ref: main
   mine:
@@ -65,13 +65,18 @@ catalog:
 ```yaml
 format: 1
 catalogs:
-  official:
+  staples:
     url: https://github.com/gxmas/pantry-catalog
     ref: main
 ```
 
-Removing `official` leaves the file in place, so `official` doesn't come
+Removing `staples` leaves the file in place, so `staples` doesn't come
 back. Deleting the file brings back this default.
+
+Pantry 0.5.0 and earlier named this catalog `official`. A file written
+by those versions keeps that name. It's the same catalog, and Pantry
+records installs under the name you gave, so keep the name to keep
+`status` and `upgrade` working for what you installed.
 
 ## The state file
 
@@ -80,7 +85,7 @@ Pantry writes the whole file each time. Don't edit it.
 ```yaml
 format: 1
 catalogs:
-  official:
+  staples:
     commit: 3f9c2a7d0b1e4f5a6c8d9e0f1a2b3c4d5e6f7a8b
     url: https://github.com/gxmas/pantry-catalog
     ref: main

@@ -51,11 +51,11 @@ data Location
     LocalPath FilePath
   deriving stock (Eq, Show)
 
--- | What the file holds on first run: the official catalog, following
+-- | What the file holds on first run: the default catalog, staples, following
 -- @main@.
 defaultSubscriptions :: [Subscription]
 defaultSubscriptions =
-  [Subscription "official" (GitUrl "https://github.com/gxmas/pantry-catalog" (Just "main"))]
+  [Subscription "staples" (GitUrl "https://github.com/gxmas/pantry-catalog" (Just "main"))]
 
 -- | Read the subscriptions file at this path, sorted by name. When the
 -- file doesn't exist, writes the default file there, creating missing

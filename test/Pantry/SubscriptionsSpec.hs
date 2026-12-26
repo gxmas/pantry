@@ -90,8 +90,8 @@ accepts :: [Text] -> [Subscription] -> Expectation
 accepts contents expected = withFile contents $ \_ result ->
   result `shouldBe` Right expected
 
-officialUrl :: Text
-officialUrl = "https://github.com/gxmas/pantry-catalog"
+defaultUrl :: Text
+defaultUrl = "https://github.com/gxmas/pantry-catalog"
 
 -- | The YAML shown under "First run" in docs/subscriptions.md.
 firstRunText :: Text
@@ -99,7 +99,7 @@ firstRunText =
   Text.unlines
     [ "format: 1"
     , "catalogs:"
-    , "  official:"
+    , "  staples:"
     , "    url: https://github.com/gxmas/pantry-catalog"
     , "    ref: main"
     ]
@@ -115,9 +115,9 @@ withXdgConfigHome new action =
 spec :: Spec
 spec = do
   describe "defaultSubscriptions" $
-    it "is the official catalog following main" $
+    it "is the staples catalog following main" $
       defaultSubscriptions
-        `shouldBe` [Subscription "official" (GitUrl officialUrl (Just "main"))]
+        `shouldBe` [Subscription "staples" (GitUrl defaultUrl (Just "main"))]
 
   describe "a valid file" $ do
     it "reads both kinds of catalog, sorted by name" $ do
@@ -139,7 +139,7 @@ spec = do
         , "    ref: v1.2.0"
         ]
         [ Subscription "mine" (LocalPath (home </> "code" </> "my-catalog"))
-        , Subscription "official" (GitUrl officialUrl (Just "main"))
+        , Subscription "official" (GitUrl defaultUrl (Just "main"))
         , Subscription "plain" (GitUrl "https://example.com/team/plain.git" Nothing)
         , Subscription "tagged-2" (GitUrl "ssh://git@example.com/team/tagged" (Just "v1.2.0"))
         , Subscription "zeta" (LocalPath "/srv/catalogs/zeta")
@@ -203,7 +203,7 @@ spec = do
         readSubscriptions path `shouldReturn` Right []
         readUtf8 path `shouldReturn` contents
 
-    it "does not bring official back after it is removed" $
+    it "does not bring staples back after it is removed" $
       withScratchDir $ \dir -> do
         let path = dir </> "pantry" </> "catalogs.yaml"
         _ <- readSubscriptions path

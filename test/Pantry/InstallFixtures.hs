@@ -65,8 +65,8 @@ withScene action =
                       }
                 }
         -- A missing subscriptions file stands for the default catalog,
-        -- named official. Start without it, so tests can use that name.
-        removeCatalog (scDirs sc) "official" >>= \case
+        -- named staples. Start without it, so tests start with no catalog.
+        removeCatalog (scDirs sc) "staples" >>= \case
           Right () -> pure ()
           Left err -> expectationFailure ("fixture could not drop the default catalog: " <> show err)
         action sc

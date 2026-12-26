@@ -526,11 +526,11 @@ addSpec = describe "addCatalog" $ do
 
     it "creates the subscriptions file when it doesn't exist" $ withEnv $ \env -> do
       -- SPEC GAP: reading a missing file creates the default one with
-      -- "official" first, and add then goes on from there.
+      -- "staples" first, and add then goes on from there.
       (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
       result <- addUrl env repo
       fmap subscriptionName result `shouldBe` Right "tools"
-      map subscriptionName <$> subsOf env `shouldReturn` ["official", "tools"]
+      map subscriptionName <$> subsOf env `shouldReturn` ["staples", "tools"]
 
     it "rewrites the whole file for flow style, keeping every catalog" $ withEnv $ \env -> do
       dir <- mkPlainCatalog env "pre" (catalogYaml Nothing "v1")

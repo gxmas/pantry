@@ -127,7 +127,7 @@ default catalog.
    the default catalog in it. You see:
 
    ```
-   official  https://github.com/gxmas/pantry-catalog (main) not fetched
+   staples  https://github.com/gxmas/pantry-catalog (main) not fetched
    ```
 
 2. Fetch the default catalog:
@@ -140,10 +140,10 @@ default catalog.
    fetched:
 
    ```
-   official: updated to 5ac8ead
+   staples: updated to 46ad646
    ```
 
-   You likely see a newer commit than the `5ac8ead` in this tutorial.
+   You likely see a newer commit than the `46ad646` in this tutorial.
 
 3. Follow the catalog you wrote:
 
@@ -167,8 +167,8 @@ default catalog.
    You see both. The default catalog now shows the commit Pantry fetched:
 
    ```
-   mine      /home/you/my-catalog
-   official  https://github.com/gxmas/pantry-catalog (main) at 5ac8ead
+   mine     /home/you/my-catalog
+   staples  https://github.com/gxmas/pantry-catalog (main) at 46ad646
    ```
 
 ## Browse the entries
@@ -180,14 +180,15 @@ default catalog.
    ```
 
    Each entry shows as `CATALOG/ENTRY`. Your `sharpen` is next to the
-   default catalog's:
+   default catalog's skills:
 
    ```
-   NAME              TYPE   STATUS  TOOLS              DESCRIPTION
-   mine/sharpen      skill  ready   claude-code        Rewrites your prompt to ask for a deeper version of the task.
-   official/restate  skill  ready   claude-code,codex  Has the agent say back what it thinks you want and why, so you can correct it before it starts.
-   official/sharpen  skill  ready   claude-code,codex  Rewrites your prompt to ask for a deeper version of the task, not a bigger one.
-   official/unslop   skill  ready   claude-code,codex  Removes AI-sounding patterns from writing.
+   NAME                 TYPE   STATUS  TOOLS              DESCRIPTION
+   mine/sharpen         skill  ready   claude-code        Rewrites your prompt to ask for a deeper version of the task.
+   staples/brief-skill  skill  ready   claude-code,codex  Turns a skill idea, or a change to an existing skill, into a ready-to-use authoring prompt.
+   staples/plain        skill  ready   claude-code,codex  Rewords your last answer, or a file, link, or pasted text, so it reads clearly without cutting anything.
+   staples/tldr         skill  ready   claude-code,codex  Shortens your last answer, or a file, link, or pasted text, keeping facts, caveats, and open questions.
+   staples/write-skill  skill  ready   claude-code,codex  Writes, revises, and reviews skills for Claude Code and Codex.
    ```
 
 2. Show your entry in full:
@@ -196,19 +197,9 @@ default catalog.
    pantry show sharpen
    ```
 
-   Two catalogs have a `sharpen`, so Pantry asks which one:
-
-   ```
-   error: "sharpen" is in more than one catalog; name one of: mine/sharpen, official/sharpen
-   ```
-
-3. Name the catalog too:
-
-   ```sh
-   pantry show mine/sharpen
-   ```
-
-   You see every field of the entry. `install from` says where a future
+   Only one catalog has a `sharpen`, so the bare name is enough. When
+   two catalogs have an entry with the same name, Pantry asks you to
+   name one, such as `mine/sharpen`. You see every field of the entry. `install from` says where a future
    `pantry install` will get it: upstream, at the pinned commit.
 
    ```
