@@ -1,6 +1,6 @@
 # Command-line reference
 
-`pantry` version 0.5.0. This page lists the commands that exist today.
+`pantry` version 0.6.0. This page lists the commands that exist today.
 The [README](../README.md#roadmap) lists the ones still planned.
 
 | Command | Does |
@@ -75,7 +75,7 @@ pantry --help
 | Option | Effect |
 |---|---|
 | `--color WHEN` | `auto`, `always`, or `never`. Every command accepts it. See [Colors](#colors). |
-| `--version` | Prints the version, such as `0.5.0`, and exits with 0. |
+| `--version` | Prints the version, such as `0.6.0`, and exits with 0. |
 | `-h`, `--help` | Prints help and exits with 0. Every command accepts it. |
 
 With no command, `pantry` prints its help and exits with 1.

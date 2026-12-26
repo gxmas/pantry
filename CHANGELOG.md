@@ -7,6 +7,8 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-26
+
 ### Changed
 
 - The default catalog is now named `staples`, and offers four skills:
