@@ -7,6 +7,8 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-25
+
 ### Added
 
 - Colored output. `error:`, `warning:`, and `note:` labels, the headers
