@@ -2,9 +2,10 @@
 
 A release publishes three binaries on GitHub and updates the Homebrew
 formula in [gxmas/homebrew-pantry](https://github.com/gxmas/homebrew-pantry).
-GitHub builds the Linux and Intel macOS binaries. You build the arm64
-macOS binary on an Apple silicon Mac, because GitHub hasn't started an
-arm64 macOS machine for this repository.
+GitHub builds all three. The arm64 macOS job built for the first time
+for v0.3.0. Before that, GitHub never started an arm64 macOS machine for
+this repository, so you may still need to build that binary on an Apple
+silicon Mac.
 [Design](design.md#build-and-release) explains the choices.
 
 You need:
@@ -31,11 +32,14 @@ You need:
    `release.yml` stops.
 
 `release.yml` publishes the release with the Linux binary within a few
-minutes. The Intel macOS binary follows in about 25 minutes. The arm64
-job waits for a machine and fails after 15 minutes. That failure is
-expected.
+minutes. The arm64 macOS binary follows when GitHub starts a machine
+for it, and the Intel macOS binary in about 25 to 60 minutes. When all
+three are there, `release.yml` updates the formula.
 
 ## Build and upload the arm64 binary
+
+Do this only when the `macos-arm64` job fails. It fails after 15 minutes
+when GitHub starts no machine for it.
 
 1. When the release exists, build the arm64 binary from the tag:
 
@@ -103,5 +107,5 @@ expected.
   git push origin v0.2.0
   ```
 
-- **GitHub starts providing arm64 machines.** The `macos-arm64` job
-  succeeds and adds the arm64 binary itself. Skip the arm64 steps.
+- **The `macos-arm64` job succeeds.** It adds the arm64 binary itself.
+  Skip the arm64 steps.

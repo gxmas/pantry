@@ -25,7 +25,16 @@ module Pantry.Install
     -- * For Pantry.Upgrade
   , planOne
   , planBlock
-  , Origin
+  , Origin (..)
+  , locateSource
+  , findLicense
+  , agentSource
+  , copyTree
+  , copyHookTree
+  , listTree
+  , symlinksIn
+  , isUnder
+  , hexHash
   , cachedSource
   , expectedFiles
   , folderChanges
@@ -382,7 +391,7 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
     -- Never copy what a link points to. A link on the way to the folder
     -- is reported as source.path.
     symlinkProblems source = do
-      inside <- isUnder (_sourceTop source) (fromMaybe (sourceFolder source) (sourceFile source))
+      inside <- isUnder (sourceTop source) (fromMaybe (sourceFolder source) (sourceFile source))
       if not inside
         then pure [HasSymlink q (Text.unpack (sourceLabel c))]
         else do
@@ -711,7 +720,7 @@ uninstall dirs req = do
 data Origin = Origin
   { sourceFolder :: FilePath
   -- ^ The folder to copy, or the folder holding 'sourceFile'.
-  , _sourceTop :: FilePath
+  , sourceTop :: FilePath
   -- ^ The highest folder to look in for a license file: the catalog's or
   -- the upstream repository's root.
   , sourceFile :: Maybe FilePath

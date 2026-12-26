@@ -61,10 +61,27 @@ between upstream at `source.commit` and the copy, and `source.note` says
 why. Most components are prose, and their local changes are small. Patch
 files would need updating with every upstream change and add little.
 
-Two planned commands rely on this. `pantry drift` will show that
-difference. `pantry watch` will report when upstream moves past the pin,
-and an update becomes a three-way merge of the old upstream, the copy, and
-the new upstream.
+Three commands rely on this. `pantry store` makes the copy from upstream
+at `source.commit`. `pantry drift` shows the difference. `pantry watch`
+reports when upstream changes the entry's files past that commit. A later
+command could turn the update into a three-way merge of the old upstream,
+the copy, and the new upstream.
+
+`pantry store` copies only the files `pantry install` takes from
+upstream, not the whole upstream folder. The stored entry then installs
+the same files as the referenced one did, and passes `pantry validate`
+without edits. `pantry drift` compares against those same files, so parts
+Pantry leaves out never show as local changes.
+
+`pantry store` adds one line to `catalog.yaml` instead of writing the
+file again. The YAML library Pantry uses can't write a file back with its
+comments, and a catalog's comments explain its format. `pantry store`
+refuses when `components/ENTRY` exists, so it never overwrites a copy
+you may have edited.
+
+`pantry watch` counts only commits that change `source.path`. Upstream
+repositories such as cursor/plugins hold many components, and counting
+every commit would flag every entry after each unrelated change.
 
 ## Licenses travel with each install
 

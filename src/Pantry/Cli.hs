@@ -7,7 +7,7 @@ module Pantry.Cli
   , printable
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -23,6 +23,7 @@ import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
 import Pantry.Upgrade
 import Pantry.Site
+import Pantry.Store qualified as S
 import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
@@ -58,6 +59,12 @@ data Command
     Upgrade [Text] Bool Bool
   | -- | Build the browse page: catalog directory, output folder, options.
     Site FilePath FilePath SiteOptions
+  | -- | Copy a referenced entry into the catalog: entry, @--dir@.
+    Store Text FilePath
+  | -- | Compare stored entries with upstream: entry or all, @--dir@.
+    Drift (Maybe Text) FilePath
+  | -- | Check entries for upstream changes: entry or all, @--dir@.
+    Watch (Maybe Text) FilePath
   deriving stock (Eq, Show)
 
 main :: IO ()
@@ -179,6 +186,34 @@ run = \case
     buildSite opts dir out >>= \case
       Left ds -> mapM_ (putLine . renderDiagnostic) ds >> exitFailure
       Right file -> putLine ("wrote " <> Text.pack file)
+  Store name dir ->
+    defaultDirs >>= \dirs ->
+    S.store dirs dir name >>= \case
+      Left problem -> mapM_ errLine (renderMaintainProblem problem) >> exitFailure
+      Right result -> putLine ("stored " <> S.storeEntry result <> " in " <> Text.pack (S.storeFolder result) <> ", from " <> S.storeFrom result)
+  Drift wanted dir ->
+    defaultDirs >>= \dirs ->
+    S.drift dirs dir wanted >>= \case
+      Left problem -> mapM_ errLine (renderMaintainProblem problem) >> exitFailure
+      Right ds -> case wanted of
+        Just _ -> forM_ ds $ \entryDrift ->
+          if S.driftFiles entryDrift == 0 then putLine (S.driftEntry entryDrift <> " has no local changes") else putText (S.driftDiff entryDrift)
+        Nothing -> forM_ ds $ \entryDrift ->
+          putLine (S.driftEntry entryDrift <> ": " <> if S.driftFiles entryDrift == 0 then "no local changes" else plural (S.driftFiles entryDrift) "file changed" "files changed")
+  Watch wanted dir ->
+    defaultDirs >>= \dirs ->
+    S.watch dirs dir wanted >>= \case
+      Left problem -> mapM_ errLine (renderMaintainProblem problem) >> exitFailure
+      Right (moved, problems) -> do
+        forM_ moved $ \entryMoved ->
+          putLine (S.movedEntry entryMoved <> ": " <> plural (S.movedCount entryMoved) "new commit changes" "new commits change" <> " " <> S.movedPath entryMoved <> " (" <> Text.take 7 (S.movedOld entryMoved) <> " to " <> Text.take 7 (S.movedNew entryMoved) <> ")")
+        mapM_ (mapM_ errLine . renderMaintainProblem) problems
+        if null problems
+          then case (moved, wanted) of
+            ([], Just name) -> putLine (name <> ": no upstream changes")
+            ([], Nothing) -> putLine "no upstream changes"
+            _ -> pure ()
+          else exitFailure
   where
     head' = \case
       x : _ -> x
@@ -228,6 +263,27 @@ renderDiagnostics = Text.unlines . map renderDiagnostic
 renderWarning :: Warning -> Text
 renderWarning = \case
   ClaudeXdgOnly -> "warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it"
+
+-- | The lines Pantry prints for a problem of @store@, @drift@, or
+-- @watch@.
+renderMaintainProblem :: S.MaintainProblem -> [Text]
+renderMaintainProblem = \case
+  S.CatalogProblems file ds -> ("error: " <> Text.pack file <> " has problems:") : map renderDiagnostic ds
+  S.NoSuchEntry name file -> ["error: no entry " <> name <> " in " <> Text.pack file]
+  S.AlreadyStored name path -> ["error: " <> name <> " is already stored, in " <> Text.pack path]
+  S.NothingToCopy name -> ["error: " <> name <> " is planned, so there's nothing to copy from"]
+  S.FolderExists folder -> ["error: " <> Text.pack folder <> " already exists"]
+  S.NotStored name -> ["error: " <> name <> " isn't stored, so there's nothing to compare"]
+  S.NoSourceCommit name -> ["error: " <> name <> " has no source.commit to compare with"]
+  S.NotOnDefaultBranch name repo -> ["error: " <> name <> ": source.commit isn't on " <> repo <> "'s default branch"]
+  S.SourceFailed p -> Text.lines (renderInstallProblem p)
+  S.PathNotAdded name folder ->
+    ["error: copied " <> name <> " to " <> Text.pack folder <> ", but couldn't add its path to catalog.yaml; add this line to the entry: path: " <> Text.pack folder]
+
+-- | A count and the words that follow it, singular for 1.
+plural :: Int -> Text -> Text -> Text
+plural 1 one _ = "1 " <> one
+plural n _ many' = Text.pack (show n) <> " " <> many'
 
 renderInstallProblem :: InstallProblem -> Text
 renderInstallProblem = \case
@@ -477,12 +533,34 @@ commands =
               (progDesc "Build a browse page for a catalog.")
           )
         <> command
+          "store"
+          ( info
+              (Store <$> strArgument (metavar "ENTRY" <> help "A referenced entry of the catalog") <*> dirOption)
+              (progDesc "Copy a referenced entry into a catalog, so you can change it.")
+          )
+        <> command
+          "drift"
+          ( info
+              (Drift <$> optional (strArgument (metavar "ENTRY" <> help "A stored entry; none compares every stored entry")) <*> dirOption)
+              (progDesc "Show how a catalog's stored copies differ from upstream.")
+          )
+        <> command
+          "watch"
+          ( info
+              (Watch <$> optional (strArgument (metavar "ENTRY" <> help "An entry with a source.commit; none checks them all")) <*> dirOption)
+              (progDesc "Show which entries upstream has changed since their commit.")
+          )
+        <> command
         "validate"
         ( info
             (Validate <$> strArgument (metavar "DIR" <> value "." <> showDefault <> help "Catalog directory"))
             (progDesc "Check a catalog against the catalog format.")
         )
     )
+
+-- | @--dir DIR@, the catalog directory, defaulting to the current one.
+dirOption :: Parser FilePath
+dirOption = strOption (long "dir" <> metavar "DIR" <> value "." <> showDefault <> help "Catalog directory")
 
 -- | Read one of a fixed set of values by name.
 enumReader :: (Enum a, Bounded a) => (a -> String) -> ReadM a

@@ -55,6 +55,7 @@ library
     Pantry.Site
     Pantry.Skill
     Pantry.Spdx
+    Pantry.Store
     Pantry.Subscriptions
     Pantry.Upgrade
     Pantry.Validate
@@ -103,6 +104,11 @@ test-suite spec
     Pantry.InstallAgentSpec
     Pantry.InstallHookSpec
     Pantry.InstallSpec
+    Pantry.DriftSpec
+    Pantry.MaintainCliSpec
+    Pantry.MaintainFixtures
+    Pantry.StoreSpec
+    Pantry.WatchSpec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec

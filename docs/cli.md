@@ -16,6 +16,9 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry uninstall`](#pantry-uninstall) | Removes installed skills, agents, and hooks. |
 | [`pantry status`](#pantry-status) | Shows which installs have an update or changed. |
 | [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills, agents, and hooks. |
+| [`pantry store`](#pantry-store) | Copies a referenced entry into a catalog, so you can change it. |
+| [`pantry drift`](#pantry-drift) | Shows how a catalog's stored copies differ from upstream. |
+| [`pantry watch`](#pantry-watch) | Shows which entries upstream has changed since their commit. |
 | [`pantry site`](#pantry-site) | Builds a browse page for a catalog. |
 
 `validate` prints problems on standard output. The other commands print
@@ -673,6 +676,214 @@ one line per problem on standard error:
 | 0 | Every entry was upgraded, or nothing needed it. |
 | 1 | Nothing was upgraded: a check failed, or you didn't confirm. |
 
+## `pantry store`
+
+```
+pantry store ENTRY [--dir DIR]
+```
+
+Turns a referenced entry of the catalog in `DIR` into a stored one, so
+you can change it. Pantry copies the entry's files from upstream at
+`source.commit` into `DIR/components/ENTRY`, and adds
+`path: components/ENTRY` to the entry in `catalog.yaml`.
+
+| Argument or option | Default | Meaning |
+|---|---|---|
+| `ENTRY` | none | The name of a referenced entry in the catalog. |
+| `--dir DIR` | `.` | The catalog directory, which holds `catalog.yaml`. |
+
+Pantry first runs the checks of `pantry validate`. It fetches upstream
+with `git`, unless the commit is already in its cache.
+
+Pantry copies the files `pantry install` would take from upstream, so
+the stored entry installs the same files as before:
+
+- A skill's folder.
+- An agent's files. When `source.path` names one file, Pantry copies it
+  as `agent.md` or `agent.toml`.
+- A hook's folder, without the parts [Installs](installs.md#what-pantry-copies)
+  lists as left out, such as `skills/` and `bin/`.
+- The license, as `LICENSE`: the nearest license file in the upstream
+  folder or the folders above it.
+
+Pantry adds the `path` line right after the entry's `type` line, with
+the same indentation. The rest of `catalog.yaml` stays byte for byte,
+comments included. Pantry then reads the file again and checks that the
+entry is stored. When it isn't, Pantry puts the old file back and
+deletes the copy.
+
+Pantry doesn't commit anything to git.
+
+### Output
+
+On success, one line on standard output:
+
+```
+stored ENTRY in components/ENTRY, from REPO PATH at COMMIT
+```
+
+`COMMIT` is the first 7 characters of `source.commit`.
+
+When the entry is written in a form Pantry can't add a line to safely,
+such as `{name: unslop, ...}` on one line, Pantry keeps the copy, leaves
+`catalog.yaml` alone, and prints on standard error:
+
+```
+error: copied ENTRY to components/ENTRY, but couldn't add its path to catalog.yaml; add this line to the entry: path: components/ENTRY
+```
+
+When a check fails, Pantry changes nothing and prints one line on
+standard error:
+
+- The problems of `pantry validate`, after `error: DIR/catalog.yaml has problems:`.
+- `error: no entry ENTRY in DIR/catalog.yaml`
+- `error: ENTRY is already stored, in PATH`
+- `error: ENTRY is planned, so there's nothing to copy from`
+- `error: components/ENTRY already exists`
+- The errors of `pantry install` for a symlink, a missing license, a
+  failed copy, a single file whose type doesn't match `works_with`, or
+  `git`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The entry is stored. |
+| 1 | A check failed, or Pantry couldn't add the `path` line. |
+
+## `pantry drift`
+
+```
+pantry drift [ENTRY] [--dir DIR]
+```
+
+Shows how the stored copies of the catalog in `DIR` differ from upstream
+at their `source.commit`: the catalog's local changes.
+
+| Argument or option | Default | Meaning |
+|---|---|---|
+| `ENTRY` | every stored entry with a `source.commit` | The entry to compare. |
+| `--dir DIR` | `.` | The catalog directory, which holds `catalog.yaml`. |
+
+Pantry first runs the checks of `pantry validate`. It fetches upstream
+with `git`, unless the commit is already in its cache. It compares the
+copy with the files `pantry store` would copy from upstream, so parts
+Pantry leaves out don't show as differences. It writes nothing in `DIR`.
+
+### Output
+
+With `ENTRY`, Pantry prints a diff on standard output, in the form of
+`git diff`. Upstream's files are the old side, the copy the new side:
+
+```
+--- a/SKILL.md (https://github.com/cursor/plugins pstack/skills/unslop at bc697d0)
++++ b/components/unslop/SKILL.md
+@@ -1,6 +1,6 @@
+ ---
+ name: unslop
+-description: Cut AI tells from any writing.
++description: Cut AI tells from release notes and docs.
+ disable-model-invocation: true
+ ---
+ 
+```
+
+A file only in upstream has `+++ /dev/null`, and a file only in the copy
+has `--- /dev/null`.
+
+With no differences, one line:
+
+```
+ENTRY has no local changes
+```
+
+Without `ENTRY`, one line per stored entry, sorted by name:
+
+```
+restate: 1 file changed
+sharpen: no local changes
+unslop: 1 file changed
+```
+
+A stored entry without `source.commit` has nothing to compare with, and
+Pantry skips it.
+
+When a check fails, Pantry prints one line on standard error:
+
+- The problems of `pantry validate`, after `error: DIR/catalog.yaml has problems:`.
+- `error: no entry ENTRY in DIR/catalog.yaml`
+- `error: ENTRY isn't stored, so there's nothing to compare`
+- `error: ENTRY has no source.commit to compare with`
+- The `git` errors of `pantry install`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Pantry compared the entries, whether or not they differ. |
+| 1 | A check failed, or Pantry couldn't fetch an upstream. |
+
+## `pantry watch`
+
+```
+pantry watch [ENTRY] [--dir DIR]
+```
+
+Shows which entries of the catalog in `DIR` have upstream changes since
+their `source.commit`.
+
+| Argument or option | Default | Meaning |
+|---|---|---|
+| `ENTRY` | every entry with a `source.commit` | The entry to check. |
+| `--dir DIR` | `.` | The catalog directory, which holds `catalog.yaml`. |
+
+Pantry first runs the checks of `pantry validate`. For each upstream
+repository, it fetches the latest commit of the default branch with
+`git`. It counts the commits since `source.commit` that change
+`source.path`. Commits that change only other parts of the repository
+don't count. Stored and referenced entries are checked the same way. It
+writes nothing in `DIR`.
+
+### Output
+
+One line per entry with new commits, sorted by name, on standard
+output:
+
+```
+ENTRY: N new commits change PATH (OLD to NEW)
+```
+
+`OLD` is the first 7 characters of `source.commit`, and `NEW` of the
+latest commit that changes `PATH`. When no entry has new commits:
+
+```
+no upstream changes
+```
+
+With `ENTRY` and no new commits:
+
+```
+ENTRY: no upstream changes
+```
+
+When a check fails, Pantry prints one line on standard error:
+
+- The problems of `pantry validate`, after `error: DIR/catalog.yaml has problems:`.
+- `error: no entry ENTRY in DIR/catalog.yaml`
+- `error: ENTRY has no source.commit to compare with`
+- `error: ENTRY: source.commit isn't on REPO's default branch`
+- The `git` errors of `pantry install`.
+
+When Pantry can't fetch one upstream, it prints the error, checks the
+other entries, and exits with 1.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Pantry checked every entry, whether or not upstream changed. |
+| 1 | A check failed, or Pantry couldn't fetch an upstream. |
+
 ## `pantry site`
 
 ```
@@ -773,13 +984,14 @@ with 1.
 
 | Path | Holds | Read by | Changed by |
 |---|---|---|---|
-| `DIR/catalog.yaml` | a catalog | `validate` and `site` | nothing |
+| `DIR/catalog.yaml` | a catalog | `validate`, `store`, `drift`, `watch`, and `site` | `store` adds a `path` line. |
+| `DIR/components/ENTRY/` | a stored entry's files | `validate`, `drift`, and `site` | `store` creates it. |
 | `OUT/index.html` | a catalog's browse page | nothing | `site` |
-| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
+| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate`, `store`, `drift`, `watch`, and `site` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
 | `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
 | `$XDG_STATE_HOME/pantry/installed.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
-| `$XDG_CACHE_HOME/pantry/sources/` | upstream folders fetched for referenced entries | `install` | `install` |
+| `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `store`, `drift`, and `watch` | `install`, `store`, `drift`, and `watch` |
 | Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 | `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` add or remove Pantry's groups. |
 | `$CODEX_HOME/hooks.json.pantry-backup` | `hooks.json` as it was before Pantry's last change | nothing | `install`, `upgrade`, and `uninstall` |

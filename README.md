@@ -72,10 +72,12 @@ The first version, in order:
 7. `pantry status` and `pantry upgrade`, which find and install newer
    versions of installed skills. Done.
 8. Agents for Claude Code and Codex, with the same commands. Done.
-9. Hooks for Claude Code and Codex, with the same commands.
+9. Hooks for Claude Code and Codex, with the same commands. Done.
 
-Next: commands for catalog maintainers:
-`pantry vendor`, `pantry drift`, and `pantry watch`.
+Next: commands for catalog maintainers. `pantry store` copies a
+referenced entry into the catalog so you can change it. `pantry drift`
+shows how stored copies differ from upstream. `pantry watch` shows which
+entries upstream has changed.
 
 Ideas for later:
 

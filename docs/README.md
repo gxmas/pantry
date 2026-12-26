@@ -24,8 +24,12 @@ why Pantry works the way it does.
   each tool.
 - [Install hooks](install-hooks.md): install a hook, approve it in
   Codex, check it in Claude Code, and remove it.
+- [Change an entry that comes from upstream](change-upstream-entries.md):
+  store a copy of a referenced entry, see how it differs from upstream,
+  and find upstream changes.
 - [Release a new version](release.md): for maintainers. Tag a release,
-  build the arm64 macOS binary on a Mac, and update the Homebrew tap.
+  build the arm64 macOS binary on a Mac when GitHub doesn't, and update
+  the Homebrew tap.
 
 ## Reference
 
