@@ -121,9 +121,13 @@ Pantry checks the catalog before it adds it:
    the catalog's own `name`, and the last part of the URL or directory
    without a trailing `.git`. When the name breaks the naming rule, or
    another catalog has it, Pantry deletes the clone and adds nothing.
-4. For a URL, Pantry moves the clone to `NAME/` in the cache and records
+4. Pantry reads the subscriptions file again, since you may have edited
+   it during the clone. When the file now has problems, or now has a
+   catalog with the name, Pantry adds nothing and reports it.
+5. For a URL, Pantry moves the clone to `NAME/` in the cache and records
    its commit in the state file.
-5. Pantry adds the catalog to the subscriptions file.
+6. Pantry adds the catalog to the subscriptions file as it is now, so
+   your edit stays.
 
 When `--name` is given, Pantry checks it before it clones anything.
 
@@ -157,6 +161,11 @@ For each catalog with a `url`:
 A catalog with a `path` has nothing to fetch, and Pantry says so.
 
 ### How Pantry edits the subscriptions file
+
+Pantry reads the file again just before it writes, and edits the file as
+it is then. When the file has problems at that point, Pantry writes
+nothing. When a catalog to remove is no longer in the file, Pantry
+leaves the file alone.
 
 To add a catalog, Pantry appends a block at the end of the file, indented
 like the catalogs already there. To remove one, Pantry deletes the

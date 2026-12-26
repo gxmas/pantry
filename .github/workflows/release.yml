@@ -5,11 +5,10 @@ name: Release
 # added when its build finishes, so a macOS machine that never starts
 # doesn't hold up the release.
 #
-# GitHub hasn't started an arm64 macOS machine for this repository yet, so
-# the macos-arm64 job usually fails. scripts/build-macos-arm64.sh builds
-# that binary on a Mac instead, uploads it, and runs this workflow by hand
-# with platform "none" to update the Homebrew tap. docs/release.md has the
-# steps.
+# When the macos-arm64 job fails because GitHub starts no machine for it,
+# scripts/build-macos-arm64.sh builds that binary on a Mac instead,
+# uploads it, and runs this workflow by hand with platform "none" to
+# update the Homebrew tap. docs/release.md has the steps.
 on:
   push:
     tags: ["v*"]

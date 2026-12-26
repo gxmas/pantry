@@ -292,6 +292,9 @@ renderInstallProblem = \case
     Ambiguous es -> line ("\"" <> arg <> "\" is in more than one catalog; name one of: " <> Text.intercalate ", " [refName (entryCatalog e) <> "/" <> arg | e <- es])
     NoCatalog c -> renderError (UnknownCatalog c)
     _ -> line ("no entry named \"" <> arg <> "\"; see pantry list")
+  LookupSkipped arg skipped
+    | "/" `Text.isInfixOf` arg -> Text.concat (map (asError . renderSkipped) skipped)
+    | otherwise -> line ("no entry named \"" <> arg <> "\"; see pantry list") <> Text.concat (map renderSkipped skipped)
   IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
   NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills, agents, and hooks for now")
   DoesntWorkWith n t -> line (n <> " doesn't work with " <> toolText t)
@@ -380,6 +383,11 @@ approveNote n =
 -- | The planned hooks that go into Codex.
 codexHooks :: [PlanItem] -> [PlanItem]
 codexHooks plan = [item | item <- plan, componentType (entryComponent (planEntry item)) == Hook, Codex `elem` planTools item]
+
+-- | Turns a skipped catalog's note into an error, for an entry asked for
+-- by its catalog's name. Returns other text unchanged.
+asError :: Text -> Text
+asError t = maybe t ("error: " <>) (Text.stripPrefix "note: " t)
 
 renderSkipped :: Skipped -> Text
 renderSkipped = \case

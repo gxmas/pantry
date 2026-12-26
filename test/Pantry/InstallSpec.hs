@@ -467,6 +467,38 @@ planSpec = describe "planInstall" $ do
         env <- withTools sc
         planProblems sc env (req ["nope"]) `shouldReturn` [LookupFailed "nope" NoEntry]
 
+    it "names the skipped catalog when CATALOG/ENTRY is in a catalog Pantry skipped" $
+      withScene $ \sc -> do
+        void (standard sc)
+        removePathForcibly (dirsCache (scDirs sc) </> "official")
+        env <- withTools sc
+        planProblems sc env (req ["official/restate"])
+          `shouldReturn` [LookupSkipped "official/restate" [CacheMissing "official"]]
+
+    it "lists every skipped catalog when a bare name isn't found" $
+      withScene $ \sc -> do
+        void (standard sc)
+        removePathForcibly (dirsCache (scDirs sc) </> "official")
+        env <- withTools sc
+        planProblems sc env (req ["restate"])
+          `shouldReturn` [LookupSkipped "restate" [CacheMissing "official"]]
+
+    it "doesn't mention a skipped catalog when another catalog has the entry" $
+      withScene $ \sc -> do
+        void (standard sc)
+        (_, _) <- addCat sc "mine" [stored "tidy"] []
+        removePathForcibly (dirsCache (scDirs sc) </> "official")
+        env <- withTools sc
+        fmap (map itemName . snd) (planOk sc env (req ["tidy"])) `shouldReturn` ["tidy"]
+
+    it "keeps LookupFailed NoEntry for CATALOG/ENTRY when only another catalog was skipped" $
+      withScene $ \sc -> do
+        void (standard sc)
+        (_, _) <- addCat sc "mine" [stored "tidy"] []
+        removePathForcibly (dirsCache (scDirs sc) </> "official")
+        env <- withTools sc
+        planProblems sc env (req ["mine/nope"]) `shouldReturn` [LookupFailed "mine/nope" NoEntry]
+
     it "reports LookupFailed NoCatalog for an unknown catalog" $
       withScene $ \sc -> do
         void (standard sc)
@@ -1192,7 +1224,7 @@ hardeningSpec = describe "hardening" $ do
         createFileLink "SKILL.md" (dir </> "components" </> "mine" </> "link.md")
         env <- withClaudeOnly sc
         planProblems sc env (req ["local/mine"]) >>= \case
-          [LookupFailed "local/mine" _] -> pure ()
+          [LookupSkipped "local/mine" [HasProblems "local" _]] -> pure ()
           other -> expectationFailure ("unexpected: " <> show other)
         (_, items) <- planOk sc env (req ["official/restate"])
         map itemName items `shouldBe` ["restate"]
@@ -1209,7 +1241,7 @@ hardeningSpec = describe "hardening" $ do
         createFileLink "nowhere" (dir </> "components" </> "mine" </> "dangling")
         env <- withClaudeOnly sc
         planProblems sc env (req ["local/mine"]) >>= \case
-          [LookupFailed "local/mine" _] -> pure ()
+          [LookupSkipped "local/mine" [HasProblems "local" _]] -> pure ()
           other -> expectationFailure ("unexpected: " <> show other)
 
   describe "source.path ." $ do

@@ -81,7 +81,8 @@ optional are required for every entry, whatever its `type`.
 - `use_when`: optional. A list of requests or situations it's meant
   for.
 - `requires`: optional. Other entries in the same catalog it needs
-  installed. A required entry may be planned.
+  installed. A required entry may be planned. To mention an entry from
+  another catalog, use `caveats`.
 - `includes`: optional. Hooks and scripts that ship inside this entry and
   aren't installed on their own, as `{type, name}` pairs, where `type` is
   `hook` or `script`.

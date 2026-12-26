@@ -138,6 +138,9 @@ For a URL, Pantry clones the repository with `git`, which must be
 installed. Git never asks for a password. When a repository needs one,
 set up a credential helper or an SSH key.
 
+Pantry reads the subscriptions file again just before writing it, so an
+edit you make while `git` clones stays in the file.
+
 ### Output
 
 On success, one line on standard output:
@@ -160,6 +163,10 @@ error:
 - `error: git failed: MESSAGE`, with what git printed.
 - `error: git isn't installed; Pantry needs it to fetch catalogs`
 - The subscriptions file's problems, in the same form as `pantry validate`.
+  Pantry checks the file before it clones and again before it writes.
+  When an edit during the clone left problems, the clone stays in the
+  cache, and running `catalog add` again after you fix the file adds the
+  catalog.
 
 ### Exit codes
 
@@ -476,6 +483,16 @@ one line per problem on standard error:
 - `error: NAME: copying failed: MESSAGE`. Pantry deleted what it had
   copied so far.
 - The errors of `pantry show` for an unknown or ambiguous `NAME`.
+  When no entry has the name and Pantry skipped a catalog that could
+  hold it, Pantry says why instead:
+  - For `CATALOG/ENTRY` in a skipped catalog, one line, such as
+    `error: mine isn't fetched yet; run pantry catalog update` or
+    `error: mine's fetched copy is missing; run pantry catalog update`.
+    For a `path` catalog with problems, `error: mine has problems:`
+    followed by the problems.
+  - For a bare `ENTRY`, `error: no entry named "ENTRY"; see pantry list`,
+    followed by one note per skipped catalog, as `pantry list` prints
+    them.
 - `error: git failed: MESSAGE` or `error: git isn't installed; Pantry needs it to fetch catalogs`
 
 ### Exit codes

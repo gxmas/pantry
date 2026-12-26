@@ -32,10 +32,13 @@ import System.Directory
   , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , getPermissions
   , getTemporaryDirectory
   , listDirectory
   , removeFile
   , removePathForcibly
+  , setOwnerExecutable
+  , setPermissions
   )
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
@@ -206,6 +209,21 @@ isCatalogProblems = \case CatalogProblems (_ : _) -> True; _ -> False
 isSubsProblems = \case SubscriptionsProblems (_ : _) -> True; _ -> False
 isGitFailed = \case GitFailed _ -> True; _ -> False
 
+-- | Runs the action with a git template whose post-checkout hook appends
+-- the text to the subscriptions file, so the file changes while
+-- @catalog add@ clones.
+duringClone :: Env -> Text -> IO a -> IO a
+duringClone env text action = do
+  let template = envRoot env </> "template"
+      hook = template </> "hooks" </> "post-checkout"
+      extra = envRoot env </> "extra.yaml"
+  createDirectoryIfMissing True (template </> "hooks")
+  writeUtf8 extra text
+  writeFile hook ("#!/bin/sh\ncat '" <> extra <> "' >> '" <> dirsSubscriptions (envDirs env) <> "'\n")
+  perms <- getPermissions hook
+  setPermissions hook (setOwnerExecutable True perms)
+  bracket (setEnv "GIT_TEMPLATE_DIR" template) (const (unsetEnv "GIT_TEMPLATE_DIR")) (const action)
+
 leftWith :: (CatalogError -> Bool) -> Either CatalogError a -> Bool
 leftWith p = either p (const False)
 
@@ -252,6 +270,30 @@ addSpec = describe "addCatalog" $ do
       state `shouldBe` Map.fromList [("tools", commit)]
       doesFileExist (cachedFile env "tools" "catalog.yaml") `shouldReturn` True
       readUtf8 (cachedFile env "tools" "catalog.yaml") >>= (`shouldSatisfy` Text.isInfixOf "v1")
+
+    describe "when the subscriptions file changes during the clone" $ do
+      it "keeps the edit and adds the catalog" $ withEnv $ \env -> do
+        writeSubs env (subsHeader <> pathEntry "pre" (envRoot env))
+        (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+        late <- mkPlainCatalog env "late" (catalogYaml Nothing "late")
+        result <- duringClone env (Text.unlines (pathEntry "late" late)) (addUrl env repo)
+        result `shouldBe` Right (Subscription "tools" (GitUrl (urlOf repo) Nothing))
+        (map subscriptionName <$> subsOf env) `shouldReturn` ["late", "pre", "tools"]
+
+      it "writes nothing when the edit leaves the file with problems" $ withEnv $ \env -> do
+        writeSubs env (subsHeader <> pathEntry "pre" (envRoot env))
+        (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+        result <- duringClone env "  broken: [\n" (addUrl env repo)
+        result `shouldSatisfy` leftWith isSubsProblems
+        readSubsText env >>= (`shouldSatisfy` Text.isSuffixOf "  broken: [\n")
+
+      it "reports NameTaken when the edit adds a catalog with the same name" $ withEnv $ \env -> do
+        writeSubs env (subsHeader <> pathEntry "pre" (envRoot env))
+        (repo, _) <- mkRepo env "tools" (catalogYaml Nothing "v1")
+        other <- mkPlainCatalog env "other" (catalogYaml Nothing "other")
+        result <- duringClone env (Text.unlines (pathEntry "tools" other)) (addUrl env repo)
+        result `shouldBe` Left (NameTaken "tools")
+        subsOf env `shouldReturn` [Subscription "pre" (LocalPath (envRoot env)), Subscription "tools" (LocalPath other)]
 
     it "keeps the state of catalogs already fetched" $ withEnv $ \env -> do
       writeSubs env subsHeader'

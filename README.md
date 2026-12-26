@@ -84,6 +84,9 @@ Ideas for later:
 - A command that converts a Claude Code agent, `agent.md`, into a Codex
   agent, `agent.toml`.
 - Colored output.
+- Project installs: `pantry install --project` puts skills and agents
+  in a repository's `.claude/skills` and `.agents/skills`, for everyone
+  who works in it.
 
 ## Development
 

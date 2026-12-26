@@ -194,6 +194,10 @@ data InstallProblem
   = -- | The subscriptions file or a catalog couldn't be read.
     LoadFailed CatalogError
   | LookupFailed Text Lookup
+  | -- | No entry has the name, and catalogs that could hold it were
+    -- skipped: the name as given, and those catalogs. For @CATALOG/ENTRY@,
+    -- only that catalog. For a bare name, every skipped catalog.
+    LookupSkipped Text [Skipped]
   | IsPlanned Text
   | -- | The entry's type isn't skill, agent, or hook.
     NotInstallable Text ComponentType
@@ -252,7 +256,7 @@ planInstall :: Dirs -> Env -> InstallRequest -> IO (Either [InstallProblem] ([Wa
 planInstall dirs env req =
   loadEntries dirs >>= \case
     Left err -> pure (Left [LoadFailed err])
-    Right (entries, _) -> do
+    Right (entries, skipped) -> do
       names <- either (const []) (map subscriptionName) <$> readSubscriptions (dirsSubscriptions dirs)
       (folders, warnings) <- toolFolders env
       records <- readInstalls dirs
@@ -260,7 +264,14 @@ planInstall dirs env req =
           -- The same entry named twice, such as restate and
           -- official/restate, installs once.
           found = nubOn entryKey [e | (_, Found e) <- lookups]
-          lookupProblems = [LookupFailed arg l | (arg, l) <- lookups, not (isFound l)]
+          lookupProblems = [lookupProblem arg l | (arg, l) <- lookups, not (isFound l)]
+          -- Say why when a skipped catalog could hold the missing entry.
+          lookupProblem arg NoEntry
+            | relevant@(_ : _) <- skippedFor arg = LookupSkipped arg relevant
+          lookupProblem arg l = LookupFailed arg l
+          skippedFor arg = case Text.breakOn "/" arg of
+            (cat, rest) | "/" `Text.isPrefixOf` rest -> [skip | skip <- skipped, skippedCatalog skip == cat]
+            _ -> skipped
           -- Two entries with the same name would share a folder.
           clashes =
             [ LookupFailed n (Ambiguous es)
@@ -715,6 +726,13 @@ uninstall dirs req = do
       _ -> False
 
 -- Helpers -------------------------------------------------------------------
+
+-- | Returns the name of a catalog Pantry skipped.
+skippedCatalog :: Skipped -> Text
+skippedCatalog = \case
+  NotFetched n -> n
+  CacheMissing n -> n
+  HasProblems n _ -> n
 
 -- | Where an entry's files come from.
 data Origin = Origin

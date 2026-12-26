@@ -180,7 +180,7 @@ addCatalogImpl dirs req = runE $ do
       checkCatalog dir
       name <- pickName names dir (Text.pack (takeFileName dir))
       let sub = Subscription name loc
-      E (Right <$> saveSubscriptions dirs subs (Just sub) Nothing)
+      E (saveSubscriptions dirs (Just sub) Nothing)
       pure sub
     GitUrl url ref -> do
       liftIO_ (createDirectoryIfMissing True (dirsCache dirs))
@@ -193,11 +193,15 @@ addCatalogImpl dirs req = runE $ do
         name <- pickName names tmp (lastPart url)
         let sub = Subscription name loc
             dest = dirsCache dirs </> Text.unpack name
+        -- The file may have changed during the clone. Check the name
+        -- against it again before replacing anything in the cache.
+        current <- E (loadSubscriptions dirs)
+        checkName (map subscriptionName current) name
         liftIO_ $ do
           removePathForcibly dest
           renameDirectory tmp dest
           modifyState dirs (Map.insert name (Fetched commit (Just url) ref))
-        E (Right <$> saveSubscriptions dirs subs (Just sub) Nothing)
+        E (saveSubscriptions dirs (Just sub) Nothing)
         pure sub
   where
     pickName names dir fallback = do
@@ -210,8 +214,8 @@ removeCatalogImpl :: Dirs -> Text -> IO (Either CatalogError ())
 removeCatalogImpl dirs name = runE $ do
   subs <- E (loadSubscriptions dirs)
   unless (name `elem` map subscriptionName subs) (E (pure (Left (UnknownCatalog name))))
+  E (saveSubscriptions dirs Nothing (Just name))
   liftIO_ $ do
-    saveSubscriptions dirs subs Nothing (Just name)
     modifyState dirs (Map.delete name)
     removePathForcibly (dirsCache dirs </> Text.unpack name)
 
@@ -415,25 +419,38 @@ lastPart loc =
 loadSubscriptions :: Dirs -> IO (Either CatalogError [Subscription])
 loadSubscriptions dirs = either (Left . SubscriptionsProblems) Right <$> readSubscriptions (dirsSubscriptions dirs)
 
--- | Write the subscriptions file with one catalog added or removed. Edits
+-- | Writes the subscriptions file with one catalog added or removed. Reads
+-- the file again first, so edits made since an earlier read stay. Edits
 -- only the lines that change when the result reads back as expected, and
 -- rewrites the whole file otherwise.
-saveSubscriptions :: Dirs -> [Subscription] -> Maybe Subscription -> Maybe Text -> IO ()
-saveSubscriptions dirs subs added removed = do
+--
+-- Writes nothing and returns 'SubscriptionsProblems' when the file now has
+-- problems, or 'NameTaken' when it now has a catalog with the added name.
+-- Writes nothing when the removed catalog is no longer in the file.
+saveSubscriptions :: Dirs -> Maybe Subscription -> Maybe Text -> IO (Either CatalogError ())
+saveSubscriptions dirs added removed = do
   let path = dirsSubscriptions dirs
-  home <- getHomeDirectory
-  old <- Text.decodeUtf8Lenient <$> BS.readFile path
-  let expected = filter ((/= removed) . Just . subscriptionName) subs <> maybe [] pure added
-      sorted = sortSubs expected
-      edited = case (added, removed) of
-        (Just s, _) -> appendSubscription s old
-        (_, Just n) | not (null expected) -> deleteSubscription n old
-        _ -> Nothing
-      readsBack t = parseSubscriptions path home (BL.fromStrict (Text.encodeUtf8 t)) == Right sorted
-      new = case edited of
-        Just t | readsBack t -> t
-        _ -> renderSubscriptionsFile sorted
-  writeAtomically path new
+  loaded <- loadSubscriptions dirs
+  case loaded of
+    Left err -> pure (Left err)
+    Right subs
+      | Just s <- added, subscriptionName s `elem` map subscriptionName subs -> pure (Left (NameTaken (subscriptionName s)))
+      | Just n <- removed, n `notElem` map subscriptionName subs -> pure (Right ())
+      | otherwise -> do
+          home <- getHomeDirectory
+          old <- Text.decodeUtf8Lenient <$> BS.readFile path
+          let expected = filter ((/= removed) . Just . subscriptionName) subs <> maybe [] pure added
+              sorted = sortSubs expected
+              edited = case (added, removed) of
+                (Just s, _) -> appendSubscription s old
+                (_, Just n) | not (null expected) -> deleteSubscription n old
+                _ -> Nothing
+              readsBack t = parseSubscriptions path home (BL.fromStrict (Text.encodeUtf8 t)) == Right sorted
+              new = case edited of
+                Just t | readsBack t -> t
+                _ -> renderSubscriptionsFile sorted
+          writeAtomically path new
+          pure (Right ())
   where
     sortSubs = map snd . Map.toList . Map.fromList . map (\s -> (subscriptionName s, s))
 
