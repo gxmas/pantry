@@ -11,7 +11,7 @@ can add others, remove them, or write your own.
 On macOS or Linux, run this as yourself, not as root:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
 ```
 
 It puts `pantry` in `~/.local/bin`, and tells you the line to add when

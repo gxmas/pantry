@@ -5,8 +5,11 @@ release, checks it, and puts it in a folder. Each release has its own
 copy, so the latest one is always at:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
 ```
+
+`-L` makes `curl` follow GitHub's redirect from `latest` to the release's
+own copy. Without it, `sh` gets an empty script and does nothing.
 
 Run it as yourself, not as root. It needs a POSIX `sh`, `curl` or `wget`,
 `tar`, and `sha256sum` or `shasum`.
@@ -43,7 +46,7 @@ the same in a terminal and in CI.
 Set a variable for the `sh` that runs the script:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | PANTRY_VERSION=0.4.0 sh
+curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | PANTRY_VERSION=0.4.0 sh
 ```
 
 The copy of `install.sh` in the repository has no version written in it,

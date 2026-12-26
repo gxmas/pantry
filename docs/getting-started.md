@@ -12,7 +12,7 @@ You need git, curl, and Claude Code.
 1. Install Pantry:
 
    ```sh
-   curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
+   curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
    ```
 
    The script puts `pantry` in `~/.local/bin`. When it prints a line to

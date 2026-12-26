@@ -85,7 +85,7 @@ when GitHub starts no machine for it.
 2. Check the install script in a throwaway folder:
 
    ```sh
-   curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | PANTRY_INSTALL_DIR=/tmp/pantry-check sh
+   curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | PANTRY_INSTALL_DIR=/tmp/pantry-check sh
    /tmp/pantry-check/pantry --version
    ```
 3. Check the formula:

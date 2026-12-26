@@ -17,7 +17,7 @@ version can change the catalog format or a command.
   `--color auto|always|never` overrides that, and `NO_COLOR` and
   `TERM=dumb` turn it off.
 - An install script.
-  `curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh`
+  `curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh`
   checks the SHA-256 of the binary and puts `pantry` in `~/.local/bin`.
   `PANTRY_INSTALL_DIR` and `PANTRY_VERSION` choose another folder or
   version. See [Install script](docs/install-script.md).

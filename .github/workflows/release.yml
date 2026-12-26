@@ -117,7 +117,7 @@ jobs:
 
           On macOS or Linux:
 
-              curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
+              curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh
 
           With Homebrew:
 
