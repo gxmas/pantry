@@ -3,6 +3,7 @@ module Pantry.Cli
   ( main
   , Command (..)
   , parseArgs
+  , parseInvocation
   , versionString
   , printable
   ) where
@@ -17,6 +18,7 @@ import Data.Version (showVersion)
 import Options.Applicative
 import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
+import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans)
 import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Tool (..))
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
@@ -32,7 +34,6 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hFlush, hIsEOF, hIsTerminalDevice, stderr, stdin, stdout)
-import Text.Printf (printf)
 
 data Command
   = -- | Check the catalog in this directory.
@@ -68,150 +69,159 @@ data Command
   deriving stock (Eq, Show)
 
 main :: IO ()
-main = getArgs >>= handleParseResult . parseArgs >>= run
+main = do
+  (when, cmd) <- getArgs >>= handleParseResult . parseInvocation
+  out <- Out <$> colorFor when stdout <*> colorFor when stderr
+  run out cmd
 
-run :: Command -> IO ()
-run = \case
+-- | Whether standard output and standard error get colors.
+data Out = Out
+  { outColor :: Bool
+  , errColor :: Bool
+  }
+
+run :: Out -> Command -> IO ()
+run out = \case
   Validate dir -> do
     diagnostics <- validateDir dir
     if null diagnostics
-      then putLine (Text.pack $ dir </> "catalog.yaml" <> ": valid")
+      then (putLine out) (Text.pack $ dir </> "catalog.yaml" <> ": valid")
       else do
-        mapM_ (putLine . renderDiagnostic) diagnostics
+        mapM_ ((putLine out) . renderDiagnostic) diagnostics
         exitFailure
   CatalogList -> do
     dirs <- defaultDirs
     readSubscriptions (dirsSubscriptions dirs) >>= \case
-      Left ds -> failWith (SubscriptionsProblems ds)
+      Left ds -> (failWith out) (SubscriptionsProblems ds)
       Right subs -> do
         state <- currentCommits dirs subs
-        putText (renderSubscriptions state subs)
+        (putText out) (renderSubscriptions state subs)
   CatalogAdd loc name ref -> do
     dirs <- defaultDirs
     addCatalog dirs (AddRequest loc name ref) >>= \case
-      Left err -> failWith err
+      Left err -> (failWith out) err
       Right sub -> do
         state <- currentCommits dirs [sub]
-        putLine ("added " <> subscriptionName sub <> ": " <> describe state sub)
+        (putLine out) ("added " <> subscriptionName sub <> ": " <> describe state sub)
   CatalogRemove name -> do
     dirs <- defaultDirs
     removeCatalog dirs name >>= \case
-      Left err -> failWith err
-      Right () -> putLine ("removed " <> name)
+      Left err -> (failWith out) err
+      Right () -> (putLine out) ("removed " <> name)
   CatalogUpdate names -> do
     dirs <- defaultDirs
     updateCatalogs dirs names >>= \case
-      Left err -> failWith err
+      Left err -> (failWith out) err
       Right results -> do
-        mapM_ (putText . renderUpdate) results
+        mapM_ ((putText out) . renderUpdate) results
         unless (all succeeded results) exitFailure
   List f -> do
     dirs <- defaultDirs
     (entries, skipped, names) <- load dirs
     case filterCatalog f of
-      Just c | c `notElem` names -> failWith (UnknownCatalog c)
+      Just c | c `notElem` names -> (failWith out) (UnknownCatalog c)
       _ -> pure ()
-    putText (renderEntries (filter (matches f) entries))
+    putSpans out (renderEntriesSpans (filter (matches f) entries))
     unless (all isNote skipped) exitFailure
   Show arg -> do
     dirs <- defaultDirs
     (entries, _, names) <- load dirs
     case findEntry names arg entries of
-      Found e -> putText (renderEntry e)
+      Found e -> (putText out) (renderEntry e)
       Ambiguous es ->
         failText
           ( "\"" <> arg <> "\" is in more than one catalog; name one of: "
               <> Text.intercalate ", " [refName (entryCatalog e) <> "/" <> arg | e <- es]
           )
       NoEntry -> failText ("no entry named \"" <> arg <> "\"; see pantry list")
-      NoCatalog c -> failWith (UnknownCatalog c)
+      NoCatalog c -> (failWith out) (UnknownCatalog c)
   Install names tool force yes -> do
     dirs <- defaultDirs
     env <- getEnv
     planInstall dirs env (InstallRequest names tool force) >>= \case
-      Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
+      Left problems -> mapM_ ((errText out) . renderInstallProblem) problems >> exitFailure
       Right (warnings, plan) -> do
-        mapM_ (errLine . renderWarning) warnings
-        putText (renderPlan plan)
-        confirmed <- confirm "install" yes
+        mapM_ ((errLine out) . renderWarning) warnings
+        (putText out) (renderPlan plan)
+        confirmed <- confirm out "install" yes
         unless confirmed exitFailure
         runInstall dirs plan >>= \case
-          Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
+          Left problems -> mapM_ ((errText out) . renderInstallProblem) problems >> exitFailure
           Right (installed, moved) -> do
             mapM_
-              (\item -> putLine ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
+              (\item -> (putLine out) ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
               [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
-            mapM_ (errLine . renderMoved) moved
-            mapM_ (errLine . approveNote . qualifiedName . planEntry) (codexHooks plan)
+            mapM_ ((errLine out) . renderMoved) moved
+            mapM_ ((errLine out) . approveNote . qualifiedName . planEntry) (codexHooks plan)
   Status -> do
     dirs <- defaultDirs
     installStatus dirs >>= \case
-      Left err -> failWith err
-      Right statuses -> putText (renderStatus statuses)
+      Left err -> (failWith out) err
+      Right statuses -> putSpans out (renderStatusSpans statuses)
   Upgrade names force yes -> do
     dirs <- defaultDirs
     planUpgrade dirs (UpgradeRequest names force) >>= \case
-      Left problems -> mapM_ (errText . renderUpgradeProblem) problems >> exitFailure
+      Left problems -> mapM_ ((errText out) . renderUpgradeProblem) problems >> exitFailure
       Right (notes, items) -> do
         mapM_ showNote notes
         if null items
-          then putLine "nothing to upgrade"
+          then (putLine out) "nothing to upgrade"
           else do
-            putText (renderUpgradePlan items)
-            confirmed <- confirm "upgrade" yes
+            (putText out) (renderUpgradePlan items)
+            confirmed <- confirm out "upgrade" yes
             unless confirmed exitFailure
             runUpgrade dirs items >>= \case
-              Left problems -> mapM_ (errText . renderInstallProblem) problems >> exitFailure
+              Left problems -> mapM_ ((errText out) . renderInstallProblem) problems >> exitFailure
               Right (_, moved) -> do
                 mapM_
-                  (\item -> putLine ("upgraded " <> qualifiedName (planEntry (upgradePlan item)) <> " for " <> tools (planTools (upgradePlan item))))
+                  (\item -> (putLine out) ("upgraded " <> qualifiedName (planEntry (upgradePlan item)) <> " for " <> tools (planTools (upgradePlan item))))
                   items
-                mapM_ (errLine . renderMoved) moved
-                mapM_ (errLine . approveNote . qualifiedName . planEntry) (codexHooks (map upgradePlan items))
+                mapM_ ((errLine out) . renderMoved) moved
+                mapM_ ((errLine out) . approveNote . qualifiedName . planEntry) (codexHooks (map upgradePlan items))
     where
       showNote = \case
-        AlreadyUpToDate n -> putLine (n <> " is up to date")
-        ToolDropped n t f -> errLine ("note: " <> n <> " no longer works with " <> toolText t <> "; left " <> Text.pack f <> " as it is")
+        AlreadyUpToDate n -> (putLine out) (n <> " is up to date")
+        ToolDropped n t f -> (errLine out) ("note: " <> n <> " no longer works with " <> toolText t <> "; left " <> Text.pack f <> " as it is")
         SkippedChanged n t f ->
-          errLine ("note: skipped " <> n <> " for " <> toolText t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
-        SkippedUnavailable n why -> errLine ("note: skipped " <> n <> ": " <> unavailableText why)
+          (errLine out) ("note: skipped " <> n <> " for " <> toolText t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
+        SkippedUnavailable n why -> (errLine out) ("note: skipped " <> n <> ": " <> unavailableText why)
   Uninstall names tool force -> do
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
-      Left problems -> mapM_ (errText . renderUninstallProblem) problems >> exitFailure
+      Left problems -> mapM_ ((errText out) . renderUninstallProblem) problems >> exitFailure
       Right (removed, moved) -> do
-        mapM_ (\(Uninstalled n ts) -> putLine ("uninstalled " <> n <> " from " <> tools ts)) removed
-        mapM_ (errLine . renderMoved) moved
-  Site dir out opts ->
-    buildSite opts dir out >>= \case
-      Left ds -> mapM_ (putLine . renderDiagnostic) ds >> exitFailure
-      Right file -> putLine ("wrote " <> Text.pack file)
+        mapM_ (\(Uninstalled n ts) -> (putLine out) ("uninstalled " <> n <> " from " <> tools ts)) removed
+        mapM_ ((errLine out) . renderMoved) moved
+  Site dir outDir opts ->
+    buildSite opts dir outDir >>= \case
+      Left ds -> mapM_ ((putLine out) . renderDiagnostic) ds >> exitFailure
+      Right file -> (putLine out) ("wrote " <> Text.pack file)
   Store name dir ->
     defaultDirs >>= \dirs ->
     S.store dirs dir name >>= \case
-      Left problem -> mapM_ errLine (renderMaintainProblem problem) >> exitFailure
-      Right result -> putLine ("stored " <> S.storeEntry result <> " in " <> Text.pack (S.storeFolder result) <> ", from " <> S.storeFrom result)
+      Left problem -> mapM_ (errLine out) (renderMaintainProblem problem) >> exitFailure
+      Right result -> (putLine out) ("stored " <> S.storeEntry result <> " in " <> Text.pack (S.storeFolder result) <> ", from " <> S.storeFrom result)
   Drift wanted dir ->
     defaultDirs >>= \dirs ->
     S.drift dirs dir wanted >>= \case
-      Left problem -> mapM_ errLine (renderMaintainProblem problem) >> exitFailure
+      Left problem -> mapM_ (errLine out) (renderMaintainProblem problem) >> exitFailure
       Right ds -> case wanted of
         Just _ -> forM_ ds $ \entryDrift ->
-          if S.driftFiles entryDrift == 0 then putLine (S.driftEntry entryDrift <> " has no local changes") else putText (S.driftDiff entryDrift)
+          if S.driftFiles entryDrift == 0 then (putLine out) (S.driftEntry entryDrift <> " has no local changes") else putSpans out (diffSpans (S.driftDiff entryDrift))
         Nothing -> forM_ ds $ \entryDrift ->
-          putLine (S.driftEntry entryDrift <> ": " <> if S.driftFiles entryDrift == 0 then "no local changes" else plural (S.driftFiles entryDrift) "file changed" "files changed")
+          (putLine out) (S.driftEntry entryDrift <> ": " <> if S.driftFiles entryDrift == 0 then "no local changes" else plural (S.driftFiles entryDrift) "file changed" "files changed")
   Watch wanted dir ->
     defaultDirs >>= \dirs ->
     S.watch dirs dir wanted >>= \case
-      Left problem -> mapM_ errLine (renderMaintainProblem problem) >> exitFailure
+      Left problem -> mapM_ (errLine out) (renderMaintainProblem problem) >> exitFailure
       Right (moved, problems) -> do
         forM_ moved $ \entryMoved ->
-          putLine (S.movedEntry entryMoved <> ": " <> plural (S.movedCount entryMoved) "new commit changes" "new commits change" <> " " <> S.movedPath entryMoved <> " (" <> Text.take 7 (S.movedOld entryMoved) <> " to " <> Text.take 7 (S.movedNew entryMoved) <> ")")
-        mapM_ (mapM_ errLine . renderMaintainProblem) problems
+          (putLine out) (S.movedEntry entryMoved <> ": " <> plural (S.movedCount entryMoved) "new commit changes" "new commits change" <> " " <> S.movedPath entryMoved <> " (" <> Text.take 7 (S.movedOld entryMoved) <> " to " <> Text.take 7 (S.movedNew entryMoved) <> ")")
+        mapM_ (mapM_ (errLine out) . renderMaintainProblem) problems
         if null problems
           then case (moved, wanted) of
-            ([], Just name) -> putLine (name <> ": no upstream changes")
-            ([], Nothing) -> putLine "no upstream changes"
+            ([], Just name) -> (putLine out) (name <> ": no upstream changes")
+            ([], Nothing) -> (putLine out) "no upstream changes"
             _ -> pure ()
           else exitFailure
   where
@@ -223,24 +233,24 @@ run = \case
     -- Read every catalog, and print why any were skipped.
     load dirs =
       loadEntries dirs >>= \case
-        Left err -> failWith err
+        Left err -> (failWith out) err
         Right (entries, skipped) -> do
-          mapM_ (errText . renderSkipped) skipped
+          mapM_ ((errText out) . renderSkipped) skipped
           names <- either (const []) (map subscriptionName) <$> readSubscriptions (dirsSubscriptions dirs)
           pure (entries, skipped, names)
     isNote = \case
       HasProblems {} -> False
       _ -> True
-    failText m = errLine ("error: " <> m) >> exitFailure
+    failText m = (errLine out) ("error: " <> m) >> exitFailure
     succeeded = \case
       Kept {} -> False
       UpdateFailed {} -> False
       _ -> True
 
 -- | Print an error and exit with code 1.
-failWith :: CatalogError -> IO a
-failWith err = do
-  errText (renderError err)
+failWith :: Out -> CatalogError -> IO a
+failWith out err = do
+  (errText out) (renderError err)
   exitFailure
 
 renderError :: CatalogError -> Text
@@ -332,22 +342,22 @@ renderUpgradeProblem = \case
 -- Returns 'True' without asking when @yes@ is set. Otherwise exits with an
 -- error when standard input isn't a terminal, and returns 'False' at the
 -- end of input.
-confirm :: Text -> Bool -> IO Bool
-confirm verb yes
+confirm :: Out -> Text -> Bool -> IO Bool
+confirm out verb yes
   | yes = pure True
   | otherwise = do
       terminal <- hIsTerminalDevice stdin
       if terminal
         then do
-          putText (Text.toUpper (Text.take 1 verb) <> Text.drop 1 verb <> "? [y/N] ")
+          (putText out) (Text.toUpper (Text.take 1 verb) <> Text.drop 1 verb <> "? [y/N] ")
           hFlush stdout
           eof <- hIsEOF stdin
           if eof
-            then putLine "" >> pure False
+            then (putLine out) "" >> pure False
             else do
               answer <- Text.toLower . Text.strip <$> Text.getLine
               pure (answer `elem` ["y", "yes"])
-        else errLine ("error: add --yes to " <> verb <> " without asking") >> exitFailure
+        else (errLine out) ("error: add --yes to " <> verb <> " without asking") >> exitFailure
 
 renderUninstallProblem :: UninstallProblem -> Text
 renderUninstallProblem = \case
@@ -423,17 +433,37 @@ describe state (Subscription name loc) = case loc of
   GitUrl u ref -> u <> maybe "" (\r -> " (" <> r <> ")") ref <> " " <> maybe "not fetched" (("at " <>) . shortCommit) (Map.lookup name state)
   LocalPath p -> Text.pack p
 
--- | Parse the command line. With no arguments, show the help text.
-parseArgs :: [String] -> ParserResult Command
-parseArgs = execParserPure (prefs showHelpOnEmpty) parserInfo
+-- | Parses the command line into the @--color@ choice and the command.
+-- @--color@ goes before or after the command name. When it appears in
+-- both places, the one after the name wins. Without it, 'ColorAuto'.
+-- With no arguments, shows the help text.
+parseInvocation :: [String] -> ParserResult (ColorWhen, Command)
+parseInvocation = execParserPure (prefs (showHelpOnEmpty <> subparserInline)) invocationInfo
 
-parserInfo :: ParserInfo Command
-parserInfo =
+-- | The @--color@ option: @auto@, @always@, or @never@. Given more than
+-- once, the last one wins. Without it, 'ColorAuto'.
+colorOption :: Parser ColorWhen
+colorOption =
+  lastOr ColorAuto
+    <$> many
+      ( option
+          (enumReader (Text.unpack . colorWhenText))
+          (long "color" <> metavar "WHEN" <> help "Color the output: auto, always, or never (default: auto)")
+      )
+  where
+    lastOr fallback = foldl (\_ given -> given) fallback
+
+invocationInfo :: ParserInfo (ColorWhen, Command)
+invocationInfo =
   info
-    (commands <**> simpleVersioner versionString <**> helper)
+    (((,) <$> colorOption <*> commands) <**> simpleVersioner versionString <**> helper)
     ( fullDesc
         <> progDesc "Install components from catalogs you choose."
     )
+
+-- | Parse the command line. With no arguments, show the help text.
+parseArgs :: [String] -> ParserResult Command
+parseArgs = fmap snd . parseInvocation
 
 commands :: Parser Command
 commands =
@@ -581,19 +611,19 @@ enumReader name = eitherReader $ \s' ->
 versionString :: String
 versionString = showVersion version
 
--- | Text as Pantry prints it: control characters other than newline and
--- tab become @\\xHH@, such as @\\x1b@ for escape.
-printable :: Text -> Text
-printable = Text.concatMap $ \c ->
-  if (c < ' ' && c /= '\n' && c /= '\t') || (c >= '\DEL' && c <= '\x9f')
-    then Text.pack (printf "\\x%02x" (fromEnum c))
-    else Text.singleton c
+-- | Prints text on standard output or standard error, as 'printable', with
+-- the labels of 'labelSpans' in color when the stream gets colors.
+putText, putLine, errText, errLine :: Out -> Text -> IO ()
+putText out = putSpans out . labelSpans
+putLine out = putText out . (<> "\n")
+errText out = errSpans out . labelSpans
+errLine out = errText out . (<> "\n")
 
-putText, putLine, errText, errLine :: Text -> IO ()
-putText = Text.putStr . printable
-putLine = Text.putStrLn . printable
-errText = Text.hPutStr stderr . printable
-errLine = Text.hPutStrLn stderr . printable
+-- | Prints spans on standard output or standard error, in color when the
+-- stream gets colors.
+putSpans, errSpans :: Out -> [Span] -> IO ()
+putSpans out = Text.putStr . renderSpans (outColor out)
+errSpans out = Text.hPutStr stderr . renderSpans (errColor out)
 
 -- | The recorded commit of each catalog fetched from its current @url@
 -- and @ref@.

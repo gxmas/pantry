@@ -18,12 +18,14 @@ module Pantry.Entries
 
     -- * Output
   , renderEntries
+  , renderEntriesSpans
   , renderEntry
   , typeText
   , toolText
   ) where
 
 import Data.ByteString qualified as BS
+import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.ByteString.Lazy qualified as BL
 import Data.List (sortOn)
 import Data.Text (Text)
@@ -166,25 +168,29 @@ findEntry catalogs arg entries = case Text.breakOn "/" arg of
 -- | What @pantry list@ prints on standard output for these entries: the
 -- header and one line per entry, or nothing when the list is empty.
 renderEntries :: [Entry] -> Text
-renderEntries [] = ""
-renderEntries entries = Text.unlines (map row (header : map columns entries))
+renderEntries = spansText . renderEntriesSpans
+
+-- | Returns the table of 'renderEntries' as spans: the header bold, and
+-- @STATUS@ green for @ready@, yellow for @needs-work@, and dim for
+-- @planned@. 'spansText' of the result is 'renderEntries'.
+renderEntriesSpans :: [Entry] -> [Span]
+renderEntriesSpans [] = []
+renderEntriesSpans entries = tableSpans (map (map pure) (header : map columns entries))
   where
-    header = ["NAME", "TYPE", "STATUS", "TOOLS", "DESCRIPTION"]
+    header = map (styledSpan Bold) ["NAME", "TYPE", "STATUS", "TOOLS", "DESCRIPTION"]
     columns (Entry ref c) =
-      [ refName ref <> "/" <> locValue (componentName c)
-      , typeText (componentType c)
-      , statusText (status c)
-      , case componentWorksWith c of
+      [ plainSpan (refName ref <> "/" <> locValue (componentName c))
+      , plainSpan (typeText (componentType c))
+      , styledSpan (statusStyle (status c)) (statusText (status c))
+      , plainSpan $ case componentWorksWith c of
           [] -> "-"
           tools -> Text.intercalate "," (map toolText tools)
-      , componentDescription c
+      , plainSpan (componentDescription c)
       ]
-    widths = foldr (zipWith max . map Text.length) (repeat 0) (header : map columns entries)
-    row cells =
-      Text.stripEnd . Text.intercalate "  " $
-        zipWith (\w cell -> Text.justifyLeft w ' ' cell) (init widths') (init cells) <> [last cells]
-      where
-        widths' = take (length cells) widths
+    statusStyle = \case
+      Just Ready -> Green
+      Just NeedsWork -> Yellow
+      Nothing -> Dim
 
 -- | What @pantry show@ prints on standard output for this entry.
 renderEntry :: Entry -> Text

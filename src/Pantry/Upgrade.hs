@@ -7,6 +7,7 @@ module Pantry.Upgrade
   , InstallStatus (..)
   , installStatus
   , renderStatus
+  , renderStatusSpans
   , unavailableText
 
     -- * Upgrading
@@ -20,6 +21,7 @@ module Pantry.Upgrade
   ) where
 
 import Data.List (nub, sort, sortOn)
+import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -77,32 +79,37 @@ installStatus dirs = fmap (map fst . fst) <$> statusesWithEntries dirs
 
 -- | Renders the table @pantry status@ prints, or @nothing installed@.
 renderStatus :: [InstallStatus] -> Text
-renderStatus [] = "nothing installed\n"
-renderStatus statuses = Text.unlines (map row (header : map columns statuses))
+renderStatus = spansText . renderStatusSpans
+
+-- | Returns the table of 'renderStatus' as spans: the header bold, and
+-- each part of @STATE@ in its color. @up to date@ is green.
+-- @update available@, @unknown@, and @changed@ are yellow. Every other
+-- part is red. The @, @ between two parts stays plain. 'spansText' of
+-- the result is 'renderStatus'.
+renderStatusSpans :: [InstallStatus] -> [Span]
+renderStatusSpans [] = [plainSpan "nothing installed\n"]
+renderStatusSpans statuses = tableSpans (header : map columns statuses)
   where
-    header = ["ENTRY", "TOOL", "STATE"]
+    header = map (pure . styledSpan Bold) ["ENTRY", "TOOL", "STATE"]
     columns st =
       let i = statusInstall st
-       in [installedCatalog i <> "/" <> installedEntry i, toolText (installedTool i), stateText st]
-    widths = foldr (zipWith max . map Text.length) (repeat 0) (header : map columns statuses)
-    row cells =
-      Text.stripEnd . Text.intercalate "  " $
-        zipWith (\w cell -> Text.justifyLeft w ' ' cell) widths (init cells) <> [last cells]
+       in [[plainSpan (installedCatalog i <> "/" <> installedEntry i)], [plainSpan (toolText (installedTool i))], stateSpans st]
 
--- | Renders the STATE column: the update state, then @changed@ when files
--- changed. An install that is up to date and changed is just @changed@.
-stateText :: InstallStatus -> Text
-stateText st = case (statusUpdate st, null (statusChanges st)) of
-  (UpToDate, True) -> "up to date"
-  (UpToDate, False) -> "changed"
-  (u, True) -> updateText u
-  (u, False) -> updateText u <> ", changed"
+-- | Returns the STATE column as spans, each part in its color: the update
+-- state, then @changed@ when files changed. An install that is up to date
+-- and changed is just @changed@.
+stateSpans :: InstallStatus -> [Span]
+stateSpans st = case (statusUpdate st, null (statusChanges st)) of
+  (UpToDate, False) -> [changed]
+  (u, True) -> [updateSpan u]
+  (u, False) -> [updateSpan u, plainSpan ", ", changed]
   where
-    updateText = \case
-      UpToDate -> "up to date"
-      UpdateAvailable -> "update available"
-      UpdateUnknown -> "unknown"
-      Unavailable why -> unavailableText why
+    changed = styledSpan Yellow "changed"
+    updateSpan = \case
+      UpToDate -> styledSpan Green "up to date"
+      UpdateAvailable -> styledSpan Yellow "update available"
+      UpdateUnknown -> styledSpan Yellow "unknown"
+      Unavailable why -> styledSpan Red (unavailableText why)
 
 -- | Renders the state text, such as @entry removed@ or
 -- @no longer works with codex@.

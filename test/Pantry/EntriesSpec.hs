@@ -26,6 +26,7 @@ import Pantry.Catalog
   , parseCatalog
   )
 import Pantry.Catalogs
+import Pantry.Color (Span (..), Style (..), spansText)
 import Pantry.Entries
 import Pantry.Yaml (Located (..))
 import System.Directory
@@ -253,6 +254,7 @@ spec = do
   matchesSpec
   findSpec
   renderEntriesSpec
+  renderEntriesSpansSpec
   renderEntrySpec
 
 loadSpec :: Spec
@@ -548,6 +550,43 @@ renderEntriesSpec = describe "renderEntries" $ do
   it "prints entries in the order given" $ do
     let out = Text.lines (renderEntries [needsWork, skillEntry])
     map (Text.takeWhile (/= ' ')) (drop 1 out) `shouldBe` ["official/rough", "official/restate"]
+
+-- ---------------------------------------------------------------------
+
+renderEntriesSpansSpec :: Spec
+renderEntriesSpansSpec = describe "renderEntriesSpans" $ do
+  let noTools = entryIn "c" (plannedEntry "idea" "library" "workflow" "")
+      samples =
+        [ []
+        , [skillEntry]
+        , [skillEntry, agentEntry, plannedCli]
+        , [needsWork, noTools, skillEntry]
+        ]
+      styled spans = [(st, Text.strip t) | Span (Just st) t <- spans]
+      boldWords spans = concatMap (Text.words . snd) (filter ((== Bold) . fst) (styled spans))
+
+  it "has the text of renderEntries" $
+    mapM_ (\es -> spansText (renderEntriesSpans es) `shouldBe` renderEntries es) samples
+
+  it "is empty for no entries" $
+    spansText (renderEntriesSpans []) `shouldBe` ""
+
+  it "colors nothing for no entries" $
+    styled (renderEntriesSpans []) `shouldBe` []
+
+  -- SPEC GAP: the header may be one bold span or one per word, so compare
+  -- the words of the bold spans.
+  it "makes the header words bold" $
+    boldWords (renderEntriesSpans [skillEntry])
+      `shouldBe` ["NAME", "TYPE", "STATUS", "TOOLS", "DESCRIPTION"]
+
+  it "colors ready green, needs-work yellow, and planned dim" $
+    filter ((/= Bold) . fst) (styled (renderEntriesSpans [skillEntry, needsWork, plannedCli]))
+      `shouldBe` [(Green, "ready"), (Yellow, "needs-work"), (Dim, "planned")]
+
+  it "colors only the status word, not other columns or descriptions" $
+    filter ((/= Bold) . fst) (styled (renderEntriesSpans [skillEntry, agentEntry]))
+      `shouldBe` [(Green, "ready"), (Green, "ready")]
 
 -- ---------------------------------------------------------------------
 

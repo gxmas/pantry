@@ -73,17 +73,16 @@ The first version, in order:
    versions of installed skills. Done.
 8. Agents for Claude Code and Codex, with the same commands. Done.
 9. Hooks for Claude Code and Codex, with the same commands. Done.
-
 10. Commands for catalog maintainers: `pantry store` copies a referenced
     entry into the catalog so you can change it, `pantry drift` shows how
     stored copies differ from upstream, and `pantry watch` shows which
     entries upstream has changed. Done.
+11. Colored output, with `--color` to choose when. Done.
 
 Ideas for later:
 
 - A command that converts a Claude Code agent, `agent.md`, into a Codex
   agent, `agent.toml`.
-- Colored output.
 - Project installs: `pantry install --project` puts skills and agents
   in a repository's `.claude/skills` and `.agents/skills`, for everyone
   who works in it.

@@ -2,7 +2,8 @@ module Pantry.CliSpec (spec) where
 
 import Data.List (isPrefixOf)
 import Options.Applicative
-import Pantry.Cli (Command (..), parseArgs, printable, versionString)
+import Pantry.Cli (Command (..), parseArgs, parseInvocation, printable, versionString)
+import Pantry.Color (ColorWhen (..))
 import System.Exit (ExitCode (..))
 import Test.Hspec
 
@@ -19,8 +20,16 @@ parsed args = case parseArgs args of
   Success c -> Just c
   _ -> Nothing
 
+-- | Parses the arguments with 'parseInvocation'. Returns the @--color@
+-- choice and the command, or 'Nothing' when they don't parse.
+invoked :: [String] -> Maybe (ColorWhen, Command)
+invoked args = case parseInvocation args of
+  Success r -> Just r
+  _ -> Nothing
+
 spec :: Spec
 spec = do
+  parseInvocationSpec
   describe "--version" $
     it "prints the package version and exits successfully" $
       rendered ["--version"] `shouldBe` Just (versionString, ExitSuccess)
@@ -101,3 +110,78 @@ spec = do
 
     it "escapes every control character in a mixed string" $
       printable "\ESC]0;title\a\n\t\x85\&end" `shouldBe` "\\x1b]0;title\\x07\n\t\\x85end"
+
+parseInvocationSpec :: Spec
+parseInvocationSpec = describe "parseInvocation" $ do
+  it "gives ColorAuto when --color is absent" $
+    invoked ["status"] `shouldBe` Just (ColorAuto, Status)
+
+  it "takes --color before the command name" $
+    invoked ["--color", "never", "status"] `shouldBe` Just (ColorNever, Status)
+
+  it "takes --color after the command name" $
+    invoked ["status", "--color", "always"] `shouldBe` Just (ColorAlways, Status)
+
+  it "takes every value, before and after" $ do
+    mapM_
+      (\(w, c) -> do
+          invoked ["--color", w, "status"] `shouldBe` Just (c, Status)
+          invoked ["status", "--color", w] `shouldBe` Just (c, Status))
+      [("auto", ColorAuto), ("always", ColorAlways), ("never", ColorNever)]
+
+  it "lets the one after the command name win when both are given" $ do
+    invoked ["--color", "never", "status", "--color", "always"] `shouldBe` Just (ColorAlways, Status)
+    invoked ["--color", "always", "status", "--color", "never"] `shouldBe` Just (ColorNever, Status)
+    invoked ["--color", "never", "status", "--color", "auto"] `shouldBe` Just (ColorAuto, Status)
+
+  it "rejects an invalid value, before and after" $ do
+    invoked ["--color", "sometimes", "status"] `shouldBe` Nothing
+    invoked ["status", "--color", "sometimes"] `shouldBe` Nothing
+
+  it "rejects values in the wrong case or empty" $ do
+    invoked ["--color", "Always", "status"] `shouldBe` Nothing
+    invoked ["--color", "", "status"] `shouldBe` Nothing
+
+  it "rejects --color with no value" $ do
+    invoked ["status", "--color"] `shouldBe` Nothing
+    invoked ["--color"] `shouldBe` Nothing
+
+  it "still needs a command" $
+    invoked ["--color", "never"] `shouldBe` Nothing
+
+  it "accepts --color on several commands, before and after, keeping their arguments" $
+    mapM_
+      (\(args, cmd) -> do
+          invoked ("--color" : "always" : args) `shouldBe` Just (ColorAlways, cmd)
+          invoked (args <> ["--color", "never"]) `shouldBe` Just (ColorNever, cmd))
+      [ (["status"], Status)
+      , (["upgrade", "--yes", "restate"], Upgrade ["restate"] False True)
+      , (["upgrade"], Upgrade [] False False)
+      , (["show", "official/restate"], Show "official/restate")
+      , (["catalog", "list"], CatalogList)
+      , (["catalog", "remove", "official"], CatalogRemove "official")
+      , (["catalog", "update"], CatalogUpdate [])
+      ]
+
+  it "accepts --color on nested catalog add, in any of the places" $ do
+    invoked ["catalog", "add", "https://x/y.git", "--color", "always"]
+      `shouldBe` Just (ColorAlways, CatalogAdd "https://x/y.git" Nothing Nothing)
+    invoked ["--color", "never", "catalog", "add", "https://x/y.git", "--name", "n"]
+      `shouldBe` Just (ColorNever, CatalogAdd "https://x/y.git" (Just "n") Nothing)
+    invoked ["catalog", "add", "--color", "always", "https://x/y.git"]
+      `shouldBe` Just (ColorAlways, CatalogAdd "https://x/y.git" Nothing Nothing)
+    invoked ["catalog", "--color", "always", "add", "https://x/y.git"]
+      `shouldBe` Just (ColorAlways, CatalogAdd "https://x/y.git" Nothing Nothing)
+
+  it "parses the command like parseArgs does when no --color is given" $
+    mapM_
+      (\args -> fmap snd (invoked args) `shouldBe` parsed args)
+      [ ["status"], ["upgrade", "--force", "a"], ["catalog", "list"], ["status", "extra"], ["bogus"] ]
+
+  it "leaves parseArgs unchanged for commands without --color" $
+    parsed ["status"] `shouldBe` Just Status
+
+  it "shows the help text with no arguments" $
+    case parseInvocation [] of
+      Failure _ -> pure ()
+      _ -> expectationFailure "expected the help text"

@@ -340,6 +340,23 @@ they were. `pantry status` shows which ones have a newer version, and
   adds nothing. Installing into a newly supported tool stays an explicit
   `pantry install`.
 
+## Colors
+
+- **Color marks meaning, not decoration.** Only labels, states, table
+  headers, and diff lines get color. The words stay the same with or
+  without it, so a reader who can't tell red from green misses nothing.
+- **Each stream decides on its own.** Results go to standard output and
+  problems to standard error. Piping one shouldn't strip color from the
+  other.
+- **`NO_COLOR` and `TERM=dumb` turn it off.** They're the conventions
+  other tools follow. `--color always` wins over both, for a pager such
+  as `less -R`.
+- **Colors go on after escaping.** Pantry turns control characters into
+  `\xHH` first, then adds its own color codes. A catalog's text can't
+  carry an escape sequence through.
+- **No dependency.** Pantry writes the ANSI codes itself. The binaries
+  run on Linux and macOS, where every terminal understands them.
+
 ## Trust
 
 Adding a catalog means trusting its authors. Skills are instructions the

@@ -28,16 +28,53 @@ Every command prints control characters other than newline and tab as
 `\xHH`, such as `\x1b` for escape. Text from a catalog can't move the
 cursor or rewrite what the terminal shows.
 
+## Colors
+
+Pantry colors a few words that carry a meaning:
+
+| Output | Color |
+|---|---|
+| `error:` at the start of a line | red |
+| `warning:` at the start of a line | yellow |
+| `note:` at the start of a line | cyan |
+| Table headers of `pantry list` and `pantry status`, such as `NAME` and `STATE` | bold |
+| `STATUS` in `pantry list` | `ready` green, `needs-work` yellow, `planned` dim |
+| `STATE` in `pantry status` | `up to date` green. `update available`, `unknown`, and `changed` yellow. Every other state red. |
+| The diff of `pantry drift ENTRY` | file headers, a `--- ` line and the `+++ ` line after it, bold. Other added lines green, other removed lines red, `@@` lines cyan. |
+
+Only the label gets color, not the rest of its line. A label can follow
+spaces, as in the lines under `has problems:`. A state with two parts,
+such as `entry removed, changed`, colors each part by its own meaning.
+
+Pantry decides for standard output and standard error on their own. Each
+gets colors when it goes to a terminal, `NO_COLOR` is unset or empty,
+and `TERM` isn't `dumb`. So `pantry status | grep changed` prints plain
+text, and an error on the screen is still red.
+
+`--color WHEN` overrides that choice for both, before or after the
+command name, such as `pantry --color never status` or
+`pantry drift unslop --color always | less -R`:
+
+| `WHEN` | Effect |
+|---|---|
+| `auto` | The default. Colors as described above. |
+| `always` | Colors even into a pipe or a file, and even when `NO_COLOR` is set. |
+| `never` | No colors. |
+
+Pantry adds colors after it turns control characters into `\xHH`, so a
+catalog can't add colors of its own.
+
 ## `pantry`
 
 ```
-pantry COMMAND
+pantry [--color WHEN] COMMAND
 pantry --version
 pantry --help
 ```
 
 | Option | Effect |
 |---|---|
+| `--color WHEN` | `auto`, `always`, or `never`. Every command accepts it. See [Colors](#colors). |
 | `--version` | Prints the version, such as `0.4.0`, and exits with 0. |
 | `-h`, `--help` | Prints help and exits with 0. Every command accepts it. |
 

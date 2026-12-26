@@ -21,6 +21,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog (ComponentType (..), Tool (..))
 import Pantry.Catalogs
+import Pantry.Color (Span (..), Style (..), spansText)
 import Pantry.InstallFixtures
 import Pantry.Install
 import Pantry.Upgrade
@@ -177,6 +178,7 @@ spec = do
   statusSpec
   statusUnavailableSpec
   renderStatusSpec
+  renderStatusSpansSpec
   planNoNamesSpec
   planNamesSpec
   planToolsSpec
@@ -671,6 +673,72 @@ renderStatusSpec = describe "renderStatus" $ do
     stateColumn s = case rows (renderStatus [s]) of
       [_, row] -> Text.strip (last (Text.splitOn "  " row))
       other -> error ("expected a header and one row: " <> show other)
+
+-- ---------------------------------------------------------------------
+
+renderStatusSpansSpec :: Spec
+renderStatusSpansSpec = describe "renderStatusSpans" $ do
+  let styled spans = [(s, Text.strip t) | Span (Just s) t <- spans]
+      stateParts spans = filter ((/= Bold) . fst) (styled spans)
+      one u cs = stateParts (renderStatusSpans [st "a" "c" Codex u cs])
+      changedFile = [FileChanged "x"]
+      samples =
+        [ []
+        , [st "sharpen" "mine" ClaudeCode UpToDate [FileChanged "SKILL.md"]]
+        , [ st "restate" "official" ClaudeCode UpdateAvailable []
+          , st "restate" "official" Codex UpToDate []
+          , st "much-longer-entry" "catalog-name" Codex UpdateUnknown changedFile
+          , st "x" "y" Codex (Unavailable EntryRemoved) changedFile
+          ]
+        ]
+
+  it "has the text of renderStatus" $
+    mapM_ (\ss -> spansText (renderStatusSpans ss) `shouldBe` renderStatus ss) samples
+
+  it "has the text nothing installed for an empty record" $
+    spansText (renderStatusSpans []) `shouldBe` "nothing installed\n"
+
+  it "colors nothing for an empty record" $
+    styled (renderStatusSpans []) `shouldBe` []
+
+  -- SPEC GAP: the header may be one bold span or one per word.
+  it "makes the header words bold" $
+    concatMap (Text.words . snd) (filter ((== Bold) . fst) (styled (renderStatusSpans [st "a" "c" Codex UpToDate []])))
+      `shouldBe` ["ENTRY", "TOOL", "STATE"]
+
+  it "colors up to date green" $
+    one UpToDate [] `shouldBe` [(Green, "up to date")]
+
+  it "colors update available and unknown yellow" $ do
+    one UpdateAvailable [] `shouldBe` [(Yellow, "update available")]
+    one UpdateUnknown [] `shouldBe` [(Yellow, "unknown")]
+
+  it "colors an up to date install with changed files as just changed, yellow" $
+    one UpToDate changedFile `shouldBe` [(Yellow, "changed")]
+
+  it "colors each part of update available, changed yellow, with the comma plain" $ do
+    one UpdateAvailable changedFile `shouldBe` [(Yellow, "update available"), (Yellow, "changed")]
+    let spans = renderStatusSpans [st "a" "c" Codex UpdateAvailable changedFile]
+    spansText spans `shouldSatisfy` Text.isInfixOf "update available, changed"
+    [t | Span (Just _) t <- spans] `shouldSatisfy` all (not . Text.isInfixOf ",")
+
+  it "colors every other state red, alone and with changed" $
+    forM_ [CatalogRemoved, CatalogNotFetched, CatalogHasProblems, EntryRemoved, NowPlanned, NoLongerA Agent, NoLongerWorksWith Codex] $ \u -> do
+      one (Unavailable u) [] `shouldBe` [(Red, unavailableText u)]
+      one (Unavailable u) changedFile `shouldBe` [(Red, unavailableText u), (Yellow, "changed")]
+
+  it "colors entry removed, changed as red then yellow" $
+    one (Unavailable EntryRemoved) changedFile `shouldBe` [(Red, "entry removed"), (Yellow, "changed")]
+
+  it "colors the state of each row on its own" $
+    stateParts
+      ( renderStatusSpans
+          [ st "a" "c" Codex UpToDate []
+          , st "b" "c" Codex UpdateAvailable []
+          , st "c" "c" Codex (Unavailable CatalogRemoved) []
+          ]
+      )
+      `shouldBe` [(Green, "up to date"), (Yellow, "update available"), (Red, "catalog removed")]
 
 -- ---------------------------------------------------------------------
 

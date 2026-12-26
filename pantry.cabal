@@ -47,6 +47,7 @@ library
     Pantry.Cli
     Pantry.Catalog
     Pantry.Catalogs
+    Pantry.Color
     Pantry.Diagnostic
     Pantry.Entries
     Pantry.Git
@@ -97,6 +98,7 @@ test-suite spec
     Pantry.AgentFixtures
     Pantry.AgentSpec
     Pantry.CatalogsSpec
+    Pantry.ColorSpec
     Pantry.EntriesSpec
     Pantry.HookFixtures
     Pantry.HookSpec
