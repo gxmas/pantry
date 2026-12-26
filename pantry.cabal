@@ -1,6 +1,6 @@
 cabal-version:   3.8
 name:            pantry
-version:         0.3.0
+version:         0.4.0
 synopsis:        Install components from catalogs you choose
 description:
   Pantry installs skills, agents, hooks, scripts, libraries, and CLIs
