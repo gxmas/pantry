@@ -1,0 +1,90 @@
+# Changelog
+
+This file lists the changes in each release of Pantry. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
+follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor
+version can change the catalog format or a command.
+
+## Unreleased
+
+### Added
+
+- Colored output. `error:`, `warning:`, and `note:` labels, the headers
+  and states of `pantry list` and `pantry status`, and the diff of
+  `pantry drift ENTRY` get color when they go to a terminal.
+  `--color auto|always|never` overrides that, and `NO_COLOR` and
+  `TERM=dumb` turn it off.
+- An install script.
+  `curl --proto '=https' --tlsv1.2 -sSf https://github.com/gxmas/pantry/releases/latest/download/install.sh | sh`
+  checks the SHA-256 of the binary and puts `pantry` in `~/.local/bin`.
+  `PANTRY_INSTALL_DIR` and `PANTRY_VERSION` choose another folder or
+  version. See [Install script](docs/install-script.md).
+
+### Changed
+
+- `pantry install` says why it can't find an entry when the catalog that
+  could hold it was skipped, such as a catalog that isn't fetched yet.
+- `pantry catalog add` and `pantry catalog remove` read the subscriptions
+  file again just before writing it. An edit you make during a long
+  clone stays. When that edit leaves the file with problems, or adds a
+  catalog with the same name, Pantry writes nothing and says why.
+
+## 0.4.0 - 2026-12-25
+
+### Added
+
+- Commands for catalog maintainers, each with `--dir DIR`:
+  - `pantry store ENTRY` copies a referenced entry from upstream into
+    `components/ENTRY` and adds its `path` line to `catalog.yaml`, so
+    you can change the copy.
+  - `pantry drift` shows how stored copies differ from upstream at their
+    `source.commit`, as a diff.
+  - `pantry watch` lists entries whose upstream default branch has new
+    commits that change their `source.path`.
+
+## 0.3.0 - 2026-12-25
+
+### Added
+
+- `pantry install`, `status`, `upgrade`, and `uninstall` handle agents.
+  An agent goes to `~/.claude/agents` for Claude Code and to
+  `$CODEX_HOME/agents` for Codex.
+- The same commands handle hooks. Claude Code loads a hook as a plugin
+  from its skills folder. For Codex, Pantry adds the hook's groups to
+  `$CODEX_HOME/hooks.json`, keeps a backup, and prints how to approve
+  them.
+
+### Fixed
+
+- `pantry upgrade NAME` exits with 1 when the entry no longer works with
+  any tool it's installed for, instead of printing "nothing to upgrade".
+
+## 0.2.0 - 2026-12-25
+
+### Added
+
+- `pantry status` shows, for each install, whether the catalog has a
+  newer version and whether its files changed since Pantry installed
+  them.
+- `pantry upgrade` installs the newer version of installed skills. It
+  skips installs whose files changed unless you pass `--force`.
+
+## 0.1.0 - 2026-12-25
+
+The first release.
+
+### Added
+
+- `pantry validate` checks a catalog and reports every problem with its
+  line and column.
+- `pantry catalog list`, `add`, `remove`, and `update` manage the
+  catalogs you follow, from git or from a folder. The default catalog,
+  `official`, is followed from the start.
+- `pantry list` and `pantry show` browse the entries of all your
+  catalogs.
+- `pantry install` and `pantry uninstall` install skills into Claude Code
+  and Codex, user-wide, and keep a record of what they installed.
+- `pantry site` builds a static browse page for a catalog.
+- Binaries for Linux on x86_64 (static), and for macOS 15 or later on
+  Apple silicon and Intel, plus a Homebrew formula in
+  `gxmas/homebrew-pantry`.

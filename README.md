@@ -67,6 +67,7 @@ It installs only skills, agents, and hooks so far. See the [roadmap](#roadmap).
 - [Subscriptions](docs/subscriptions.md)
 - [Installs](docs/installs.md)
 - [Design](docs/design.md): why Pantry works the way it does.
+- [Changelog](CHANGELOG.md): what changed in each release.
 
 ## Roadmap
 

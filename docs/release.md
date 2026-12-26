@@ -20,7 +20,10 @@ You need:
 
 1. Set `version` in `pantry.cabal`, such as `0.2.0`, and update the
    version shown in [cli.md](cli.md) and the
-   [tutorial](getting-started.md). Commit and push.
+   [tutorial](getting-started.md). In [CHANGELOG.md](../CHANGELOG.md),
+   rename `Unreleased` to the version and the date, such as
+   `0.2.0 - 2026-12-25`, and start a new empty `Unreleased` section.
+   Commit and push.
 2. Tag the commit and push the tag:
 
    ```sh
