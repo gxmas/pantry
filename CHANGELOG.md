@@ -7,6 +7,8 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-27
+
 ### Added
 
 - `pantry install`, `status`, `upgrade`, and `uninstall` handle entries
