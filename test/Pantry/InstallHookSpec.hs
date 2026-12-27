@@ -562,7 +562,7 @@ requiresSpec = describe "requires and hooks" $ do
       setup sc
       env <- withClaudeOnly sc
       planProblems sc env (req ["official/needs-guard"])
-        `shouldReturn` [MissingRequires "official/needs-guard" ClaudeCode ["guard-rm"]]
+        `shouldReturn` [MissingRequires "official/needs-guard" (Just ClaudeCode) ["guard-rm"]]
 
   it "is satisfied by naming the hook in the same command" $
     withScene $ \sc -> do
@@ -585,7 +585,7 @@ requiresSpec = describe "requires and hooks" $ do
       env <- withTools sc
       _ <- installOk sc env (onTool Codex ["official/guard-rm"])
       planProblems sc env (onTool ClaudeCode ["official/needs-guard"])
-        `shouldReturn` [MissingRequires "official/needs-guard" ClaudeCode ["guard-rm"]]
+        `shouldReturn` [MissingRequires "official/needs-guard" (Just ClaudeCode) ["guard-rm"]]
 
   it "lets a hook require a skill" $
     withScene $ \sc -> do
@@ -598,7 +598,7 @@ requiresSpec = describe "requires and hooks" $ do
           (storedHookFiles "guard-rm" guardJson <> [("components/restate/LICENSE", mit), ("components/restate/SKILL.md", skillMd "restate")])
       env <- withClaudeOnly sc
       planProblems sc env (req ["official/guard-rm"])
-        `shouldReturn` [MissingRequires "official/guard-rm" ClaudeCode ["restate"]]
+        `shouldReturn` [MissingRequires "official/guard-rm" (Just ClaudeCode) ["restate"]]
 
 -- ---------------------------------------------------------------------
 
@@ -619,7 +619,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
       writeUtf8 (codexHooksJson sc) userHooksJson
       _ <- installOk sc env (onTool ClaudeCode ["official/guard-rm"])
       (done, moved) <- uninstallFull sc (ureq ["official/guard-rm"])
-      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode] Nothing]
       moved `shouldBe` []
       doesPathExist (claudeHookFolder sc "guard-rm") `shouldReturn` False
       readUtf8 (codexHooksJson sc) `shouldReturn` userHooksJson
@@ -631,7 +631,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
       writeUtf8 (codexHooksJson sc) userHooksJson
       _ <- installOk sc env (req ["official/guard-rm"])
       (done, moved) <- uninstallFull sc (ureq ["official/guard-rm"])
-      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex] Nothing]
       moved `shouldBe` []
       doesPathExist (codexHookFolder sc "guard-rm") `shouldReturn` False
       doesPathExist (claudeHookFolder sc "guard-rm") `shouldReturn` False
@@ -752,7 +752,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
         "PreToolUse"
         (map (\g -> if g == guardInCodex sc then matchGroup "Edited" (codexCmd sc "guard-rm" guardCmd) else g))
       (done, _) <- uninstallFull sc (UninstallRequest ["official/guard-rm"] Nothing True)
-      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex] Nothing]
       doesPathExist (codexHookFolder sc "guard-rm") `shouldReturn` False
       o <- readJsonFile (codexHooksJson sc)
       groupsAt "PreToolUse" o `shouldBe` [userPre]
@@ -763,7 +763,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
       installGuard sc env
       removeFile (codexHooksJson sc)
       (done, _) <- uninstallFull sc (UninstallRequest ["official/guard-rm"] Nothing True)
-      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex] Nothing]
       doesPathExist (codexHookFolder sc "guard-rm") `shouldReturn` False
 
   it "leaves another hook's groups alone with --force, though its folder name starts the same" $
@@ -793,7 +793,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
       env <- guardBoth sc
       installGuard sc env
       (done, _) <- uninstallFull sc (UninstallRequest ["official/guard-rm"] (Just Codex) False)
-      done `shouldBe` [Uninstalled "official/guard-rm" [Codex]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [Codex] Nothing]
       doesPathExist (claudeHookFolder sc "guard-rm") `shouldReturn` True
       doesPathExist (codexHookFolder sc "guard-rm") `shouldReturn` False
 
@@ -806,7 +806,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
       -- the recorded groups are Pantry's, so this assumes they do.
       removeFile (codexHookFolder sc "guard-rm" </> "scripts" </> "guard.sh")
       (done, _) <- uninstallFull sc (UninstallRequest ["official/guard-rm"] Nothing True)
-      done `shouldBe` [Uninstalled "official/guard-rm" [Codex]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [Codex] Nothing]
       readInstalls (scDirs sc) `shouldReturn` []
 
   it "works after the catalog is removed, from the record alone" $
@@ -816,7 +816,7 @@ uninstallSpec = describe "uninstalling a hook" $ do
       installGuard sc env
       void (removeCatalog (scDirs sc) "official")
       (done, _) <- uninstallFull sc (ureq ["guard-rm"])
-      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex]]
+      done `shouldBe` [Uninstalled "official/guard-rm" [ClaudeCode, Codex] Nothing]
       o <- readJsonFile (codexHooksJson sc)
       groupsAt "PreToolUse" o `shouldBe` [userPre]
 

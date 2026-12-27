@@ -122,7 +122,7 @@ statusOf sc name tool = do
        | s <- ss
        , let i = statusInstall s
        , installedCatalog i <> "/" <> installedEntry i == name
-       , installedTool i == tool
+       , installedTool i == Just tool
        ] of
     [x] -> pure x
     xs -> fail ("expected one status for " <> show name <> ", got " <> show xs)
@@ -165,7 +165,7 @@ rows = map Text.stripEnd . Text.lines
 
 inst :: Text -> Text -> Tool -> Installed
 inst entry catalog tool =
-  Installed entry catalog Nothing tool ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill Nothing
+  Installed entry catalog Nothing (Just tool) ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill Nothing Nothing
 
 st :: Text -> Text -> Tool -> Update -> [FileChange] -> InstallStatus
 st entry catalog tool = InstallStatus (inst entry catalog tool)
@@ -239,7 +239,7 @@ recordSpec = describe "the install record" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "tidy" "official" (Just commit) Codex "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill Nothing
+        `shouldReturn` [ Installed "tidy" "official" (Just commit) (Just Codex) "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill Nothing Nothing
                        ]
 
 -- ---------------------------------------------------------------------
@@ -266,7 +266,7 @@ statusSpec = describe "installStatus" $ do
       ss <- statuses sc
       map statusUpdate ss `shouldBe` [UpToDate, UpToDate]
       map statusChanges ss `shouldBe` [[], []]
-      map (installedTool . statusInstall) ss `shouldBe` [ClaudeCode, Codex]
+      map (installedTool . statusInstall) ss `shouldBe` [Just ClaudeCode, Just Codex]
 
   it "says up to date for a referenced entry right after install" $
     withScene $ \sc -> do
@@ -415,7 +415,7 @@ statusSpec = describe "installStatus" $ do
         statusOf sc "official/tidy" ClaudeCode
           `shouldReturn` (UpdateUnknown, [FileChanged "notes.md"])
         planUp sc (upReq [])
-          `shouldReturn` ([SkippedChanged "official/tidy" ClaudeCode (claudeSkills sc </> "tidy")], [])
+          `shouldReturn` ([SkippedChanged "official/tidy" (Just ClaudeCode) (claudeSkills sc </> "tidy")], [])
 
     it "is not unknown when the record has source_commit, even with the cache deleted" $
       withScene $ \sc -> do
@@ -502,11 +502,11 @@ statusSpec = describe "installStatus" $ do
           | s <- ss
           , let i = statusInstall s
           ]
-          `shouldBe` [ ("official", "claude-only", ClaudeCode)
-                     , ("official", "restate", ClaudeCode)
-                     , ("official", "restate", Codex)
-                     , ("zeta", "alpha", ClaudeCode)
-                     , ("zeta", "alpha", Codex)
+          `shouldBe` [ ("official", "claude-only", Just ClaudeCode)
+                     , ("official", "restate", Just ClaudeCode)
+                     , ("official", "restate", Just Codex)
+                     , ("zeta", "alpha", Just ClaudeCode)
+                     , ("zeta", "alpha", Just Codex)
                      ]
 
 -- ---------------------------------------------------------------------
@@ -809,7 +809,7 @@ planNoNamesSpec = describe "planUpgrade with no names" $ do
       _ <- bumpRestate sc
       let folder = claudeSkills sc </> "restate"
       writeUtf8 (folder </> "LICENSE") "mine\n"
-      planUp sc (upReq []) `shouldReturn` ([SkippedChanged "official/restate" ClaudeCode folder], [])
+      planUp sc (upReq []) `shouldReturn` ([SkippedChanged "official/restate" (Just ClaudeCode) folder], [])
 
   it "skips only the changed tool's folder and upgrades the other tool" $
     withScene $ \sc -> do
@@ -821,7 +821,7 @@ planNoNamesSpec = describe "planUpgrade with no names" $ do
       _ <- bumpRestate sc
       writeUtf8 (claudeSkills sc </> "restate" </> "LICENSE") "mine\n"
       (notes, items) <- planUp sc (upReq [])
-      notes `shouldBe` [SkippedChanged "official/restate" ClaudeCode (claudeSkills sc </> "restate")]
+      notes `shouldBe` [SkippedChanged "official/restate" (Just ClaudeCode) (claudeSkills sc </> "restate")]
       map (planTools . upgradePlan) items `shouldBe` [[Codex]]
       map (planFolders . upgradePlan) items `shouldBe` [[codexSkills sc </> "restate"]]
 
@@ -1071,9 +1071,9 @@ planToolsSpec = describe "tools" $ do
       (_, items) <- planUp sc (upReq [])
       map (planTools . upgradePlan) items `shouldBe` [[ClaudeCode]]
       (_, installed) <- upgradeOk sc (upReq [])
-      map installedTool installed `shouldBe` [ClaudeCode]
+      map installedTool installed `shouldBe` [Just ClaudeCode]
       doesPathExist (codexSkills sc </> "restate") `shouldReturn` False
-      map installedTool <$> readInstalls (scDirs sc) `shouldReturn` [ClaudeCode]
+      map installedTool <$> readInstalls (scDirs sc) `shouldReturn` [Just ClaudeCode]
 
   it "plans only the tools still in the record after one tool's copy was uninstalled" $
     withScene $ \sc -> do
@@ -1099,7 +1099,7 @@ planToolsSpec = describe "tools" $ do
           , ("components/restate/SKILL.md", newRestateSkill)
           ]
       let codexFolder = codexSkills sc </> "restate"
-      beforeRecs <- filter ((== Codex) . installedTool) <$> readInstalls (scDirs sc)
+      beforeRecs <- filter ((== Just Codex) . installedTool) <$> readInstalls (scDirs sc)
       (notes, items) <- planUp sc (upReq [])
       notes `shouldBe` [ToolDropped "official/restate" Codex codexFolder]
       map (planTools . upgradePlan) items `shouldBe` [[ClaudeCode]]
@@ -1107,7 +1107,7 @@ planToolsSpec = describe "tools" $ do
       _ <- upgradeOk sc (upReq [])
       readUtf8 (codexFolder </> "SKILL.md") `shouldReturn` skillMd "restate"
       readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` newRestateSkill
-      afterRecs <- filter ((== Codex) . installedTool) <$> readInstalls (scDirs sc)
+      afterRecs <- filter ((== Just Codex) . installedTool) <$> readInstalls (scDirs sc)
       afterRecs `shouldBe` beforeRecs
 
   it "notes ToolDropped for a named entry too" $
@@ -1208,7 +1208,7 @@ planChecksSpec = describe "the checks of pantry install on the new version" $ do
           , ("components/restate/SKILL.md", newRestateSkill)
           ]
       planUpProblems sc (upReq [])
-        `shouldReturn` [UpgradeCheckFailed (MissingRequires "official/restate" ClaudeCode ["claude-only"])]
+        `shouldReturn` [UpgradeCheckFailed (MissingRequires "official/restate" (Just ClaudeCode) ["claude-only"])]
 
   it "accepts a new requires that is installed" $
     withScene $ \sc -> do
@@ -1386,7 +1386,7 @@ runSpec' = describe "runUpgrade" $ do
       _ <- bump sc "official" [("components/claude-only/SKILL.md", skillMd "claude-only" <> "New.\n"), ("components/restate/SKILL.md", newRestateSkill)]
       writeUtf8 (claudeSkills sc </> "restate" </> "LICENSE") "mine\n"
       (notes, _) <- upgradeOk sc (upReq [])
-      notes `shouldBe` [SkippedChanged "official/restate" ClaudeCode (claudeSkills sc </> "restate")]
+      notes `shouldBe` [SkippedChanged "official/restate" (Just ClaudeCode) (claudeSkills sc </> "restate")]
       readUtf8 (claudeSkills sc </> "restate" </> "LICENSE") `shouldReturn` "mine\n"
       readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` skillMd "restate"
       readUtf8 (claudeSkills sc </> "claude-only" </> "SKILL.md") `shouldReturn` (skillMd "claude-only" <> "New.\n")
@@ -1428,7 +1428,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
     withScene $ \sc -> do
       commit <- simple sc
       e <- entryOf sc "official/restate"
-      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode]) (Just old)
+      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode] Nothing) (Just old)
       renderUpgradePlan [item]
         `shouldBe` Text.unlines
           [ "upgrade official/restate"
@@ -1442,7 +1442,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
       e <- entryOf sc "official/restate"
       let item =
             UpgradeItem
-              (PlanItem e [claudeSkills sc </> "restate", codexSkills sc </> "restate"] [ClaudeCode, Codex])
+              (PlanItem e [claudeSkills sc </> "restate", codexSkills sc </> "restate"] [ClaudeCode, Codex] Nothing)
               (Just old)
       renderUpgradePlan [item]
         `shouldBe` Text.unlines
@@ -1456,7 +1456,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
     withScene $ \sc -> do
       std <- standard sc
       e <- entryOf sc "official/tidy"
-      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "tidy"] [ClaudeCode]) (Just old)
+      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "tidy"] [ClaudeCode] Nothing) (Just old)
       -- SPEC GAP: cli.md says "from is the same as for pantry install,
       -- followed by was OLD", and shows ", was OLD" for a stored entry. The
       -- same ", was" separator is assumed for a referenced entry.
@@ -1471,7 +1471,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
     withScene $ \sc -> do
       commit <- simple sc
       e <- entryOf sc "official/restate"
-      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode]) Nothing
+      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode] Nothing) Nothing
       renderUpgradePlan [item]
         `shouldBe` Text.unlines
           [ "upgrade official/restate"
@@ -1483,7 +1483,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
     withScene $ \sc -> do
       dir <- mkPathCat sc "local" [stored "mine"]
       e <- entryOf sc "local/mine"
-      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "mine"] [ClaudeCode]) Nothing
+      let item = UpgradeItem (PlanItem e [claudeSkills sc </> "mine"] [ClaudeCode] Nothing) Nothing
       renderUpgradePlan [item]
         `shouldBe` Text.unlines
           [ "upgrade local/mine"
@@ -1496,7 +1496,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
       commit <- simple sc
       a <- entryOf sc "official/claude-only"
       b <- entryOf sc "official/restate"
-      let block e n = UpgradeItem (PlanItem e [claudeSkills sc </> n] [ClaudeCode]) (Just old)
+      let block e n = UpgradeItem (PlanItem e [claudeSkills sc </> n] [ClaudeCode] Nothing) (Just old)
           text = renderUpgradePlan [block a "claude-only", block b "restate"]
       rows text
         `shouldBe` [ "upgrade official/claude-only"
@@ -1514,7 +1514,7 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
     withScene $ \sc -> do
       _ <- simple sc
       e <- entryOf sc "official/restate"
-      let item w = UpgradeItem (PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode]) (Just w)
+      let item w = UpgradeItem (PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode] Nothing) (Just w)
           wasPart = Text.takeWhileEnd (/= ',') . (!! 1) . Text.lines . renderUpgradePlan . pure . item
       wasPart (Text.replicate 40 "a") `shouldBe` " was aaaaaaa"
       wasPart "abc" `shouldBe` " was abc"

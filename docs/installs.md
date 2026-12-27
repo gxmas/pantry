@@ -1,13 +1,14 @@
 # Installs
 
 `pantry install` copies a skill, an agent, or a hook into the folder
-each tool reads, and records what it copied. `pantry status` compares each install with its
+each tool reads, or puts a CLI on your PATH, and records what it copied. `pantry status` compares each install with its
 catalog, `pantry upgrade` installs newer versions, and `pantry uninstall`
 removes only what Pantry recorded.
 [The command-line reference](cli.md#pantry-install) gives the options and
 output. [Design](design.md#where-installs-go) explains the choices.
 
-Pantry installs skills, agents, and hooks. Other types come later.
+Pantry installs skills, agents, hooks, and CLIs. Scripts and libraries
+come later.
 
 <a id="where-skills-go"></a>
 
@@ -36,6 +37,26 @@ A hook also needs each tool to find it:
   file, and records which groups it added. The groups run the scripts in
   the hook's folder.
 
+A CLI isn't read by either tool, so it installs once, not once per
+tool:
+
+| Part | Where | Default |
+|---|---|---|
+| The entry's folder | `$XDG_DATA_HOME/pantry/cli/ENTRY/` | `~/.local/share/pantry/cli/ENTRY/` |
+| The command you run | `$PANTRY_BIN_DIR/ENTRY` | `~/.local/bin/ENTRY` |
+
+The command is a small launcher that Pantry writes. It runs the
+program in the entry's folder with the same arguments:
+
+```sh
+#!/bin/sh
+exec '/home/you/.local/share/pantry/cli/standup/bin/standup' "$@"
+```
+
+So the program sees its real path in `$0` and finds the files beside
+it. When the command's folder isn't on your `PATH`, Pantry says so after
+installing. It never edits your shell's files.
+
 Some cases have their own rules:
 
 - When `CLAUDE_CONFIG_DIR` isn't set, `~/.claude` doesn't exist, and
@@ -57,6 +78,10 @@ By default, Pantry installs into each tool that is in the entry's
 `works_with` and that Pantry finds, as the table above describes.
 `--tool TOOL` installs into that tool only. The tool must be in the
 entry's `works_with`.
+
+A CLI doesn't install into a tool, so `--tool` doesn't apply to it, and
+Pantry installs it whether or not it finds the tools in its
+`works_with`.
 
 ## What Pantry copies
 
@@ -100,6 +125,10 @@ Claude Code's folder, `.claude-plugin/plugin.json`, holding
 `{"name": "ENTRY"}`. Codex's folder gets the same files without
 `plugin.json`.
 
+A CLI's folder holds the entry's folder, as for a skill. Pantry makes
+`bin/ENTRY` and the command executable, and keeps the executable bit of
+the other files as the catalog has it.
+
 For Codex, Pantry adds each group of `hooks/hooks.json` to
 `$CODEX_HOME/hooks.json`, under the same event, after the groups already
 there. Each command starts with `export CLAUDE_PLUGIN_ROOT='FOLDER'; `,
@@ -125,8 +154,9 @@ command, matcher, or event changes, which includes each upgrade.
 
 Pantry installs nothing, and reports why, when any of these is true:
 
-- The entry is planned, or its `type` isn't `skill`, `agent`, or `hook`.
-- No tool is left to install into.
+- The entry is planned, or its `type` is `script` or `library`.
+- No tool is left to install into. This doesn't apply to a CLI.
+- `--tool` is given for a CLI.
 - A skill's folder has no `SKILL.md`.
 - An agent has no file for a tool Pantry installs it into: `agent.md`
   for Claude Code, or `agent.toml` for Codex.
@@ -135,6 +165,7 @@ Pantry installs nothing, and reports why, when any of these is true:
   skip such a file without saying so.
 - An agent file sets a `name` other than the entry's `source.name`, when
   the entry sets one, or the entry's name otherwise.
+- A CLI has no `bin/ENTRY`, or it isn't executable.
 - A hook has no `hooks/hooks.json`, or it fails a check in
   [Hook files](catalog-format.md#hook-files) for a tool Pantry installs
   it into.
@@ -147,13 +178,17 @@ Pantry installs nothing, and reports why, when any of these is true:
   that `name` as the command you type.
 - The entry `requires` an entry from its catalog that isn't installed
   for the same tool, and isn't named in the same command. Pantry lists
-  the missing entries. Required entries that are planned, or that
-  aren't skills, agents, or hooks, don't count, because Pantry can't
-  install them yet.
+  the missing entries. For a CLI, an entry installed for any tool
+  counts. A required CLI counts when it's installed. Required entries
+  that are planned, scripts, or libraries don't count, because Pantry
+  can't install them yet.
 - The target folder exists and Pantry didn't install it. `--force`
   replaces the folder.
 - The target folder holds an install of the same entry name from
   another catalog. `--force` replaces the folder.
+- For a CLI, the same three rules apply to the command: it exists and
+  Pantry didn't write it, it belongs to an install from another
+  catalog, or it changed since Pantry wrote it. `--force` replaces it.
 - The target folder is an earlier install of this entry, and its files
   changed since Pantry installed them. `--force` replaces the folder.
 
@@ -206,7 +241,9 @@ Otherwise Pantry decides whether the catalog has a newer version:
 Separately, Pantry compares the folder with the record, the same way
 `pantry uninstall` does. Any changed, added, or deleted file makes the
 install `changed`. For a Codex hook, so does a recorded group that is no
-longer in `$CODEX_HOME/hooks.json` exactly as Pantry wrote it.
+longer in `$CODEX_HOME/hooks.json` exactly as Pantry wrote it. For a
+CLI, so does a command that changed or is gone, and a `bin/ENTRY` that
+lost its executable bit.
 
 ## Upgrading
 
@@ -236,6 +273,10 @@ upgrades nothing.
 For a Codex hook, Pantry removes the old groups from
 `$CODEX_HOME/hooks.json` and adds the new ones at the end.
 
+For a CLI, Pantry writes the new command beside the old one and renames
+it into place, so it's never half written. A program that is running
+during the upgrade keeps the files it already opened.
+
 Pantry upgrades the way it installs: it copies every new version beside
 its folder first, and installs nothing when a copy fails. Then it moves
 each folder into place and updates the record.
@@ -250,6 +291,9 @@ record: no file changed, added, or deleted. Files inside a `.git` folder
 count, so Pantry won't delete a repository you created there. A symlink
 counts as a file, and Pantry compares where it points. Otherwise Pantry deletes
 nothing and lists the differences. `--force` deletes the folder anyway.
+
+For a CLI, Pantry also deletes the command, by the same rule: only when
+it is as Pantry wrote it, unless you add `--force`.
 
 For a Codex hook, Pantry also removes the recorded groups from
 `$CODEX_HOME/hooks.json`. When a recorded group isn't there exactly as
@@ -298,5 +342,30 @@ installs:
   Pantry wrote them.
 - A folder holds one install. Installing into a folder replaces any
   earlier install of that folder in the record.
+
+A CLI is recorded in a file of its own beside it,
+`installed-cli.yaml`, in the same layout without `type` and `tool`, and
+with two more fields:
+
+```yaml
+format: 1
+installs:
+  - entry: "standup"
+    catalog: "team"
+    catalog_commit: 063cd8d4427c0afe564f017d17b34bcda061d4e3
+    folder: "/home/you/.local/share/pantry/cli/standup"
+    command: "/home/you/.local/bin/standup"
+    command_sha256: 9e920484da29ef4815686e58c83a316ff1ece4357f530c8fbfc03dd741a3a5a1
+    files:
+      "LICENSE": 2fefc0b869f438d11be002ad884224a1b04f87ecabc9c4bc1bd030a63d408437
+      "bin/standup": 04d3ddd2809791fb52fd7b76f986ef8cca5bdcd7ead191d3fa856ec1236847d6
+      "prompt.md": a8f74f8d58ff62c28802c3b119766b946388dface5391db8291cdba224cf0384
+```
+
+- `command` is the launcher Pantry wrote, and `command_sha256` its
+  hash.
+- Pantry 0.6.0 and earlier treat an install record they can't read as
+  empty, and would rewrite it without your other installs. A separate
+  file keeps `installed.yaml` readable by them.
 
 A missing file means nothing is installed.

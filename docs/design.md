@@ -299,6 +299,41 @@ refuses the hook for Codex instead of installing one that behaves
 differently. Codex sets no `CLAUDE_PLUGIN_ROOT` for hooks in
 `hooks.json`, so Pantry puts an `export` of it before each command.
 
+## How CLIs install
+
+A CLI is one program for the whole machine. Neither tool loads it, so it
+installs once, into Pantry's own data folder, and not into a tool's
+config folder.
+
+- **A launcher, not a symlink.** Pantry writes a two-line script in the
+  bin folder that runs the program from its folder. The program then
+  sees its real path in `$0` and finds the files beside it without
+  resolving links. The launcher is a plain file that `status` and
+  `uninstall` can hash. Pantry refuses symlinks everywhere else, and
+  doesn't make one here either.
+- **`~/.local/bin` by default.** `install.sh` puts Pantry there, so it's
+  usually on `PATH` already. `PANTRY_BIN_DIR` picks another folder.
+  Pantry tells you when the folder isn't on `PATH`, and never edits your
+  shell's files, for the same reason it never edits `settings.json`.
+- **Nothing runs at install.** A program that needs setup, such as a
+  config file or a clone, provides a command for it and says so in its
+  `caveats`. Running catalog code during `pantry install` would make it
+  as risky as `curl | sh`. Today it only copies files you can read
+  first.
+- **Rename into place.** A shell reads a script while it runs it. An
+  upgrade writes the new launcher beside the old one and renames it, and
+  replaces the folder the same way as for a skill, so a program that is
+  running keeps the files it opened.
+- **A record of its own.** Pantry 0.6.0 and earlier read
+  `installed.yaml` strictly, and treat a file they can't read as empty.
+  An install record holding a CLI would make them forget every other
+  install, and their next `pantry install` would write the file without
+  them. So CLIs go in `installed-cli.yaml`, which they never read.
+- **No new catalog field.** `cli` was a type in format 1 from the start,
+  so a catalog with CLIs still validates with older versions. They list
+  the entry and refuse to install it. A catalog that needs a newer
+  Pantry says so in the entry's `caveats`, which `pantry show` prints.
+
 ## What install promises
 
 - **Uninstall removes only what install wrote.** The install record keeps

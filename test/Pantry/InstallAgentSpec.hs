@@ -654,7 +654,7 @@ requiresSpec = describe "requires on an agent" $ do
       void (stdCat sc)
       env <- withClaudeOnly sc
       probs sc env ["needs-reviewer"]
-        `shouldReturn` [MissingRequires "official/needs-reviewer" ClaudeCode ["code-reviewer"]]
+        `shouldReturn` [MissingRequires "official/needs-reviewer" (Just ClaudeCode) ["code-reviewer"]]
       nothingInstalled sc
 
   it "reports one problem per tool when both tools lack the required entry" $
@@ -663,8 +663,8 @@ requiresSpec = describe "requires on an agent" $ do
       env <- withTools sc
       probs sc env ["needs-reviewer"]
         >>= (`shouldMatchList`
-              [ MissingRequires "official/needs-reviewer" ClaudeCode ["code-reviewer"]
-              , MissingRequires "official/needs-reviewer" Codex ["code-reviewer"]
+              [ MissingRequires "official/needs-reviewer" (Just ClaudeCode) ["code-reviewer"]
+              , MissingRequires "official/needs-reviewer" (Just Codex) ["code-reviewer"]
               ])
 
   it "is satisfied by the required entry named in the same command" $
@@ -689,14 +689,14 @@ requiresSpec = describe "requires on an agent" $ do
       env <- withTools sc
       _ <- installOk sc env (onTool ClaudeCode ["official/code-reviewer"])
       probs sc env ["needs-reviewer"]
-        `shouldReturn` [MissingRequires "official/needs-reviewer" Codex ["code-reviewer"]]
+        `shouldReturn` [MissingRequires "official/needs-reviewer" (Just Codex) ["code-reviewer"]]
 
   it "is satisfied by a skill the agent requires, once installed for the tool" $
     withScene $ \sc -> do
       void (stdCat sc)
       env <- withClaudeOnly sc
       probs sc env ["needs-skill"]
-        `shouldReturn` [MissingRequires "official/needs-skill" ClaudeCode ["restate"]]
+        `shouldReturn` [MissingRequires "official/needs-skill" (Just ClaudeCode) ["restate"]]
       _ <- installOk sc env (req ["official/restate"])
       _ <- installOk sc env (req ["official/needs-skill"])
       doesFileExist (agentFolder sc ClaudeCode "needs-skill" </> "agent.md") `shouldReturn` True
@@ -713,7 +713,7 @@ requiresSpec = describe "requires on an agent" $ do
       void (stdCat sc)
       env <- withClaudeOnly sc
       probs sc env ["skill-needs-agent"]
-        `shouldReturn` [MissingRequires "official/skill-needs-agent" ClaudeCode ["code-reviewer"]]
+        `shouldReturn` [MissingRequires "official/skill-needs-agent" (Just ClaudeCode) ["code-reviewer"]]
       _ <- installOk sc env (req ["official/code-reviewer"])
       _ <- installOk sc env (req ["official/skill-needs-agent"])
       doesFileExist (claudeSkills sc </> "skill-needs-agent" </> "SKILL.md") `shouldReturn` True
@@ -892,21 +892,23 @@ recordSpec = describe "the install record of an agent" $ do
                               "code-reviewer"
                               "official"
                               (Just (asCommit std))
-                              ClaudeCode
+                              (Just ClaudeCode)
                               (claudeAgents sc </> "code-reviewer")
                               (Map.fromList [("LICENSE", shaMit), ("agent.md", md5)])
                               Nothing
                               Agent
                               Nothing
+                              Nothing
                           , Installed
                               "code-reviewer"
                               "official"
                               (Just (asCommit std))
-                              Codex
+                              (Just Codex)
                               (codexAgents sc </> "code-reviewer")
                               (Map.fromList [("LICENSE", shaMit), ("agent.toml", toml)])
                               Nothing
                               Agent
+                              Nothing
                               Nothing
                           ]
 
@@ -968,11 +970,12 @@ recordSpec = describe "the install record of an agent" $ do
                            "reviewer"
                            "official"
                            Nothing
-                           Codex
+                           (Just Codex)
                            "/home/you/.codex/agents/reviewer"
                            (Map.fromList [("LICENSE", hash), ("agent.toml", hash)])
                            Nothing
                            Agent
+                           Nothing
                            Nothing
                        ]
 
@@ -1050,7 +1053,7 @@ uninstallSpec = describe "uninstall of an agent" $ do
       env <- withTools sc
       _ <- installOk sc env (req ["official/code-reviewer"])
       uninstallOk sc (ureq ["official/code-reviewer"]) >>= \case
-        [Uninstalled n tools] -> do
+        [Uninstalled n tools _] -> do
           n `shouldBe` "official/code-reviewer"
           tools `shouldMatchList` [ClaudeCode, Codex]
         other -> expectationFailure ("unexpected: " <> show other)
@@ -1074,7 +1077,7 @@ uninstallSpec = describe "uninstall of an agent" $ do
       _ <- uninstallOk sc (UninstallRequest ["official/code-reviewer"] (Just Codex) False)
       doesPathExist (agentFolder sc Codex "code-reviewer") `shouldReturn` False
       filesIn (agentFolder sc ClaudeCode "code-reviewer") `shouldReturn` ["LICENSE", "agent.md"]
-      map installedTool <$> readInstalls (scDirs sc) `shouldReturn` [ClaudeCode]
+      map installedTool <$> readInstalls (scDirs sc) `shouldReturn` [Just ClaudeCode]
 
   it "removes only what it installed, leaving other agents in the folder" $
     withScene $ \sc -> do
@@ -1126,7 +1129,7 @@ uninstallSpec = describe "uninstall of an agent" $ do
       _ <- installOk sc env (req ["official/code-reviewer"])
       removeCatalog (scDirs sc) "official" `shouldReturn` Right ()
       r <- uninstallOk sc (ureq ["official/code-reviewer"])
-      r `shouldBe` [Uninstalled "official/code-reviewer" [ClaudeCode]]
+      r `shouldBe` [Uninstalled "official/code-reviewer" [ClaudeCode] Nothing]
       doesPathExist (agentFolder sc ClaudeCode "code-reviewer") `shouldReturn` False
 
   it "uninstalling an agent leaves a skill of the same entry set alone" $

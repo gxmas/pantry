@@ -235,8 +235,8 @@ blockedSpec = describe "an upgrade that Pantry refuses or skips" $ do
       editGroups (codexHooksJson sc) "PreToolUse" (const [])
       toV2 sc
       (notes, done, _) <- upgradeFull sc [] False
-      notes `shouldBe` [SkippedChanged "official/guard-rm" Codex (codexHookFolder sc "guard-rm")]
-      map installedTool done `shouldBe` [ClaudeCode]
+      notes `shouldBe` [SkippedChanged "official/guard-rm" (Just Codex) (codexHookFolder sc "guard-rm")]
+      map installedTool done `shouldBe` [Just ClaudeCode]
       readUtf8 (claudeHookFolder sc "guard-rm" </> "hooks" </> "hooks.json") `shouldReturn` guardJsonV2
       readUtf8 (codexHookFolder sc "guard-rm" </> "hooks" </> "hooks.json") `shouldReturn` guardJson
 
@@ -288,7 +288,7 @@ blockedSpec = describe "an upgrade that Pantry refuses or skips" $ do
           ]
       (notes, done, moved) <- upgradeFull sc ["official/guard-rm"] False
       notes `shouldBe` [ToolDropped "official/guard-rm" Codex (codexHookFolder sc "guard-rm")]
-      map installedTool done `shouldBe` [ClaudeCode]
+      map installedTool done `shouldBe` [Just ClaudeCode]
       moved `shouldBe` []
       readUtf8 (codexHooksJson sc) `shouldReturn` prior
       readUtf8 (codexHookFolder sc "guard-rm" </> "hooks" </> "hooks.json") `shouldReturn` guardJson

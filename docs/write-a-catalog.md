@@ -151,6 +151,37 @@ the files they run, not the plugin's skills, agents, or MCP servers.
 Pantry checks the upstream `hooks/hooks.json` when someone installs it,
 not when you run `pantry validate`.
 
+### Add a CLI
+
+A CLI is a program people install on their PATH and run by name.
+[CLI files](catalog-format.md#cli-files) gives the folder's layout.
+
+To keep a copy in the catalog:
+
+1. Put the program in `bin/`, named after the entry, such as
+   `components/standup/bin/standup`, and make it executable:
+
+   ```sh
+   chmod +x components/standup/bin/standup
+   ```
+
+   Git keeps the executable bit when you commit.
+2. Put the files it reads beside it, and a `LICENSE` file. Have the
+   program find them from its own path, such as
+   `"$(dirname "$0")/../prompt.md"`, because Pantry runs it from the
+   folder it installs it in.
+3. Add the entry with `type: cli` and `path`, as for a stored skill.
+   List in `works_with` the tools it runs with.
+
+Pantry runs nothing when it installs. If the program needs setup, such
+as a config file, give it a command for that, such as `standup setup`,
+and say so in `caveats`.
+
+Pantry 0.6.0 and earlier list a CLI but don't install it. If people
+following your catalog may have an older Pantry, start the entry's
+`caveats` with the version it needs, such as `Needs Pantry 0.7.0 or
+later.`
+
 ### List something you plan to add (planned)
 
 Leave out `path`, `status`, and `source.commit`. The entry shows up in the

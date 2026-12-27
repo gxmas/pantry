@@ -62,7 +62,7 @@ optional are required for every entry, whatever its `type`.
   `skill`, it must also hold a `SKILL.md`. When that file's frontmatter
   sets `name`, the `name` must equal the entry's `name`. For an `agent`,
   see [Agent files](#agent-files). For a `hook`, see
-  [Hook files](#hook-files).
+  [Hook files](#hook-files). For a `cli`, see [CLI files](#cli-files).
   Together with `source.commit`, it sets how an entry installs:
   - stored: has `path`. Install reads the catalog. Local edits allowed.
   - referenced: no `path`, has `source.commit`. Install fetches upstream
@@ -298,4 +298,56 @@ components/guard-rm/
   hooks/hooks.json
   scripts/guard.sh
   LICENSE
+```
+
+## CLI files
+
+A `cli` is a program you install on your PATH and run by name. A stored
+`cli`'s folder holds:
+
+- `bin/NAME`, where `NAME` is the entry's `name`: the program you run.
+  It must be a regular file with its executable bit set, in git, or on
+  disk for a `path` catalog.
+- Any other files the program reads, which it finds from its own
+  location, such as `"$(dirname "$0")/../share"`.
+- `LICENSE`.
+
+`pantry validate` checks that `bin/NAME` is there and is executable. A
+referenced `cli`'s `source.path` names a folder laid out the same way.
+Pantry checks it when it installs it.
+
+A `cli` installs once, not once per tool. Its `works_with` lists the
+tools it's meant to run with, and must name at least one, as for any
+stored or referenced entry.
+
+## Example: a CLI
+
+A stored CLI that starts a Claude Code session with its own
+instructions:
+
+```yaml
+- name: standup
+  type: cli
+  category: workflow
+  path: components/standup
+  status: ready
+  works_with: [claude-code]
+  invocation: manual
+  description: Opens a Claude Code session that drafts your standup notes.
+  requires: [git-summary]
+```
+
+```
+components/standup/
+  bin/standup
+  prompt.md
+  LICENSE
+```
+
+`bin/standup` reads `prompt.md` from the folder above its own:
+
+```sh
+#!/bin/sh
+here="$(cd "$(dirname "$0")/.." && pwd)"
+exec claude --append-system-prompt "$(cat "$here/prompt.md")" "$@"
 ```

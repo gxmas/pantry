@@ -93,7 +93,7 @@ renderStatusSpans statuses = tableSpans (header : map columns statuses)
     header = map (pure . styledSpan Bold) ["ENTRY", "TOOL", "STATE"]
     columns st =
       let i = statusInstall st
-       in [[plainSpan (installedCatalog i <> "/" <> installedEntry i)], [plainSpan (toolText (installedTool i))], stateSpans st]
+       in [[plainSpan (installedCatalog i <> "/" <> installedEntry i)], [plainSpan (maybe "-" toolText (installedTool i))], stateSpans st]
 
 -- | Returns the STATE column as spans, each part in its color: the update
 -- state, then @changed@ when files changed. An install that is up to date
@@ -152,8 +152,8 @@ data UpgradeNote
     -- is.
     ToolDropped Text Tool FilePath
   | -- | Without names: the entry, the tool, and the folder whose files
-    -- changed.
-    SkippedChanged Text Tool FilePath
+    -- changed. No tool for a CLI.
+    SkippedChanged Text (Maybe Tool) FilePath
   | -- | Without names: the entry, and why it can't be installed.
     SkippedUnavailable Text Unavailable
   deriving stock (Eq, Show)
@@ -205,17 +205,21 @@ planUpgrade dirs req =
       let folders =
             [ ToolFolder tool dir dir dir hooksFile
             | i <- installs
-            , let tool = installedTool i
-                  dir = takeDirectory (installedFolder i)
+            , Just tool <- [installedTool i]
+            , let dir = takeDirectory (installedFolder i)
                   hooksFile = if tool == Codex then Just (codexHooksFile (installedFolder i)) else Nothing
             ]
+          -- A CLI goes back where it is.
+          place = case [(installedFolder i, cmd) | i <- installs, Just (cmd, _) <- [installedCommand i]] of
+            (folder, cmd) : _ -> CliPlace (takeDirectory folder) (takeDirectory cmd)
+            [] -> CliPlace "" ""
           -- Folders were checked against the record before this, so the
           -- install check that refuses changed folders is skipped.
           request = InstallRequest [] Nothing True
           was = case componentAvailability (entryComponent entry) of
             Referenced {} -> installedSourceCommit =<< firstInstall installs
             _ -> installedCatalogCommit =<< firstInstall installs
-      fmap (`UpgradeItem` was) <$> planOne dirs request folders records entries requested entry
+      fmap (`UpgradeItem` was) <$> planOne dirs request folders place records entries requested entry
     firstInstall = \case
       i : _ -> Just i
       [] -> Nothing
@@ -313,7 +317,7 @@ statusesWithEntries dirs =
           statuses <- mapM (statusOne dirs names entries skipped) (sortOn installKey records)
           pure (Right (statuses, entries))
   where
-    installKey i = (installedCatalog i, installedEntry i, fromEnum (installedTool i))
+    installKey i = (installedCatalog i, installedEntry i, maybe (-1) fromEnum (installedTool i))
 
 statusOne :: Dirs -> [Text] -> [Entry] -> [Skipped] -> Installed -> IO (InstallStatus, Maybe Entry)
 statusOne dirs names entries skipped i = do
@@ -339,7 +343,7 @@ statusOne dirs names entries skipped i = do
     available e
       | Planned <- componentAvailability c = Left NowPlanned
       | componentType c /= installedType i = Left (NoLongerA (installedType i))
-      | installedTool i `notElem` componentWorksWith c = Left (NoLongerWorksWith (installedTool i))
+      | Just t <- installedTool i, t `notElem` componentWorksWith c = Left (NoLongerWorksWith t)
       | otherwise = Right e
       where
         c = entryComponent e

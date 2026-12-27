@@ -376,8 +376,8 @@ planSpec = describe "planInstall" $ do
         env <- withTools sc
         ps <- planProblems sc env (req ["official/needy"])
         ps
-          `shouldMatchList` [ MissingRequires "official/needy" ClaudeCode ["restate"]
-                            , MissingRequires "official/needy" Codex ["restate"]
+          `shouldMatchList` [ MissingRequires "official/needy" (Just ClaudeCode) ["restate"]
+                            , MissingRequires "official/needy" (Just Codex) ["restate"]
                             ]
 
     it "lists every missing entry, bare" $
@@ -387,7 +387,7 @@ planSpec = describe "planInstall" $ do
         planProblems sc env (onTool ClaudeCode ["official/needy2"]) >>= \case
           [MissingRequires n t missing] -> do
             n `shouldBe` "official/needy2"
-            t `shouldBe` ClaudeCode
+            t `shouldBe` Just ClaudeCode
             sort missing `shouldBe` ["claude-only", "restate"]
           other -> expectationFailure ("unexpected: " <> show other)
 
@@ -412,7 +412,7 @@ planSpec = describe "planInstall" $ do
         env <- withTools sc
         _ <- installOk sc env (onTool ClaudeCode ["official/restate"])
         planProblems sc env (req ["official/needy"])
-          `shouldReturn` [MissingRequires "official/needy" Codex ["restate"]]
+          `shouldReturn` [MissingRequires "official/needy" (Just Codex) ["restate"]]
 
   describe "existing folders" $ do
     it "reports FolderNotOurs when the folder exists and isn't in the record" $
@@ -660,8 +660,8 @@ runSpec = describe "runInstall" $ do
             Map.fromList
               [("LICENSE", shaMit), ("SKILL.md", shaRestateSkill), ("refs/guide.md", shaGuide)]
       installed
-        `shouldMatchList` [ Installed "restate" "official" (Just (stCommit std)) ClaudeCode (claudeSkills sc </> "restate") files Nothing Skill Nothing
-                          , Installed "restate" "official" (Just (stCommit std)) Codex (codexSkills sc </> "restate") files Nothing Skill Nothing
+        `shouldMatchList` [ Installed "restate" "official" (Just (stCommit std)) (Just ClaudeCode) (claudeSkills sc </> "restate") files Nothing Skill Nothing Nothing
+                          , Installed "restate" "official" (Just (stCommit std)) (Just Codex) (codexSkills sc </> "restate") files Nothing Skill Nothing Nothing
                           ]
 
   it "hashes the referenced entry's files as installed, with the copied license" $
@@ -674,7 +674,7 @@ runSpec = describe "runInstall" $ do
                        "tidy"
                        "official"
                        (Just (stCommit std))
-                       ClaudeCode
+                       (Just ClaudeCode)
                        (claudeSkills sc </> "tidy")
                        ( Map.fromList
                            [ ("LICENSE", shaPackLicense)
@@ -685,6 +685,7 @@ runSpec = describe "runInstall" $ do
                        )
                        (Just (upC1 (stUp std)))
                        Skill
+                       Nothing
                        Nothing
                    ]
 
@@ -742,7 +743,7 @@ runSpec = describe "runInstall" $ do
       _ <- installOk sc env (onTool ClaudeCode ["official/restate"])
       _ <- installOk sc env (req ["official/restate"])
       installs <- readInstalls (scDirs sc)
-      sort (map (show . installedTool) installs) `shouldBe` sort [show ClaudeCode, show Codex]
+      sort (map (show . installedTool) installs) `shouldBe` sort [show (Just ClaudeCode), show (Just Codex)]
 
   it "replaces a folder it doesn't own with --force, dropping the old files" $
     withScene $ \sc -> do
@@ -807,8 +808,8 @@ readInstallsSpec = describe "readInstalls" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "restate" "official" (Just "cec90769d138b1fedc12e12530c281c6477fe295") ClaudeCode "/home/you/.claude/skills/restate" (Map.fromList [("LICENSE", hash), ("SKILL.md", hash)]) Nothing Skill Nothing
-                       , Installed "mine" "local" Nothing Codex "/home/you/.agents/skills/mine" (Map.fromList [("SKILL.md", hash)]) Nothing Skill Nothing
+        `shouldReturn` [ Installed "restate" "official" (Just "cec90769d138b1fedc12e12530c281c6477fe295") (Just ClaudeCode) "/home/you/.claude/skills/restate" (Map.fromList [("LICENSE", hash), ("SKILL.md", hash)]) Nothing Skill Nothing Nothing
+                       , Installed "mine" "local" Nothing (Just Codex) "/home/you/.agents/skills/mine" (Map.fromList [("SKILL.md", hash)]) Nothing Skill Nothing Nothing
                        ]
 
 -- ---------------------------------------------------------------------
@@ -821,7 +822,7 @@ uninstallSpec = describe "uninstall" $ do
       env <- withClaudeOnly sc
       _ <- installOk sc env (req ["official/restate"])
       r <- uninstallOk sc (ureq ["official/restate"])
-      r `shouldBe` [Uninstalled "official/restate" [ClaudeCode]]
+      r `shouldBe` [Uninstalled "official/restate" [ClaudeCode] Nothing]
       doesPathExist (claudeSkills sc </> "restate") `shouldReturn` False
       readInstalls (scDirs sc) `shouldReturn` []
 
@@ -831,7 +832,7 @@ uninstallSpec = describe "uninstall" $ do
       env <- withTools sc
       _ <- installOk sc env (req ["official/restate"])
       uninstallOk sc (ureq ["restate"]) >>= \case
-        [Uninstalled n tools] -> do
+        [Uninstalled n tools _] -> do
           n `shouldBe` "official/restate"
           tools `shouldMatchList` [ClaudeCode, Codex]
         other -> expectationFailure ("unexpected: " <> show other)
@@ -856,7 +857,7 @@ uninstallSpec = describe "uninstall" $ do
       _ <- installOk sc env (req ["official/restate"])
       removeCatalog (scDirs sc) "official" `shouldReturn` Right ()
       r <- uninstallOk sc (ureq ["official/restate"])
-      r `shouldBe` [Uninstalled "official/restate" [ClaudeCode]]
+      r `shouldBe` [Uninstalled "official/restate" [ClaudeCode] Nothing]
       doesPathExist (claudeSkills sc </> "restate") `shouldReturn` False
 
   it "--tool narrows to that tool, keeping the other's folder and record" $
@@ -865,10 +866,10 @@ uninstallSpec = describe "uninstall" $ do
       env <- withTools sc
       _ <- installOk sc env (req ["official/restate"])
       r <- uninstallOk sc (ureq ["restate"]) {uninstallTool = Just Codex}
-      r `shouldBe` [Uninstalled "official/restate" [Codex]]
+      r `shouldBe` [Uninstalled "official/restate" [Codex] Nothing]
       doesPathExist (codexSkills sc </> "restate") `shouldReturn` False
       doesDirectoryExist (claudeSkills sc </> "restate") `shouldReturn` True
-      map installedTool <$> readInstalls (scDirs sc) `shouldReturn` [ClaudeCode]
+      map installedTool <$> readInstalls (scDirs sc) `shouldReturn` [Just ClaudeCode]
 
   it "reports NotInstalled for a name that was never installed" $
     withScene $ \sc -> do
@@ -904,7 +905,7 @@ uninstallSpec = describe "uninstall" $ do
       _ <- installOk sc env (onTool ClaudeCode ["official/restate"])
       _ <- installOk sc env (onTool Codex ["extra/restate"])
       r <- uninstallOk sc (ureq ["official/restate"])
-      r `shouldBe` [Uninstalled "official/restate" [ClaudeCode]]
+      r `shouldBe` [Uninstalled "official/restate" [ClaudeCode] Nothing]
       map installedCatalog <$> readInstalls (scDirs sc) `shouldReturn` ["extra"]
 
   describe "when the folder differs from the record" $ do
@@ -945,7 +946,7 @@ uninstallSpec = describe "uninstall" $ do
         let folder = claudeSkills sc </> "restate"
         writeUtf8 (folder </> "SKILL.md") "edited\n"
         r <- uninstallOk sc (ureq ["restate"]) {uninstallForce = True}
-        r `shouldBe` [Uninstalled "official/restate" [ClaudeCode]]
+        r `shouldBe` [Uninstalled "official/restate" [ClaudeCode] Nothing]
         doesPathExist folder `shouldReturn` False
         readInstalls (scDirs sc) `shouldReturn` []
 
@@ -969,7 +970,7 @@ uninstallSpec = describe "uninstall" $ do
         removePathForcibly (claudeSkills sc </> "restate")
         r <- uninstallOk sc (ureq ["official/restate"])
         -- SPEC GAP: the usual line, so the tool is listed.
-        r `shouldBe` [Uninstalled "official/restate" [ClaudeCode]]
+        r `shouldBe` [Uninstalled "official/restate" [ClaudeCode] Nothing]
         readInstalls (scDirs sc) `shouldReturn` []
 
   describe "across several names" $ do
@@ -1013,7 +1014,7 @@ uninstallSpec = describe "uninstall" $ do
         env <- withClaudeOnly sc
         _ <- installOk sc env (req ["official/restate", "official/tidy"])
         r <- uninstallOk sc (ureq ["restate", "tidy"])
-        map (\(Uninstalled n _) -> n) r `shouldMatchList` ["official/restate", "official/tidy"]
+        map (\(Uninstalled n _ _) -> n) r `shouldMatchList` ["official/restate", "official/tidy"]
         readInstalls (scDirs sc) `shouldReturn` []
 
 -- ---------------------------------------------------------------------
@@ -1024,7 +1025,7 @@ renderSpec = describe "renderPlan" $ do
     withScene $ \sc -> do
       std <- standard sc
       e <- entryOf sc "official/restate"
-      let item = PlanItem e [claudeSkills sc </> "restate", codexSkills sc </> "restate"] [ClaudeCode, Codex]
+      let item = PlanItem e [claudeSkills sc </> "restate", codexSkills sc </> "restate"] [ClaudeCode, Codex] Nothing
       -- SPEC GAP: every line ends with a newline, and nothing else
       -- precedes or follows the block.
       renderPlan [item]
@@ -1039,7 +1040,7 @@ renderSpec = describe "renderPlan" $ do
     withScene $ \sc -> do
       std <- standard sc
       e <- entryOf sc "official/claude-only"
-      let item = PlanItem e [claudeSkills sc </> "claude-only"] [ClaudeCode]
+      let item = PlanItem e [claudeSkills sc </> "claude-only"] [ClaudeCode] Nothing
       renderPlan [item]
         `shouldBe` Text.unlines
           [ "install official/claude-only"
@@ -1051,7 +1052,7 @@ renderSpec = describe "renderPlan" $ do
     withScene $ \sc -> do
       std <- standard sc
       e <- entryOf sc "official/tidy"
-      let item = PlanItem e [claudeSkills sc </> "tidy"] [ClaudeCode]
+      let item = PlanItem e [claudeSkills sc </> "tidy"] [ClaudeCode] Nothing
       renderPlan [item]
         `shouldBe` Text.unlines
           [ "install official/tidy"
@@ -1069,7 +1070,7 @@ renderSpec = describe "renderPlan" $ do
       writeUtf8 (dir </> "components" </> "mine" </> "SKILL.md") (skillMd "mine")
       addPath sc "local" dir
       e <- entryOf sc "local/mine"
-      let item = PlanItem e [claudeSkills sc </> "mine"] [ClaudeCode]
+      let item = PlanItem e [claudeSkills sc </> "mine"] [ClaudeCode] Nothing
       renderPlan [item]
         `shouldBe` Text.unlines
           [ "install local/mine"
@@ -1081,7 +1082,7 @@ renderSpec = describe "renderPlan" $ do
     withScene $ \sc -> do
       std <- standard sc
       e <- entryOf sc "official/slowish"
-      let item = PlanItem e [claudeSkills sc </> "slowish"] [ClaudeCode]
+      let item = PlanItem e [claudeSkills sc </> "slowish"] [ClaudeCode] Nothing
       -- SPEC GAP: the line is indented like the others and reads
       -- "  caveats: TEXT".
       renderPlan [item]
@@ -1096,7 +1097,7 @@ renderSpec = describe "renderPlan" $ do
     withScene $ \sc -> do
       void (standard sc)
       e <- entryOf sc "official/restate"
-      let item = PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode]
+      let item = PlanItem e [claudeSkills sc </> "restate"] [ClaudeCode] Nothing
       renderPlan [item] `shouldSatisfy` (not . Text.isInfixOf "caveats:")
 
   it "renders one block per entry" $
@@ -1104,8 +1105,8 @@ renderSpec = describe "renderPlan" $ do
       void (standard sc)
       a <- entryOf sc "official/restate"
       b <- entryOf sc "official/slowish"
-      let ia = PlanItem a [claudeSkills sc </> "restate"] [ClaudeCode]
-          ib = PlanItem b [claudeSkills sc </> "slowish"] [ClaudeCode]
+      let ia = PlanItem a [claudeSkills sc </> "restate"] [ClaudeCode] Nothing
+          ib = PlanItem b [claudeSkills sc </> "slowish"] [ClaudeCode] Nothing
           out = renderPlan [ia, ib]
       -- SPEC GAP: how blocks are separated isn't specified, so each
       -- block must appear whole, in order.
@@ -1405,7 +1406,7 @@ hardeningSpec = describe "hardening" $ do
         scene sc
         env <- withClaudeOnly sc
         planProblems sc env (req ["rq/needs-all"])
-          `shouldReturn` [MissingRequires "rq/needs-all" ClaudeCode ["sk"]]
+          `shouldReturn` [MissingRequires "rq/needs-all" (Just ClaudeCode) ["sk"]]
 
     it "accepts the required skill named in the same request" $
       withScene $ \sc -> do
@@ -1576,5 +1577,5 @@ uninstallHardeningSpec = describe "uninstall of folders with extra content" $ do
       folder <- installed sc
       createFileLink "." (folder </> "loop")
       result <- timeout 20000000 (uninstall (scDirs sc) (ureq ["restate"]) {uninstallForce = True})
-      result `shouldBe` Just (Right ([Uninstalled "official/restate" [ClaudeCode]], []))
+      result `shouldBe` Just (Right ([Uninstalled "official/restate" [ClaudeCode] Nothing], []))
       doesPathExist folder `shouldReturn` False

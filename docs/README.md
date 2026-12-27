@@ -24,6 +24,8 @@ why Pantry works the way it does.
   each tool.
 - [Install hooks](install-hooks.md): install a hook, approve it in
   Codex, check it in Claude Code, and remove it.
+- [Install CLIs](install-clis.md): put a CLI on your PATH, set it up,
+  and remove it.
 - [Change an entry that comes from upstream](change-upstream-entries.md):
   store a copy of a referenced entry, see how it differs from upstream,
   and find upstream changes.
@@ -39,7 +41,7 @@ why Pantry works the way it does.
   environment variables, its messages, and its exit codes.
 - [Catalog format](catalog-format.md): every field and rule in
   `catalog.yaml`.
-- [Installs](installs.md): where `pantry install` puts skills, what it
+- [Installs](installs.md): where `pantry install` puts skills and CLIs, what it
   copies, the checks it runs, how `status` and `upgrade` work, and the
   install record.
 - [Subscriptions](subscriptions.md): the file that lists the catalogs you
