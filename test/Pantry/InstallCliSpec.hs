@@ -513,9 +513,9 @@ uninstallSpec = describe "pantry uninstall for a CLI" $ do
       void (addCliCatalog sc "official" [cliE "standup", stored "restate"] (cliFiles "standup" "v1" <> [("components/restate/LICENSE", mit), ("components/restate/SKILL.md", skillMd "restate")]))
       env <- withClaudeOnly sc
       void (installOk sc env (req ["official/standup", "official/restate"]))
-      before <- readUtf8 (installRecordFile (scDirs sc))
+      recordBefore <- readUtf8 (installRecordFile (scDirs sc))
       void (uninstallOk sc (ureq ["official/standup"]))
-      readUtf8 (installRecordFile (scDirs sc)) `shouldReturn` before
+      readUtf8 (installRecordFile (scDirs sc)) `shouldReturn` recordBefore
       readUtf8 (cliRecordFile (scDirs sc)) `shouldReturn` "format: 1\ninstalls: []\n"
 
 pathSpec :: Spec

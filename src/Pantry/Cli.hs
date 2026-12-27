@@ -153,8 +153,8 @@ run out = \case
             mapM_
               (\item -> (putLine out) ("installed " <> qualifiedName (planEntry item) <> installedWhere item))
               [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
-            pathNotes <- notOnPath [cmd | item <- plan, Just cmd <- [planCommand item]]
-            mapM_ (errLine out) pathNotes
+            notes <- notOnPath [cmd | item <- plan, Just cmd <- [planCommand item]]
+            mapM_ (errLine out) notes
             mapM_ ((errLine out) . renderMoved) moved
             mapM_ ((errLine out) . approveNote . qualifiedName . planEntry) (codexHooks plan)
   Status -> do
