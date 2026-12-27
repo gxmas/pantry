@@ -419,7 +419,8 @@ statusSpec = describe "pantry status for a CLI" $ do
     withScene $ \sc -> do
       void (standupCatalog sc)
       void (installOk sc (bareEnv sc) (req ["official/standup"]))
-      setRunnable (cliFolder sc "standup" </> "bin" </> "standup") False
+      -- Clear every execute bit: root counts a file as executable when any is set.
+      void (readProcess "chmod" ["a-x", cliFolder sc "standup" </> "bin" </> "standup"] "")
       statusChanges <$> statusOf sc "standup" `shouldReturn` [FileChanged "bin/standup"]
 
   it "has an update when the catalog changes the CLI's files" $
