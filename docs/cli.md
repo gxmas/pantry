@@ -12,10 +12,10 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry catalog update`](#pantry-catalog-update) | Fetches the latest commit of your catalogs. |
 | [`pantry list`](#pantry-list) | Lists the entries in your catalogs. |
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
-| [`pantry install`](#pantry-install) | Installs skills, agents, and hooks into Claude Code and Codex. |
-| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills, agents, and hooks. |
+| [`pantry install`](#pantry-install) | Installs skills, agents, and hooks into Claude Code and Codex, and CLIs on your PATH. |
+| [`pantry uninstall`](#pantry-uninstall) | Removes installed skills, agents, hooks, and CLIs. |
 | [`pantry status`](#pantry-status) | Shows which installs have an update or changed. |
-| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills, agents, and hooks. |
+| [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills, agents, hooks, and CLIs. |
 | [`pantry store`](#pantry-store) | Copies a referenced entry into a catalog, so you can change it. |
 | [`pantry drift`](#pantry-drift) | Shows how a catalog's stored copies differ from upstream. |
 | [`pantry watch`](#pantry-watch) | Shows which entries upstream has changed since their commit. |
@@ -411,15 +411,16 @@ describes.
 pantry install NAME... [--tool TOOL] [--force] [--yes]
 ```
 
-Installs each entry into the tools it works with.
+Installs each entry into the tools it works with, or, for a CLI, puts
+its command on your PATH.
 [Installs](installs.md) gives where the files go, what Pantry copies,
 and the checks it runs first.
 
 | Argument or option | Meaning |
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY`, as for `pantry show`. |
-| `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. |
-| `--force` | Replace a target folder that Pantry didn't install, or whose files changed. |
+| `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. Not for a CLI. |
+| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. |
 | `--yes` | Install without asking. |
 
 For a referenced entry, Pantry fetches upstream with `git`, unless the
@@ -440,7 +441,9 @@ install staples/tldr
   `the catalog CATALOG in DIRECTORY, PATH` for a stored entry, and
   `REPO PATH at COMMIT` for a referenced entry. `COMMIT` is the first 7
   characters of the commit.
-- `into` lists each target folder and its tool, one per line.
+- `into` lists each target folder and its tool, one per line. For a
+  CLI, it lists the folder and the command:
+  `into: /home/you/.local/share/pantry/cli/standup (command: /home/you/.local/bin/standup)`.
 - For a referenced agent whose `source.name` differs from the entry's
   name, an `agent name:` line follows, such as `agent name: review-bot`.
   The agent shows up in the tool under that name.
@@ -457,6 +460,19 @@ After installing, one line per entry:
 installed staples/tldr for claude-code, codex
 ```
 
+For a CLI, the line names the command:
+
+```
+installed team/standup as the command /home/you/.local/bin/standup
+```
+
+When the command's folder isn't on your `PATH`, Pantry prints a note
+on standard error:
+
+```
+note: /home/you/.local/bin isn't on your PATH; add it to run standup by name
+```
+
 After installing a hook into Codex, Pantry prints a note on standard
 error:
 
@@ -468,8 +484,9 @@ When a check fails, Pantry installs nothing, for any entry, and prints
 one line per problem on standard error:
 
 - `error: NAME is planned, so it can't be installed yet`
-- `error: NAME is a TYPE; Pantry installs only skills, agents, and hooks for now`
+- `error: NAME is a TYPE; Pantry installs only skills, agents, hooks, and CLIs for now`
 - `error: NAME doesn't work with TOOL`
+- `error: NAME is a cli, which doesn't install into a tool; leave out --tool`
 - `error: Pantry can't install into cursor yet`
 - `error: NAME: no tool to install into; Pantry found neither Claude Code nor Codex`
 - `warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it`.
@@ -493,6 +510,8 @@ one line per problem on standard error:
     `name: 123`.
 - `error: NAME: FILE is named "OTHER", not "EXPECTED"`. `EXPECTED` is the
   entry's `source.name` when it sets one, and the entry's name otherwise.
+- `error: NAME has no bin/ENTRY`
+- `error: NAME: bin/ENTRY isn't executable`
 - `error: NAME has no hooks/hooks.json`
 - `error: NAME: hooks/hooks.json isn't a hook TOOL runs: REASON`, where
   `TOOL` is `Claude Code` or `Codex`, and `WHERE` names a place in the
@@ -509,12 +528,15 @@ one line per problem on standard error:
   - `Codex doesn't set VARIABLE, which WHERE uses`
 - `error: CODEX_HOME/hooks.json isn't a hooks file Codex reads: REASON`,
   with the path in full. Pantry doesn't change it.
-- `error: NAME requires A, B, which aren't installed for TOOL`, or `which isn't` for one
+- `error: NAME requires A, B, which aren't installed for TOOL`, or `which isn't` for one.
+  For a CLI, the line ends at `installed`.
 - `error: NAME: no license file in UPSTREAM or the folders above it`
 - `error: FOLDER exists and Pantry didn't install it; use --force to replace it`
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
 - `error: FOLDER holds CATALOG/ENTRY; use --force to replace it`. The
   folder holds the same entry name from another catalog.
+- For a CLI's command, the same three errors with the command's path in
+  place of `FOLDER`.
 - `error: NAME: copying failed: MESSAGE`. Pantry deleted what it had
   copied so far.
 - The errors of `pantry show` for an unknown or ambiguous `NAME`.
@@ -550,8 +572,8 @@ stop following the catalog.
 | Argument or option | Meaning |
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
-| `--tool TOOL` | Remove from this tool only. |
-| `--force` | Delete the folder even when its files changed. For a Codex hook, also remove its groups from `hooks.json` when you edited them. |
+| `--tool TOOL` | Remove from this tool only. A CLI isn't installed for a tool, so it doesn't match. |
+| `--force` | Delete the folder even when its files changed. For a Codex hook, also remove its groups from `hooks.json` when you edited them. For a CLI, also delete its command when you edited it. |
 
 ### Output
 
@@ -559,6 +581,12 @@ One line per entry on standard output:
 
 ```
 uninstalled staples/tldr from claude-code, codex
+```
+
+For a CLI:
+
+```
+uninstalled team/standup and the command /home/you/.local/bin/standup
 ```
 
 When Pantry can't remove an entry, it removes nothing, for any entry,
@@ -570,7 +598,8 @@ and prints one of these on standard error:
   followed by one line per changed, added, or deleted file:
   `  changed: FILE`, `  added: FILE`, or `  deleted: FILE`. For a Codex
   hook, a group that isn't in `hooks.json` as Pantry wrote it adds
-  `  changed: HOOKS_FILE (EVENT)`.
+  `  changed: HOOKS_FILE (EVENT)`. For a CLI, a command you edited adds
+  `  changed: COMMAND`, with its full path.
 - `error: CODEX_HOME/hooks.json isn't a hooks file Codex reads: REASON`,
   as for `pantry install`.
 
@@ -582,7 +611,8 @@ note: Codex will ask you to approve 1 PreToolUse hook again, because its place i
 ```
 
 When the installed folder is already gone, Pantry removes the entry from
-the record and prints the usual line.
+the record and prints the usual line. So does a CLI whose command is
+already gone.
 
 ### Exit codes
 
@@ -614,11 +644,13 @@ staples/plain  claude-code  changed
 staples/tldr   claude-code  update available
 ```
 
+A CLI shows `-` in the TOOL column.
+
 | State | Meaning |
 |---|---|
 | `up to date` | The catalog has the version that's installed, and its files are as Pantry installed them. |
 | `update available` | The catalog has a newer version. `pantry upgrade` installs it. |
-| `changed` | Files in the folder changed, were added, or were deleted since Pantry installed it. |
+| `changed` | Files in the folder changed, were added, or were deleted since Pantry installed it. For a CLI, also: its command changed or is gone, or `bin/ENTRY` lost its executable bit. |
 | `update available, changed` | Both. `pantry upgrade` needs `--force`. |
 | `unknown` | Pantry can't tell whether the catalog has a newer version. The install predates `source_commit`, and the upstream copy at the catalog's commit isn't in Pantry's cache, usually because the catalog moved to a commit Pantry hasn't fetched. `pantry upgrade` installs the catalog's version. |
 | `unknown, changed` | Both. `pantry upgrade` needs `--force`. |
@@ -692,6 +724,8 @@ After upgrading, one line per entry:
 ```
 upgraded staples/tldr for claude-code
 ```
+
+For a CLI, the line has no tools: `upgraded team/standup`.
 
 These lines go to standard output and don't stop the upgrade:
 
@@ -1042,11 +1076,14 @@ with 1.
 | `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate`, `store`, `drift`, `watch`, and `site` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
 | `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
-| `$XDG_STATE_HOME/pantry/installed.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
+| `$XDG_STATE_HOME/pantry/installed.yaml` and `installed-cli.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
 | `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `store`, `drift`, and `watch` | `install`, `store`, `drift`, and `watch` |
 | Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
+| `$XDG_DATA_HOME/pantry/cli/ENTRY/` and `$PANTRY_BIN_DIR/ENTRY` | an installed CLI and its command, as [Installs](installs.md#where-skills-go) describes | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 | `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` add or remove Pantry's groups. |
 | `$CODEX_HOME/hooks.json.pantry-backup` | `hooks.json` as it was before Pantry's last change | nothing | `install`, `upgrade`, and `uninstall` |
 
-When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` isn't set,
-Pantry uses `~/.config`, `~/.local/state`, or `~/.cache`.
+When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, or
+`XDG_DATA_HOME` isn't set, Pantry uses `~/.config`, `~/.local/state`,
+`~/.cache`, or `~/.local/share`. When `PANTRY_BIN_DIR` isn't set, it
+uses `~/.local/bin`.

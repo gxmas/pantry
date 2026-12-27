@@ -7,6 +7,21 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+### Added
+
+- `pantry install`, `status`, `upgrade`, and `uninstall` handle entries
+  of type `cli`. Pantry copies the folder to
+  `$XDG_DATA_HOME/pantry/cli/ENTRY/` and writes a launcher,
+  `~/.local/bin/ENTRY`, or `$PANTRY_BIN_DIR/ENTRY`, that runs its
+  `bin/ENTRY`. CLIs are recorded in `installed-cli.yaml`, so Pantry
+  0.6.0 and earlier can still read `installed.yaml`.
+
+### Changed
+
+- `pantry validate` requires a stored `cli` to have an executable
+  `bin/NAME`. A catalog with a stored `cli` that has none now fails
+  validation, and Pantry skips it until the file is added.
+
 ## 0.6.0 - 2026-12-26
 
 ### Changed

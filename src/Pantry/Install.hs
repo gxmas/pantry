@@ -1,5 +1,5 @@
 -- | Installing skills, agents, and hooks into Claude Code and Codex, and
--- removing them. See docs/installs.md.
+-- CLIs on the PATH, and removing them. See docs/installs.md.
 module Pantry.Install
   ( -- * Where tools read skills
     Env (..)
@@ -7,6 +7,8 @@ module Pantry.Install
   , ToolFolder (..)
   , Warning (..)
   , toolFolders
+  , CliPlace (..)
+  , cliPlace
 
     -- * Installing
   , InstallRequest (..)
@@ -20,6 +22,7 @@ module Pantry.Install
   , Installed (..)
   , readInstalls
   , installRecordFile
+  , cliRecordFile
   , sourcesCache
 
     -- * For Pantry.Upgrade
@@ -38,6 +41,7 @@ module Pantry.Install
   , cachedSource
   , expectedFiles
   , folderChanges
+  , commandChanges
   , qualified
 
     -- * Uninstalling
@@ -56,7 +60,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as BL
 import Data.Either (lefts, rights)
-import Data.List (find, inits, isPrefixOf, nub, sort, sortOn)
+import Data.List (find, inits, isPrefixOf, nub, partition, sort, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -101,11 +105,14 @@ data Env = Env
   , envClaudeConfigDir :: Maybe FilePath
   , envCodexHome :: Maybe FilePath
   , envXdgConfigHome :: Maybe FilePath
+  , envXdgDataHome :: Maybe FilePath
+  , envPantryBinDir :: Maybe FilePath
   }
   deriving stock (Eq, Show)
 
 -- | Read 'Env' from the process: @HOME@, @CLAUDE_CONFIG_DIR@,
--- @CODEX_HOME@, and @XDG_CONFIG_HOME@. An empty variable counts as unset.
+-- @CODEX_HOME@, @XDG_CONFIG_HOME@, @XDG_DATA_HOME@, and
+-- @PANTRY_BIN_DIR@. An empty variable counts as unset.
 getEnv :: IO Env
 getEnv =
   Env
@@ -113,6 +120,8 @@ getEnv =
     <*> var "CLAUDE_CONFIG_DIR"
     <*> var "CODEX_HOME"
     <*> var "XDG_CONFIG_HOME"
+    <*> var "XDG_DATA_HOME"
+    <*> var "PANTRY_BIN_DIR"
   where
     var name = (\v -> if v == Just "" then Nothing else v) <$> lookupEnv name
 
@@ -167,6 +176,23 @@ toolFolders env = do
     home = envHome env
     codexHome = fromMaybe (home </> ".codex") (envCodexHome env)
 
+-- | Where CLIs go: their folders, and their commands.
+data CliPlace = CliPlace
+  { cliFolders :: FilePath
+  -- ^ @$XDG_DATA_HOME/pantry/cli@. May not exist yet.
+  , cliCommands :: FilePath
+  -- ^ @$PANTRY_BIN_DIR@, or @~/.local/bin@. May not exist yet.
+  }
+  deriving stock (Eq, Show)
+
+-- | Where CLIs go, with the rules of docs/installs.md, "Where installs
+-- go".
+cliPlace :: Env -> CliPlace
+cliPlace env =
+  CliPlace
+    (fromMaybe (envHome env </> ".local" </> "share") (envXdgDataHome env) </> "pantry" </> "cli")
+    (fromMaybe (envHome env </> ".local" </> "bin") (envPantryBinDir env))
+
 -- | What @pantry install@ was given.
 data InstallRequest = InstallRequest
   { installNames :: [Text]
@@ -185,6 +211,9 @@ data PlanItem = PlanItem
   -- ^ The folder each tool gets, @SKILLS_FOLDER/ENTRY@, in the order of
   -- 'planTools'.
   , planTools :: [Tool]
+  -- ^ Empty for a CLI, which installs into no tool.
+  , planCommand :: Maybe FilePath
+  -- ^ The command a CLI's launcher goes to. 'Nothing' for other types.
   }
   deriving stock (Eq, Show)
 
@@ -199,8 +228,14 @@ data InstallProblem
     -- only that catalog. For a bare name, every skipped catalog.
     LookupSkipped Text [Skipped]
   | IsPlanned Text
-  | -- | The entry's type isn't skill, agent, or hook.
+  | -- | The entry's type isn't skill, agent, hook, or cli.
     NotInstallable Text ComponentType
+  | -- | @--tool@ was given for a CLI: the entry's name.
+    CliWithTool Text
+  | -- | A CLI has no @bin/ENTRY@: the entry's name.
+    NoCliProgram Text
+  | -- | A CLI's @bin/ENTRY@ isn't executable: the entry's name.
+    CliNotExecutable Text
   | -- | @--tool@ names a tool the entry doesn't list in @works_with@.
     DoesntWorkWith Text Tool
   | -- | @--tool cursor@.
@@ -230,16 +265,19 @@ data InstallProblem
   | -- | Codex's @hooks.json@ can't be read, so Pantry won't change it: the
     -- file, and why.
     BadCodexHooks FilePath HookProblem
-  | -- | The entry's name, the tool, and the missing entries, bare.
-    MissingRequires Text Tool [Text]
+  | -- | The entry's name, the tool, and the missing entries, bare. No
+    -- tool for a CLI.
+    MissingRequires Text (Maybe Tool) [Text]
   | -- | The entry's name, and @source.path@.
     NoLicense Text Text
-  | -- | The folder exists and isn't in the install record.
+  | -- | The folder, or a CLI's command, exists and isn't in the install
+    -- record.
     FolderNotOurs FilePath
-  | -- | The folder is in the install record, but its files changed.
+  | -- | The folder, or a CLI's command, is in the install record, but
+    -- its files changed.
     FolderChanged FilePath
-  | -- | The folder holds the same entry name from another catalog: the
-    -- folder, and the install as @CATALOG/ENTRY@.
+  | -- | The folder, or a CLI's command, holds the same entry name from
+    -- another catalog: the path, and the install as @CATALOG/ENTRY@.
     OtherCatalogFolder FilePath Text
   | -- | Copying into a temporary folder failed: the entry's name, and the
     -- error. Pantry deleted every temporary folder.
@@ -281,7 +319,7 @@ planInstall dirs env req =
             ]
           toolProblems = [CantInstallInto Cursor | installTool req == Just Cursor]
           ready = if null toolProblems && null clashes then found else []
-      results <- mapM (planOne dirs req folders records entries found) ready
+      results <- mapM (planOne dirs req folders (cliPlace env) records entries found) ready
       let problems = lookupProblems <> clashes <> toolProblems <> concat (lefts results)
       pure (if null problems then Right (warnings, rights results) else Left problems)
   where
@@ -293,12 +331,13 @@ planInstall dirs env req =
     nubOn f = foldr (\x acc -> x : filter ((/= f x) . f) acc) []
 
 -- | Check one entry. 'Left' holds every problem with it.
-planOne :: Dirs -> InstallRequest -> [ToolFolder] -> [Installed] -> [Entry] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
-planOne dirs req folders records everything requested entry@(Entry ref c)
+planOne :: Dirs -> InstallRequest -> [ToolFolder] -> CliPlace -> [Installed] -> [Entry] -> [Entry] -> Entry -> IO (Either [InstallProblem] PlanItem)
+planOne dirs req folders place records everything requested entry@(Entry ref c)
   | Planned <- componentAvailability c = pure (Left [IsPlanned q])
-  | componentType c `notElem` [Skill, Agent, Hook] = pure (Left [NotInstallable q (componentType c)])
-  | Just t <- installTool req, t `notElem` componentWorksWith c = pure (Left [DoesntWorkWith q t])
-  | null targets = pure (Left [NoTool q])
+  | componentType c `notElem` installableTypes = pure (Left [NotInstallable q (componentType c)])
+  | isCli, Just _ <- installTool req = pure (Left [CliWithTool q])
+  | not isCli, Just t <- installTool req, t `notElem` componentWorksWith c = pure (Left [DoesntWorkWith q t])
+  | not isCli && null targets = pure (Left [NoTool q])
   | otherwise =
       locateSource dirs entry >>= \case
         Left problem' -> pure (Left [problem'])
@@ -309,22 +348,32 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
               then case componentType c of
                 Agent -> concat <$> mapM (checkAgent source . folderTool) targets
                 Hook -> checkHooks source
+                Cli -> checkCli source
                 _ -> checkSkill source
               else pure []
           license <- findLicense source
-          folderProblems <- concat <$> mapM checkFolder targets
+          folderProblems <-
+            if isCli
+              then (<>) <$> checkFolder cliFolder <*> checkCommand cliCommand
+              else concat <$> mapM (checkFolder . folderFor) targets
           let licenseProblems = [NoLicense q (sourceLabel c) | isNothing license]
               problems = links <> fileProblems <> licenseProblems <> requireProblems <> folderProblems
           pure $
             if null problems
-              then Right (PlanItem entry [folderFor t | t <- targets] (map folderTool targets))
+              then
+                Right $
+                  if isCli
+                    then PlanItem entry [cliFolder] [] (Just cliCommand)
+                    else PlanItem entry [folderFor t | t <- targets] (map folderTool targets) Nothing
               else Left problems
   where
     q = qualified entry
     name = locValue (componentName c)
+    isCli = componentType c == Cli
     targets =
       [ t
-      | t <- folders
+      | not isCli
+      , t <- folders
       , folderTool t `elem` componentWorksWith c
       , maybe True (== folderTool t) (installTool req)
       ]
@@ -335,6 +384,8 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
           _ -> folderSkills t
       )
         </> Text.unpack name
+    cliFolder = cliFolders place </> Text.unpack name
+    cliCommand = cliCommands place </> Text.unpack name
     -- Pantry can't rename an upstream agent, so its name is source.name.
     agentName = case componentAvailability c of
       Referenced {} -> fromMaybe name (sourceName =<< componentSource c)
@@ -367,6 +418,15 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
           pure $
             [BadHooksFile q (folderTool t) why | t <- targets, Left why <- [readHooks (folderTool t) bytes]]
               <> concat codexFileProblems
+    -- A CLI's program is bin/ENTRY, a file you can run.
+    checkCli source = do
+      let file = sourceFolder source </> cliProgram name
+      exists <- doesFileExist file
+      if not exists
+        then pure [NoCliProgram q]
+        else do
+          runnable <- isExecutable file
+          pure [CliNotExecutable q | not runnable]
     checkSkill source = do
       let file = sourceFolder source </> "SKILL.md"
       exists <- doesFileExist file
@@ -375,24 +435,36 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
         else do
           set <- skillName . Text.decodeUtf8Lenient <$> BS.readFile file
           pure [NameMismatch q n | Just n <- [set], n /= name]
-    requireProblems =
-      [ MissingRequires q (folderTool t) missing
-      | t <- targets
-      , let missing = [locValue r | r <- componentRequires c, not (satisfied (folderTool t) (locValue r))]
-      , not (null missing)
-      ]
+    requireProblems
+      | isCli =
+          [ MissingRequires q Nothing missing
+          | let missing = [locValue r | r <- componentRequires c, not (satisfied Nothing (locValue r))]
+          , not (null missing)
+          ]
+      | otherwise =
+          [ MissingRequires q (Just (folderTool t)) missing
+          | t <- targets
+          , let missing = [locValue r | r <- componentRequires c, not (satisfied (Just (folderTool t)) (locValue r))]
+          , not (null missing)
+          ]
+    -- For a tool, the required entry must be installed for that tool. For
+    -- a CLI, for any tool it works with. A required CLI counts once it's
+    -- installed.
     satisfied tool r =
       not (installable r)
-        || any (\i -> installedEntry i == r && installedCatalog i == refName ref && installedTool i == tool) records
+        || any (\i -> installedEntry i == r && installedCatalog i == refName ref && counts tool (installedTool i)) records
         || any (\e -> refName (entryCatalog e) == refName ref && locValue (componentName (entryComponent e)) == r) requested
-    -- A required entry that is planned, or isn't a skill, an agent, or a
-    -- hook, can't be installed yet, so it doesn't block this one.
+    counts _ Nothing = True
+    counts (Just tool) (Just t) = t == tool
+    counts Nothing (Just t) = t `elem` componentWorksWith c
+    -- A required entry that is planned, a script, or a library can't be
+    -- installed yet, so it doesn't block this one.
     installable r =
       any
         ( \e ->
             refName (entryCatalog e) == refName ref
               && locValue (componentName (entryComponent e)) == r
-              && componentType (entryComponent e) `elem` [Skill, Agent, Hook]
+              && componentType (entryComponent e) `elem` installableTypes
               && not (isPlanned (entryComponent e))
         )
         everything
@@ -408,8 +480,7 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
         else do
           links <- symlinksIn (sourceFolder source)
           pure [HasSymlink q l | l <- links]
-    checkFolder t = do
-      let folder = folderFor t
+    checkFolder folder = do
       exists <- doesPathExist folder
       if not exists || installForce req
         then pure []
@@ -419,8 +490,47 @@ planOne dirs req folders records everything requested entry@(Entry ref c)
             | installedCatalog i /= refName ref ->
                 pure [OtherCatalogFolder folder (installedCatalog i <> "/" <> installedEntry i)]
           Just i -> do
-            changes <- folderChanges i
+            -- checkCommand reports a CLI's command.
+            changes <- filter (not . commandChange) <$> folderChanges i
             pure [FolderChanged folder | not (null changes)]
+    commandChange = \case
+      CommandChanged {} -> True
+      CommandDeleted {} -> True
+      _ -> False
+    -- The same rules for a CLI's command, which Pantry records with its
+    -- hash.
+    checkCommand command = do
+      exists <- doesPathExist command
+      if not exists || installForce req
+        then pure []
+        else case find ((== Just command) . fmap fst . installedCommand) records of
+          Nothing -> pure [FolderNotOurs command]
+          Just i
+            | installedCatalog i /= refName ref ->
+                pure [OtherCatalogFolder command (installedCatalog i <> "/" <> installedEntry i)]
+          Just i -> do
+            changes <- commandChanges i
+            pure [FolderChanged command | not (null changes)]
+
+-- | The types Pantry installs.
+installableTypes :: [ComponentType]
+installableTypes = [Skill, Agent, Hook, Cli]
+
+-- | A CLI's program inside its folder: @bin/ENTRY@.
+cliProgram :: Text -> FilePath
+cliProgram name = "bin" </> Text.unpack name
+
+-- | True for a file whose owner may run it.
+isExecutable :: FilePath -> IO Bool
+isExecutable file = executable <$> getPermissions file
+
+-- | The launcher Pantry writes for a CLI: runs the program in the folder
+-- with the same arguments.
+launcher :: FilePath -> BS.ByteString
+launcher program =
+  Text.encodeUtf8 ("#!/bin/sh\nexec " <> shellQuote (Text.pack program) <> " \"$@\"\n")
+  where
+    shellQuote t = "'" <> Text.replace "'" "'\\''" t <> "'"
 
 -- | Copy each planned entry into its folders, add a Codex hook's groups
 -- to Codex's @hooks.json@, and update the install record. Returns what was
@@ -430,20 +540,20 @@ runInstall :: Dirs -> [PlanItem] -> IO (Either [InstallProblem] ([Installed], [H
 runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
   -- First copy every entry beside its targets. Nothing is in place yet,
   -- so a failure here installs nothing.
-  staged <- forM items $ \item@(PlanItem entry@(Entry ref c) _ _) ->
+  staged <- forM items $ \item@(PlanItem entry@(Entry ref c) _ _ command) ->
     locateSource dirs entry >>= \case
       Left problem' -> pure (Left problem')
       Right source -> do
         r <- try $ do
           license <- findLicense source
-          forM (zip (planTools item) (planFolders item)) $ \(tool, folder) -> do
+          forM (planTargets item) $ \(tool, folder) -> do
             let tmp = tmpFor folder
             createDirectoryIfMissing True (takeDirectory folder)
             removePathForcibly tmp
             case componentType c of
               Agent -> do
                 createDirectory tmp
-                forM_ ((,) <$> agentSource source tool <*> agentFile tool) $ \(from, to) ->
+                forM_ (tool >>= \t -> (,) <$> agentSource source t <*> agentFile t) $ \(from, to) ->
                   copyFile from (tmp </> to)
                 forM_ license $ \(path, _) -> copyFile path (tmp </> "LICENSE")
               Hook -> do
@@ -452,10 +562,16 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                   Just (path, False) -> copyFile path (tmp </> "LICENSE")
                   _ -> pure ()
                 case tool of
-                  ClaudeCode -> do
+                  Just ClaudeCode -> do
                     createDirectoryIfMissing True (tmp </> ".claude-plugin")
                     BS.writeFile (tmp </> pluginJson) (pluginManifest (locValue (componentName c)))
                   _ -> pure ()
+              Cli -> do
+                copyTree (sourceFolder source) tmp
+                case license of
+                  Just (path, False) -> copyFile path (tmp </> "LICENSE")
+                  _ -> pure ()
+                makeExecutable (tmp </> cliProgram (locValue (componentName c)))
               _ -> do
                 copyTree (sourceFolder source) tmp
                 case license of
@@ -463,9 +579,19 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                   _ -> pure ()
             files <- hashTree tmp
             groups <-
-              if componentType c == Hook && tool == Codex
+              if componentType c == Hook && tool == Just Codex
                 then either (const Nothing) (Just . codexGroups folder) . readHooks Codex <$> BS.readFile (hooksFileIn tmp)
                 else pure Nothing
+            -- A CLI's launcher goes beside its command until every copy
+            -- is done.
+            commandHash <- forM command $ \cmd -> do
+              let bytes = launcher (folder </> cliProgram (locValue (componentName c)))
+                  cmdTmp = tmpFor cmd
+              createDirectoryIfMissing True (takeDirectory cmd)
+              removePathForcibly cmdTmp
+              BS.writeFile cmdTmp bytes
+              makeExecutable cmdTmp
+              pure (cmd, hexHash bytes)
             pure
               ( tmp
               , Installed
@@ -480,6 +606,7 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                       _ -> Nothing
                   , installedType = componentType c
                   , installedHooks = groups
+                  , installedCommand = commandHash
                   }
               )
         pure $ case r of
@@ -495,6 +622,9 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
           go record moved ((tmp, i) : rest) = do
             removePathForcibly (installedFolder i)
             renameDirectory tmp (installedFolder i)
+            -- Renaming replaces the old launcher in one step, so a shell
+            -- running it keeps reading the old file.
+            forM_ (installedCommand i) $ \(cmd, _) -> renameFile (tmpFor cmd) cmd
             moved' <- case installedHooks i of
               Just groups -> swapCodexGroups (installedFolder i) groups
               Nothing -> pure []
@@ -506,7 +636,21 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
       pure (Right (map snd done, totalMoved moved))
   where
     tmpFor folder = takeDirectory folder </> (".pantry-tmp-" <> takeFileName folder)
-    allTmps = [tmpFor f | item <- items, f <- planFolders item]
+    allTmps = [tmpFor f | item <- items, f <- planFolders item <> maybe [] pure (planCommand item)]
+
+-- | Each tool and its folder, or for a CLI, no tool and its folder.
+planTargets :: PlanItem -> [(Maybe Tool, FilePath)]
+planTargets item
+  | null (planTools item) = [(Nothing, f) | f <- planFolders item]
+  | otherwise = zip (map Just (planTools item)) (planFolders item)
+
+-- | Lets the file's owner run it.
+makeExecutable :: FilePath -> IO ()
+makeExecutable file = do
+  exists <- doesFileExist file
+  if exists
+    then getPermissions file >>= setPermissions file . setOwnerExecutable True
+    else pure ()
 
 -- | The plan as @pantry install@ prints it before asking.
 renderPlan :: [PlanItem] -> Text
@@ -517,10 +661,10 @@ renderPlan = Text.concat . map (Text.unlines . planBlock "install" Nothing)
 -- goes, and the agent's name when a referenced agent's @source.name@
 -- differs from the entry's.
 planBlock :: Text -> Maybe Text -> PlanItem -> [Text]
-planBlock verb was (PlanItem entry@(Entry ref c) folders tools) =
+planBlock verb was (PlanItem entry@(Entry ref c) folders tools command) =
   (verb <> " " <> qualified entry)
     : ("  from: " <> from <> maybe "" ((", was " <>) . Text.take 7) was)
-    : zipWith into [0 :: Int ..] (zip folders tools)
+    : intoLines
     <> agentNameLine
     <> caveats
   where
@@ -531,6 +675,9 @@ planBlock verb was (PlanItem entry@(Entry ref c) folders tools) =
     catalogLabel =
       "the catalog " <> refName ref <> maybe (" in " <> Text.pack (refDir ref)) ((" at " <>) . Text.take 7) (refCommit ref)
     sourceLabelFull = maybe "" (\s' -> sourceRepo s' <> " " <> sourcePath s') (componentSource c)
+    intoLines = case command of
+      Just cmd -> ["  into: " <> Text.pack folder <> " (command: " <> Text.pack cmd <> ")" | folder <- take 1 folders]
+      Nothing -> zipWith into [0 :: Int ..] (zip folders tools)
     into i (folder, tool) =
       (if i == 0 then "  into: " else "        ") <> Text.pack folder <> " (" <> toolText tool <> ")"
     caveats = case componentAvailability c of
@@ -547,7 +694,8 @@ data Installed = Installed
   { installedEntry :: Text
   , installedCatalog :: Text
   , installedCatalogCommit :: Maybe Text
-  , installedTool :: Tool
+  , installedTool :: Maybe Tool
+  -- ^ 'Nothing' for a CLI, which installs into no tool.
   , installedFolder :: FilePath
   , installedFiles :: Map FilePath Text
   -- ^ Each file's path inside the folder, and its SHA-256 hash in
@@ -561,38 +709,59 @@ data Installed = Installed
   , installedHooks :: Maybe HookGroups
   -- ^ The groups Pantry added to Codex's @hooks.json@, as it wrote them.
   -- 'Nothing' for everything but a Codex hook.
+  , installedCommand :: Maybe (FilePath, Text)
+  -- ^ A CLI's launcher, and its SHA-256 hash in lowercase hex. 'Nothing'
+  -- for other types.
   }
   deriving stock (Eq, Show)
 
--- | Everything in the install record. Empty when the file is missing.
+-- | Everything in the install record: @installed.yaml@, then
+-- @installed-cli.yaml@. A file that is missing, or can't be read, adds
+-- nothing.
 readInstalls :: Dirs -> IO [Installed]
-readInstalls dirs = do
-  let path = installRecordFile dirs
-  exists <- doesFileExist path
-  if not exists
-    then pure []
-    else do
-      bytes <- BL.fromStrict <$> BS.readFile path
-      -- Pantry writes this file. When it can't be read, treat it as empty.
-      pure . either (const []) id $
-        either (Left . map snd) Right (decodeDocument "install record" bytes)
-          >>= either (Left . map snd) Right . runDecode . recordDoc
+readInstalls dirs = (<>) <$> readRecord (installRecordFile dirs) toolDoc <*> readRecord (cliRecordFile dirs) cliDoc
   where
-    recordDoc root =
+    readRecord path doc = do
+      exists <- doesFileExist path
+      if not exists
+        then pure []
+        else do
+          bytes <- BL.fromStrict <$> BS.readFile path
+          -- Pantry writes these files. When one can't be read, treat it as
+          -- empty.
+          pure . either (const []) id $
+            either (Left . map snd) Right (decodeDocument "install record" bytes)
+              >>= either (Left . map snd) Right . runDecode . doc
+    toolDoc root =
       withFields "install record" ["format", "installs"] root $ \fs ->
         withFormat fs (fromMaybe [] <$> optional "installs" (list install) fs)
+    cliDoc root =
+      withFields "install record" ["format", "installs"] root $ \fs ->
+        withFormat fs (fromMaybe [] <$> optional "installs" (list cliInstall) fs)
     install key node =
       withFields key ["entry", "type", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files", "hooks"] node $ \fs ->
         Installed
           <$> required "entry" text fs
           <*> required "catalog" text fs
           <*> optional "catalog_commit" text fs
-          <*> required "tool" tool fs
+          <*> (Just <$> required "tool" tool fs)
           <*> required "folder" (\k n -> Text.unpack <$> text k n) fs
           <*> required "files" files fs
           <*> optional "source_commit" text fs
           <*> (fromMaybe Skill <$> optional "type" installType fs)
           <*> optional "hooks" groups fs
+          <*> pure Nothing
+    cliInstall key node =
+      withFields key ["entry", "catalog", "catalog_commit", "source_commit", "folder", "command", "command_sha256", "files"] node $ \fs ->
+        (\e cat cc folder fl sc cmd h -> Installed e cat cc Nothing folder fl sc Cli Nothing (Just (cmd, h)))
+          <$> required "entry" text fs
+          <*> required "catalog" text fs
+          <*> optional "catalog_commit" text fs
+          <*> required "folder" (\k n -> Text.unpack <$> text k n) fs
+          <*> required "files" files fs
+          <*> optional "source_commit" text fs
+          <*> required "command" (\k n -> Text.unpack <$> text k n) fs
+          <*> required "command_sha256" text fs
     installType key node = text key node `andThen` \t ->
       case [x | x <- [Skill, Agent, Hook], typeText x == t] of
         x : _ -> pure x
@@ -611,6 +780,12 @@ readInstalls dirs = do
 -- | @installed.yaml@, beside the state file.
 installRecordFile :: Dirs -> FilePath
 installRecordFile dirs = takeDirectory (dirsState dirs) </> "installed.yaml"
+
+-- | @installed-cli.yaml@, beside 'installRecordFile'. CLIs are recorded
+-- apart so that Pantry 0.6.0 and earlier, which treat an install record
+-- they can't read as empty, still read @installed.yaml@.
+cliRecordFile :: Dirs -> FilePath
+cliRecordFile dirs = takeDirectory (dirsState dirs) </> "installed-cli.yaml"
 
 -- | @sources/@, beside the catalog cache.
 sourcesCache :: Dirs -> FilePath
@@ -633,6 +808,10 @@ data FileChange
   | -- | A recorded group of a Codex hook isn't in Codex's @hooks.json@ as
     -- Pantry wrote it: the file, and the group's event.
     HooksChanged FilePath Text
+  | -- | A CLI's command isn't as Pantry wrote it: its full path.
+    CommandChanged FilePath
+  | -- | A CLI's command is gone: its full path.
+    CommandDeleted FilePath
   deriving stock (Eq, Show)
 
 data UninstallProblem
@@ -647,9 +826,9 @@ data UninstallProblem
     UninstallBadCodexHooks FilePath HookProblem
   deriving stock (Eq, Show)
 
--- | One entry removed, as @CATALOG/ENTRY@, and the tools it was removed
--- from.
-data Uninstalled = Uninstalled Text [Tool]
+-- | One entry removed, as @CATALOG/ENTRY@, the tools it was removed
+-- from, and for a CLI, the command removed.
+data Uninstalled = Uninstalled Text [Tool] (Maybe FilePath)
   deriving stock (Eq, Show)
 
 -- | Other groups in Codex's @hooks.json@ that moved to an earlier place
@@ -670,7 +849,7 @@ uninstall dirs req = do
             | Just e <- Text.stripPrefix "/" rest -> [i | i <- records, installedCatalog i == cat, installedEntry i == e]
             | otherwise -> [i | i <- records, installedEntry i == arg]
         catalogs = sort (nub (map installedCatalog matching))
-        selected = [i | i <- matching, maybe True (== installedTool i) (uninstallTool req)]
+        selected = [i | i <- matching, maybe True ((== installedTool i) . Just) (uninstallTool req)]
     if length catalogs > 1 && not ("/" `Text.isInfixOf` arg)
       then pure (Left [AmbiguousInstall arg [c <> "/" <> arg | c <- catalogs]])
       else
@@ -679,7 +858,9 @@ uninstall dirs req = do
           else do
             diffs <- forM selected $ \i -> do
               exists <- doesDirectoryExist (installedFolder i)
-              changes <- if exists then folderChanges i else pure []
+              -- A command that is already gone is no reason to stop.
+              command <- filter (not . isCommandDeleted) <$> commandChanges i
+              changes <- if exists then filter (not . isCommandDeleted) <$> folderChanges i else pure command
               unreadable <- case installedHooks i of
                 Just _ -> do
                   let f = codexHooksFile (installedFolder i)
@@ -697,6 +878,7 @@ uninstall dirs req = do
     else do
       let removed = concat (rights checked)
       forM_ removed (removePathForcibly . installedFolder)
+      forM_ removed $ \i -> forM_ (installedCommand i) (removePathForcibly . fst)
       moved <- forM removed $ \i -> case installedHooks i of
         Just groups -> do
           let f = codexHooksFile (installedFolder i)
@@ -716,11 +898,14 @@ uninstall dirs req = do
       let gone = map installedFolder removed
       writeInstalls dirs (filter ((`notElem` gone) . installedFolder) records)
       pure . Right . (,totalMoved (concat moved)) $
-        [ Uninstalled (installedCatalog i <> "/" <> installedEntry i) (sort' [installedTool x | x <- is])
+        [ Uninstalled (installedCatalog i <> "/" <> installedEntry i) (sort' [t | x <- is, Just t <- [installedTool x]]) (fst <$> installedCommand i)
         | is@(i : _) <- rights checked
         ]
   where
     sort' = sortOn fromEnum . nub
+    isCommandDeleted = \case
+      CommandDeleted {} -> True
+      _ -> False
     isHooksChange = \case
       HooksChanged {} -> True
       _ -> False
@@ -814,12 +999,12 @@ cachedSource dirs (Entry ref c) = case componentAvailability c of
 -- 'agentFile' and @LICENSE@, each when there is one. For a hook: as for a
 -- skill, without 'leftOutParts', and with @.claude-plugin/plugin.json@
 -- for Claude Code.
-expectedFiles :: Origin -> ComponentType -> Tool -> Text -> IO (Map FilePath Text)
+expectedFiles :: Origin -> ComponentType -> Maybe Tool -> Text -> IO (Map FilePath Text)
 expectedFiles origin ty tool name = do
   license <- findLicense origin
   case ty of
-    Agent -> do
-      agent <- case (,) <$> agentFile tool <*> agentSource origin tool of
+    Agent | Just t <- tool -> do
+      agent <- case (,) <$> agentFile t <*> agentSource origin t of
         Just (file, path) -> do
           exists <- doesFileExist path
           if exists then (\h -> [(file, h)]) . hexHash <$> BS.readFile path else pure []
@@ -833,7 +1018,7 @@ expectedFiles origin ty tool name = do
           hook = ty == Hook
       entries <- filter (\(rel, _) -> not (hook && leftOut rel)) <$> listTree True folder
       files <- Map.fromList <$> mapM (hashEntry folder) entries
-      let manifest = [(pluginJson, hexHash (pluginManifest name)) | hook, tool == ClaudeCode]
+      let manifest = [(pluginJson, hexHash (pluginManifest name)) | hook, tool == Just ClaudeCode]
       licensed <- case license of
         Just (path, False) -> (\h -> Map.insert "LICENSE" h files) . hexHash <$> BS.readFile path
         _ -> pure files
@@ -917,13 +1102,39 @@ folderChanges i = do
       missing <- either (const (map fst groups)) (missingGroups groups) <$> readCodexHooks f
       pure [HooksChanged f e | e <- missing]
     Nothing -> pure []
-  pure (sortOn changePath (changed <> added <> deleted) <> hooks)
+  -- A CLI's program must still be one you can run.
+  notRunnable <-
+    if installedType i == Cli
+      then do
+        let program = cliProgram (installedEntry i)
+            file = installedFolder i </> program
+        exists <- doesFileExist file
+        runnable <- if exists then isExecutable file else pure True
+        pure [FileChanged program | not runnable, FileChanged program `notElem` changed]
+      else pure []
+  command <- commandChanges i
+  pure (sortOn changePath (changed <> notRunnable <> added <> deleted) <> hooks <> command)
   where
     changePath = \case
       FileChanged p -> p
       FileAdded p -> p
       FileDeleted p -> p
       HooksChanged p _ -> p
+      CommandChanged p -> p
+      CommandDeleted p -> p
+
+-- | For a CLI, whether its command is as Pantry wrote it. Empty for other
+-- types.
+commandChanges :: Installed -> IO [FileChange]
+commandChanges i = case installedCommand i of
+  Nothing -> pure []
+  Just (cmd, recorded) -> do
+    exists <- doesFileExist cmd
+    if not exists
+      then pure [CommandDeleted cmd]
+      else do
+        actual <- hexHash <$> BS.readFile cmd
+        pure [CommandChanged cmd | actual /= recorded]
 
 -- | Each file under a folder, relative to it, with its SHA-256 hash. A
 -- symlink counts as a file, hashed from where it points, and is never
@@ -1034,29 +1245,39 @@ hexHash = Text.decodeUtf8 . BL.toStrict . Builder.toLazyByteString . Builder.byt
 
 writeInstalls :: Dirs -> [Installed] -> IO ()
 writeInstalls dirs installs = do
-  let path = installRecordFile dirs
-      tmp = path <> ".tmp"
-  createDirectoryIfMissing True (takeDirectory path)
-  Text.writeFile tmp (renderRecord installs)
-  renameFile tmp path
+  let (clis, others) = partition ((== Cli) . installedType) installs
+  write (installRecordFile dirs) (renderRecord others)
+  -- No installed-cli.yaml until a CLI is installed.
+  cliExists <- doesFileExist (cliRecordFile dirs)
+  if null clis && not cliExists
+    then pure ()
+    else write (cliRecordFile dirs) (renderRecord clis)
+  where
+    write path contents = do
+      let tmp = path <> ".tmp"
+      createDirectoryIfMissing True (takeDirectory path)
+      Text.writeFile tmp contents
+      renameFile tmp path
 
 renderRecord :: [Installed] -> Text
 renderRecord [] = "format: 1\ninstalls: []\n"
 renderRecord installs =
   Text.unlines ("format: 1" : "installs:" : concatMap one (sortOn key installs))
   where
-    key i = (installedCatalog i, installedEntry i, fromEnum (installedTool i))
+    key i = (installedCatalog i, installedEntry i, maybe (-1) fromEnum (installedTool i))
+    -- A CLI, in installed-cli.yaml, has no type or tool, and has its
+    -- command.
+    cli i = installedType i == Cli
     one i =
-      [ "  - entry: " <> str (installedEntry i)
-      , "    type: " <> typeText (installedType i)
-      , "    catalog: " <> str (installedCatalog i)
-      ]
+      ["  - entry: " <> str (installedEntry i)]
+        <> ["    type: " <> typeText (installedType i) | not (cli i)]
+        <> ["    catalog: " <> str (installedCatalog i)]
         <> ["    catalog_commit: " <> c | Just c <- [installedCatalogCommit i]]
         <> ["    source_commit: " <> c | Just c <- [installedSourceCommit i]]
-        <> [ "    tool: " <> toolText (installedTool i)
-           , "    folder: " <> str (Text.pack (installedFolder i))
-           , "    files:"
-           ]
+        <> ["    tool: " <> toolText t | Just t <- [installedTool i]]
+        <> ["    folder: " <> str (Text.pack (installedFolder i))]
+        <> concat [["    command: " <> str (Text.pack cmd), "    command_sha256: " <> h] | Just (cmd, h) <- [installedCommand i]]
+        <> ["    files:"]
         <> ["      " <> str (Text.pack p) <> ": " <> h | (p, h) <- Map.toList (installedFiles i)]
         <> ["    hooks: " <> str (encodeGroups g) | Just g <- [installedHooks i]]
     -- Always double-quoted, so any path reads back unchanged.

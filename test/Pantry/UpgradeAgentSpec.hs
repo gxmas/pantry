@@ -357,7 +357,7 @@ referencedSpec = describe "a referenced agent" $ do
       c2 <- Text.strip . Text.pack <$> git (upDir (asUp std)) ["rev-parse", "HEAD"]
       _ <- repinTo sc (asUp std) c2
       (_, [i]) <- upgradeAll sc []
-      installedTool i `shouldBe` Codex
+      installedTool i `shouldBe` (Just Codex)
       installedSourceCommit i `shouldBe` Just c2
       filesIn (agentFolder sc Codex "rb-toml") `shouldReturn` ["LICENSE", "agent.toml"]
 
@@ -377,16 +377,16 @@ upgradeSpec = describe "upgrading a stored agent" $ do
       env <- withTools sc
       _ <- installOk sc env (req ["official/code-reviewer"])
       codexBefore <- folderContents (reviewer sc Codex)
-      recordBefore <- filter ((== Codex) . installedTool) <$> readInstalls (scDirs sc)
+      recordBefore <- filter ((== Just Codex) . installedTool) <$> readInstalls (scDirs sc)
       _ <- bumpCat sc "official" [("components/code-reviewer/agent.md", newMd)]
       (notes, installed) <- upgradeAll sc []
       notes `shouldBe` []
-      map installedTool installed `shouldBe` [ClaudeCode]
+      map installedTool installed `shouldBe` [Just ClaudeCode]
       map installedType installed `shouldBe` [Agent]
       folderContents (reviewer sc ClaudeCode)
         `shouldReturn` Map.fromList [("LICENSE", mit), ("agent.md", newMd)]
       folderContents (reviewer sc Codex) `shouldReturn` codexBefore
-      filter ((== Codex) . installedTool) <$> readInstalls (scDirs sc) `shouldReturn` recordBefore
+      filter ((== Just Codex) . installedTool) <$> readInstalls (scDirs sc) `shouldReturn` recordBefore
       statusFor sc "official/code-reviewer" ClaudeCode `shouldReturn` (UpToDate, [])
 
   it "replaces Codex's agent file only when only agent.toml changed" $
@@ -397,7 +397,7 @@ upgradeSpec = describe "upgrading a stored agent" $ do
       claudeBefore <- folderContents (reviewer sc ClaudeCode)
       _ <- bumpCat sc "official" [("components/code-reviewer/agent.toml", newToml)]
       (_, installed) <- upgradeAll sc ["official/code-reviewer"]
-      map installedTool installed `shouldBe` [Codex]
+      map installedTool installed `shouldBe` [Just Codex]
       folderContents (reviewer sc Codex)
         `shouldReturn` Map.fromList [("LICENSE", mit), ("agent.toml", newToml)]
       folderContents (reviewer sc ClaudeCode) `shouldReturn` claudeBefore
@@ -417,7 +417,7 @@ upgradeSpec = describe "upgrading a stored agent" $ do
           , ("components/code-reviewer/extra.md", "Not installed.\n")
           ]
       (_, installed) <- upgradeAll sc []
-      map installedTool installed `shouldMatchList` [ClaudeCode, Codex]
+      map installedTool installed `shouldMatchList` [Just ClaudeCode, Just Codex]
       folderContents (reviewer sc ClaudeCode)
         `shouldReturn` Map.fromList [("LICENSE", "New license\n"), ("agent.md", newMd)]
       folderContents (reviewer sc Codex)
@@ -462,7 +462,7 @@ upgradeSpec = describe "upgrading a stored agent" $ do
         writeUtf8 (reviewer sc ClaudeCode </> "agent.md") "mine\n"
         _ <- bumpCat sc "official" [("components/code-reviewer/agent.md", newMd)]
         (notes, items) <- planUpgradeOk sc []
-        notes `shouldBe` [SkippedChanged "official/code-reviewer" ClaudeCode (reviewer sc ClaudeCode)]
+        notes `shouldBe` [SkippedChanged "official/code-reviewer" (Just ClaudeCode) (reviewer sc ClaudeCode)]
         length items `shouldBe` 0
 
     it "is an error when named" $
@@ -504,7 +504,7 @@ upgradeSpec = describe "upgrading a stored agent" $ do
             [("components/code-reviewer/agent.md", newMd)]
         (notes, installed) <- upgradeAll sc []
         notes `shouldBe` [ToolDropped "official/code-reviewer" Codex (reviewer sc Codex)]
-        map installedTool installed `shouldBe` [ClaudeCode]
+        map installedTool installed `shouldBe` [Just ClaudeCode]
         folderContents (reviewer sc Codex) `shouldReturn` codexBefore
         folderContents (reviewer sc ClaudeCode)
           `shouldReturn` Map.fromList [("LICENSE", mit), ("agent.md", newMd)]

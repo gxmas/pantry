@@ -165,7 +165,7 @@ userPre = matchGroup "Write" "user-one"
 recordOf :: Sc -> Text -> Tool -> IO Installed
 recordOf sc n tool = do
   rs <- readInstalls (scDirs sc)
-  case [r | r <- rs, installedEntry r == n, installedTool r == tool] of
+  case [r | r <- rs, installedEntry r == n, installedTool r == Just tool] of
     [r] -> pure r
     xs -> fail ("expected one record, got " <> show xs)
 

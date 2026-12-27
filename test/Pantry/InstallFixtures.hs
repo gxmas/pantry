@@ -77,7 +77,7 @@ home sc = scRoot sc </> "home"
 
 -- | Nothing is set, and no tool folder exists yet.
 bareEnv :: Sc -> Env
-bareEnv sc = Env (home sc) Nothing Nothing Nothing
+bareEnv sc = Env (home sc) Nothing Nothing Nothing Nothing Nothing
 
 claudeSkills, codexSkills :: Sc -> FilePath
 claudeSkills sc = home sc </> ".claude" </> "skills"

@@ -26,10 +26,13 @@ import System.Directory
   , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , getPermissions
   , getTemporaryDirectory
   , listDirectory
   , removeFile
   , removePathForcibly
+  , setOwnerExecutable
+  , setPermissions
   )
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
@@ -255,11 +258,15 @@ makeCatalogDir :: FilePath -> FilePath -> Maybe Text -> IO FilePath
 makeCatalogDir scratch dirName name = do
   let dir = scratch </> dirName
   createDirectoryIfMissing True (dir </> "components" </> "zeta")
-  createDirectoryIfMissing True (dir </> "components" </> "alpha")
+  createDirectoryIfMissing True (dir </> "components" </> "alpha" </> "bin")
   writeUtf8 (dir </> "catalog.yaml") (richYaml name)
   writeUtf8 (dir </> "components" </> "zeta" </> "LICENSE") "MIT License\n"
   writeUtf8 (dir </> "components" </> "zeta" </> "SKILL.md") "---\nname: zeta\ndescription: d\n---\nBody\n"
   writeUtf8 (dir </> "components" </> "alpha" </> "LICENSE") "MIT License\n"
+  -- A stored cli needs an executable bin/NAME.
+  let program = dir </> "components" </> "alpha" </> "bin" </> "alpha"
+  writeUtf8 program "#!/bin/sh\n"
+  getPermissions program >>= setPermissions program . setOwnerExecutable True
   pure dir
 
 readUtf8 :: FilePath -> IO Text

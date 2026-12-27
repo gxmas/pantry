@@ -18,7 +18,7 @@ import Pantry.Diagnostic (Diagnostic (..), Pos)
 import Pantry.Agent (agentFile, agentProblemText, readAgent, toolLabel)
 import Pantry.Hook (hookProblemText, leftOutParts, readHooks)
 import Pantry.Skill (skillName)
-import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
+import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, executable, getPermissions, listDirectory, pathIsSymbolicLink)
 import System.FilePath (isAbsolute, splitDirectories, (</>))
 
 -- | Read @catalog.yaml@ in the given directory and return every problem
@@ -105,6 +105,7 @@ checkFiles dir outline = do
                       Just "skill" -> checkSkill e path target
                       Just "agent" -> checkAgent e path target
                       Just "hook" -> checkHook e path target
+                      Just "cli" -> checkCli e path target
                       _ -> pure []
                     pure $
                       [ at path (shown path <> " contains " <> quoted (Text.pack link) <> ", a symlink; install doesn't copy symlinks")
@@ -171,6 +172,18 @@ checkFiles dir outline = do
               , Left why <- [readHooks tool bytes]
               ]
       pure (partProblems <> fileProblems)
+    -- A CLI's folder holds bin/NAME, a file its owner can run.
+    checkCli e path target = case entryName e of
+      Nothing -> pure []
+      Just name -> do
+        let program = "bin/" <> Text.unpack (locValue name)
+            file = target </> program
+        exists <- doesFileExist file
+        if not exists
+          then pure [at path (shown path <> " has no " <> Text.pack program <> ", which a cli needs")]
+          else do
+            runnable <- executable <$> getPermissions file
+            pure [at path (Text.pack program <> " in " <> shown path <> " isn't executable; run chmod +x on it and commit it") | not runnable]
     present target part = case reverse part of
       '/' : folder -> doesDirectoryExist (target </> reverse folder)
       _ -> doesFileExist (target </> part)

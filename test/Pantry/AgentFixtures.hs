@@ -298,7 +298,7 @@ statusFor sc name tool = do
        | s <- ss
        , let i = statusInstall s
        , installedCatalog i <> "/" <> installedEntry i == name
-       , installedTool i == tool
+       , installedTool i == Just tool
        ] of
     [x] -> pure x
     xs -> fail ("expected one status for " <> show name <> ", got " <> show xs)

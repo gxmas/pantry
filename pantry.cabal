@@ -104,6 +104,7 @@ test-suite spec
     Pantry.HookSpec
     Pantry.InstallFixtures
     Pantry.InstallAgentSpec
+    Pantry.InstallCliSpec
     Pantry.InstallHookSpec
     Pantry.InstallScriptSpec
     Pantry.InstallSpec
@@ -119,6 +120,7 @@ test-suite spec
     Pantry.UpgradeHookSpec
     Pantry.UpgradeSpec
     Pantry.ValidateAgentSpec
+    Pantry.ValidateCliSpec
     Pantry.ValidateHookSpec
     Pantry.ValidateSkillSpec
     Pantry.ValidateSpec

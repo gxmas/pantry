@@ -6,9 +6,11 @@ module Pantry.Cli
   , parseInvocation
   , versionString
   , printable
+  , pathNotes
   ) where
 
 import Control.Monad (forM_, unless)
+import Data.List (nub)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -30,9 +32,9 @@ import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
 import Paths_pantry (version)
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit (exitFailure)
-import System.FilePath ((</>))
+import System.FilePath (dropTrailingPathSeparator, splitSearchPath, takeDirectory, takeFileName, (</>))
 import System.IO (hFlush, hIsEOF, hIsTerminalDevice, stderr, stdin, stdout)
 
 data Command
@@ -149,8 +151,10 @@ run out = \case
           Left problems -> mapM_ ((errText out) . renderInstallProblem) problems >> exitFailure
           Right (installed, moved) -> do
             mapM_
-              (\item -> (putLine out) ("installed " <> qualifiedName (planEntry item) <> " for " <> tools (planTools item)))
+              (\item -> (putLine out) ("installed " <> qualifiedName (planEntry item) <> installedWhere item))
               [item | item <- plan, any ((== head' (planFolders item)) . installedFolder) installed]
+            pathNotes <- notOnPath [cmd | item <- plan, Just cmd <- [planCommand item]]
+            mapM_ (errLine out) pathNotes
             mapM_ ((errLine out) . renderMoved) moved
             mapM_ ((errLine out) . approveNote . qualifiedName . planEntry) (codexHooks plan)
   Status -> do
@@ -174,7 +178,7 @@ run out = \case
               Left problems -> mapM_ ((errText out) . renderInstallProblem) problems >> exitFailure
               Right (_, moved) -> do
                 mapM_
-                  (\item -> (putLine out) ("upgraded " <> qualifiedName (planEntry (upgradePlan item)) <> " for " <> tools (planTools (upgradePlan item))))
+                  (\item -> (putLine out) ("upgraded " <> qualifiedName (planEntry (upgradePlan item)) <> forTools (planTools (upgradePlan item))))
                   items
                 mapM_ ((errLine out) . renderMoved) moved
                 mapM_ ((errLine out) . approveNote . qualifiedName . planEntry) (codexHooks (map upgradePlan items))
@@ -183,14 +187,14 @@ run out = \case
         AlreadyUpToDate n -> (putLine out) (n <> " is up to date")
         ToolDropped n t f -> (errLine out) ("note: " <> n <> " no longer works with " <> toolText t <> "; left " <> Text.pack f <> " as it is")
         SkippedChanged n t f ->
-          (errLine out) ("note: skipped " <> n <> " for " <> toolText t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
+          (errLine out) ("note: skipped " <> n <> maybe "" ((" for " <>) . toolText) t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
         SkippedUnavailable n why -> (errLine out) ("note: skipped " <> n <> ": " <> unavailableText why)
   Uninstall names tool force -> do
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
       Left problems -> mapM_ ((errText out) . renderUninstallProblem) problems >> exitFailure
       Right (removed, moved) -> do
-        mapM_ (\(Uninstalled n ts) -> (putLine out) ("uninstalled " <> n <> " from " <> tools ts)) removed
+        mapM_ (\(Uninstalled n ts cmd) -> (putLine out) ("uninstalled " <> n <> maybe (" from " <> tools ts) ((" and the command " <>) . Text.pack) cmd)) removed
         mapM_ ((errLine out) . renderMoved) moved
   Site dir outDir opts ->
     buildSite opts dir outDir >>= \case
@@ -229,6 +233,10 @@ run out = \case
       x : _ -> x
       [] -> ""
     tools = Text.intercalate ", " . map toolText
+    forTools ts = if null ts then "" else " for " <> tools ts
+    installedWhere item = case planCommand item of
+      Just cmd -> " as the command " <> Text.pack cmd
+      Nothing -> forTools (planTools item)
     qualifiedName e = refName (entryCatalog e) <> "/" <> locValue (componentName (entryComponent e))
     -- Read every catalog, and print why any were skipped.
     load dirs =
@@ -306,7 +314,10 @@ renderInstallProblem = \case
     | "/" `Text.isInfixOf` arg -> Text.concat (map (asError . renderSkipped) skipped)
     | otherwise -> line ("no entry named \"" <> arg <> "\"; see pantry list") <> Text.concat (map renderSkipped skipped)
   IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
-  NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills, agents, and hooks for now")
+  NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills, agents, hooks, and CLIs for now")
+  CliWithTool n -> line (n <> " is a cli, which doesn't install into a tool; leave out --tool")
+  NoCliProgram n -> line (n <> " has no bin/" <> snd (Text.breakOnEnd "/" n))
+  CliNotExecutable n -> line (n <> ": bin/" <> snd (Text.breakOnEnd "/" n) <> " isn't executable")
   DoesntWorkWith n t -> line (n <> " doesn't work with " <> toolText t)
   CantInstallInto t -> line ("Pantry can't install into " <> toolText t <> " yet")
   NoTool n -> line (n <> ": no tool to install into; Pantry found neither Claude Code nor Codex")
@@ -318,7 +329,7 @@ renderInstallProblem = \case
   NoHooksFile n -> line (n <> " has no hooks/hooks.json")
   BadHooksFile n t why -> line (n <> ": hooks/hooks.json isn't a hook " <> toolLabel t <> " runs: " <> hookProblemText why)
   BadCodexHooks f why -> line (badCodexHooks f why)
-  MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which " <> (if length missing == 1 then "isn't" else "aren't") <> " installed for " <> toolText t)
+  MissingRequires n t missing -> line (n <> " requires " <> Text.intercalate ", " missing <> ", which " <> (if length missing == 1 then "isn't" else "aren't") <> " installed" <> maybe "" ((" for " <>) . toolText) t)
   NoLicense n up -> line (n <> ": no license file in " <> up <> " or the folders above it")
   FolderNotOurs f -> line (Text.pack f <> " exists and Pantry didn't install it; use --force to replace it")
   FolderChanged f -> line (Text.pack f <> " changed since Pantry installed it; use --force to replace it")
@@ -374,6 +385,21 @@ renderUninstallProblem = \case
       FileAdded p -> "  added: " <> Text.pack p <> "\n"
       FileDeleted p -> "  deleted: " <> Text.pack p <> "\n"
       HooksChanged p event -> "  changed: " <> Text.pack p <> " (" <> event <> ")\n"
+      CommandChanged p -> "  changed: " <> Text.pack p <> "\n"
+      CommandDeleted p -> "  deleted: " <> Text.pack p <> "\n"
+
+-- | A note for each folder of these commands that isn't on @PATH@.
+notOnPath :: [FilePath] -> IO [Text]
+notOnPath cmds = (`pathNotes` cmds) . maybe [] splitSearchPath <$> lookupEnv "PATH"
+
+-- | Given the folders on @PATH@ and the commands installed, a note for
+-- each folder of the commands that isn't on @PATH@, naming its commands.
+pathNotes :: [FilePath] -> [FilePath] -> [Text]
+pathNotes path cmds =
+  [ "note: " <> Text.pack dir <> " isn't on your PATH; add it to run " <> Text.intercalate ", " [Text.pack (takeFileName c) | c <- cmds, takeDirectory c == dir] <> " by name"
+  | dir <- nub (map takeDirectory cmds)
+  , dropTrailingPathSeparator dir `notElem` map dropTrailingPathSeparator path
+  ]
 
 -- | Renders why Pantry won't change Codex's @hooks.json@.
 badCodexHooks :: FilePath -> HookProblem -> Text
