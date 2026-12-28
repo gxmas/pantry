@@ -6,6 +6,10 @@ page documents format version 1. [Design](design.md) explains why the
 format works this way, and [Write a catalog](write-a-catalog.md) walks
 through writing one.
 
+A catalog can hold other files too, such as tests or a README. Install
+copies only each entry's `path`, so files outside every `path` never
+reach users.
+
 ## Top level
 
 ```yaml
@@ -107,6 +111,25 @@ optional are required for every entry, whatever its `type`.
   - `name`: optional. Upstream name, when it differs from `name`.
   - `note`: optional. Why the copy differs from upstream, and rework
     still to do.
+
+## Tests for a component
+
+Keep tests for a component outside its `path`, in `evals/<name>/` at the
+catalog root. Install never copies them, and `pantry validate` ignores
+them.
+
+For a skill tested with `claude plugin eval`, make `evals/<name>/` a
+plugin wrapper:
+
+- `.claude-plugin/plugin.json` with a name such as `<name>-eval`.
+- `skills/<name>`, a symlink to `../../../<path>`. The symlink rule for
+  `path` doesn't apply here, because the wrapper is outside it.
+  `claude plugin eval` follows the link, so a run tests the component as
+  it is in the clone, uncommitted edits included.
+- `evals/<case>/` folders with a `prompt.md` and `graders/`.
+
+Add `evals/**/results/` to the catalog's `.gitignore`. When the tests
+pass, set the entry's `status` to `ready`.
 
 ## Example: an entry with parts that aren't installed on their own
 
