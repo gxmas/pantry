@@ -10,7 +10,7 @@ import Control.Exception (bracket)
 import Control.Monad (forM_, unless, zipWithM_)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Pantry.Diagnostic (Diagnostic (..), Pos (..), renderDiagnostic)
+import Pantry.Diagnostic (Diagnostic (..), Pos (..), Severity (..), renderDiagnostic)
 import Pantry.Validate (validateDir)
 import System.Directory
   ( createDirectory
@@ -401,3 +401,6 @@ spec = do
     it "omits the location when there is no position" $
       renderDiagnostic (Diagnostic "dir/catalog.yaml" Nothing "file not found")
         `shouldBe` "dir/catalog.yaml: error: file not found"
+    it "says warning for a warning" $
+      renderDiagnostic (MkDiagnostic "dir/catalog.yaml" (Just (Pos 3 7)) "summary is long" Warning)
+        `shouldBe` "dir/catalog.yaml:3:7: warning: summary is long"
