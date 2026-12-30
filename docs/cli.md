@@ -355,6 +355,8 @@ staples                                                   for claude-code, codex
 - Each catalog's columns are padded on their own. The heading tools of
   every catalog end at the same column: the end of the longest row, or
   the screen width when that's smaller.
+- The last column is the entry's `summary` when it has one, otherwise
+  its `description`.
 - When standard output is a terminal, each description is cut so its
   row fits the screen width, and ends with `…`. The width is `COLUMNS`
   when it's set, otherwise the width the terminal reports, otherwise 80.
@@ -463,6 +465,7 @@ The fields appear in this order:
 | Field | Value |
 |---|---|
 | `description` | `description`. |
+| `summary` | `summary`. |
 | `type` | `type`. |
 | `category` | `category`. |
 | `tags` | `tags`, joined by `, `. |

@@ -222,7 +222,7 @@ renderListSpans format screen entries = case format of
 -- entry: a marker (see 'markers'), the name without the catalog, the type
 -- when it differs from the most common type of the catalog, the tools
 -- when the entries of the catalog don't all share them, and the
--- description. Shared tools go on the heading, right-aligned to the
+-- summary, or the description when the entry has no summary. Shared tools go on the heading, right-aligned to the
 -- widest row or the screen width, whichever is less. Each block is
 -- aligned on its own.
 --
@@ -276,8 +276,10 @@ renderGroupedSpans screen entries =
             ]
             + 2
         describe c
-          | screenIsTerminal screen = cutToWidth (screenWidth screen - prefix) (componentDescription c)
-          | otherwise = componentDescription c
+          | screenIsTerminal screen = cutToWidth (screenWidth screen - prefix) (label c)
+          | otherwise = label c
+        -- The summary when the entry has one, otherwise the description.
+        label c = maybe (componentDescription c) locValue (componentSummary c)
         cells (Entry _ c) =
           [markerSpan (componentStatus c), plainSpan " ", plainSpan (nameOf c)]
             : map (pure . plainSpan) (middle c)
@@ -452,6 +454,7 @@ renderEntry (Entry ref c) =
       filter
         (not . null . snd)
         [ ("description", [componentDescription c])
+        , ("summary", one (locValue <$> componentSummary c))
         , ("type", [typeText (componentType c)])
         , ("category", [locValue (componentCategory c)])
         , ("tags", commas (componentTags c))

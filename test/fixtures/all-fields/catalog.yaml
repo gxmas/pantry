@@ -14,6 +14,7 @@ components:
     works_with: [claude-code, codex, cursor]
     invocation: auto
     description: Does alpha things, with ünïcödé.
+    summary: Alpha, in short.
     use_when: ["do alpha", "run alpha"]
     requires: [beta, gamma]
     includes:

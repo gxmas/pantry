@@ -260,6 +260,7 @@ spec = do
   statusesSpec
   groupedSpec
   longSpec
+  summarySpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -1084,3 +1085,44 @@ longSpec = describe "renderLongSpans" $ do
     it "gives no lines for blank text" $ do
       wrapToWidth 10 "" `shouldBe` []
       wrapToWidth 10 "   " `shouldBe` []
+
+-- | A referenced entry with a summary.
+summarized :: Text -> Text -> Entry
+summarized name summary = entryIn "c" (refEntry name "skill" "explanation" "ready" "codex" <> "    summary: " <> summary <> "\n")
+
+summarySpec :: Spec
+summarySpec = describe "the summary field" $ do
+  it "parses an entry without a summary as Nothing" $
+    componentSummary (entryComponent skillEntry) `shouldBe` Nothing
+
+  it "shows the summary in the grouped format when it is set" $
+    groupedText offScreen [summarized "a" "Short a.", described "c" "b" "skill" "ready" "codex" "Long b."]
+      `shouldSatisfy` Text.isInfixOf "\n  a  Short a.\n  b  Long b.\n"
+
+  it "cuts the summary, not the description, to the terminal width" $
+    groupedText (Screen True 20) [summarized "a" "A summary that runs long."]
+      `shouldSatisfy` Text.isInfixOf "  a  A summary that\8230\n"
+
+  it "shows the description with --long" $ do
+    let out = spansText (renderListSpans Long offScreen [summarized "a" "Short a."])
+    out `shouldSatisfy` Text.isInfixOf "About a."
+    out `shouldNotSatisfy` Text.isInfixOf "Short a."
+
+  it "shows the description with --plain" $ do
+    let out = spansText (renderListSpans Plain offScreen [summarized "a" "Short a."])
+    out `shouldSatisfy` Text.isInfixOf "About a."
+    out `shouldNotSatisfy` Text.isInfixOf "Short a."
+
+  it "shows summary right after description in pantry show" $ do
+    let ls = Text.lines (renderEntry (summarized "a" "Short a."))
+    take 3 ls `shouldBe` ["c/a", fld "description" "About a.", fld "summary" "Short a."]
+
+  it "leaves summary out of pantry show when it isn't set" $
+    renderEntry skillEntry `shouldNotSatisfy` Text.isInfixOf "  summary:"
+
+  it "pantry show prints the summary from the all-fields fixture" $ do
+    bytes <- BL.readFile ("test" </> "fixtures" </> "all-fields" </> "catalog.yaml")
+    catalog <- either (\ps -> fail ("all-fields does not parse: " <> show ps)) pure (parseCatalog bytes)
+    case [c | c <- catalogComponents catalog, locValue (componentName c) == "alpha"] of
+      [c] -> renderEntry (Entry (CatalogRef "full" Nothing "/cat") c) `shouldSatisfy` Text.isInfixOf (fld "summary" "Alpha, in short." <> "\n")
+      _ -> expectationFailure "all-fields has no entry named alpha"
