@@ -309,7 +309,7 @@ These options choose the format. Give at most one:
 |---|---|
 | none | Entries grouped by catalog, as Output below describes. |
 | `-l`, `--long` | One card per entry, as [`--long` output](#--long-output) describes. |
-| `--names` | Entry names only. For now, prints the `--plain` table. |
+| `--names` | Entry names only, as [`--names` output](#--names-output) describes. |
 | `--plain` | One table row per entry, as [`--plain` output](#--plain-output) describes. |
 
 The default format is for people and may change. Scripts that parse the
@@ -413,6 +413,49 @@ staples/write-skill  skill  ready   claude-code,codex  Writes, revises, and revi
 - `TOOLS` is the `works_with` list joined by `,` with no space, or `-`
   when it's empty.
 - `DESCRIPTION` isn't padded or cut.
+
+### `--names` output
+
+When standard output isn't a terminal, one `CATALOG/ENTRY` per line,
+sorted by catalog name and then by entry name, with nothing else: no
+headings, markers, legend, or escape codes, whatever `--color` says. Use
+it in scripts and shell completion.
+
+```
+mine/sharpen
+mine/shipit
+staples/brief-skill
+staples/plain
+staples/tldr
+staples/write-skill
+```
+
+When standard output is a terminal:
+
+```
+mine
+  sharpen  shipit!
+
+staples
+  brief-skill  plain  tldr  write-skill~
+
+! needs work   ~ planned
+Run `pantry list -l` for descriptions.
+```
+
+- Each catalog has a heading with its name, and catalogs are separated
+  by blank lines.
+- Names appear without the catalog, indented two spaces and laid out in
+  columns like `ls`: down the first column, then the next, using as
+  many columns as fit the screen width. The width is found as for the
+  default format. When even one column doesn't fit, each name gets its
+  own line.
+- A `needs-work` entry ends with `!` and a planned entry with `~`.
+- After a blank line, the legend lists only the markers that appear,
+  with no legend when there are none. The last line is always the hint
+  to run `pantry list -l` for descriptions.
+
+When no entry matches, Pantry prints nothing on standard output.
 
 ### Exit codes
 
