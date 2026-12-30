@@ -63,6 +63,14 @@ version can change the catalog format or a command.
   `deprecated` `v`, and `retired` `-`, in color. The summary line and
   the legend count and list each one that appears, and `--names` uses
   the same markers as suffixes.
+- Catalog entries can set an optional `version` string. `pantry status`
+  has a new VERSION column, with `-` for entries without one and for
+  installs recorded before this release. An update names the new
+  version, such as `update available (0.2.0)`, before `changed` and any
+  notice. `pantry list --long` shows the version after the type, and
+  `pantry show` prints a `version:` line. Pantry never compares
+  versions: updates are still decided from files and commits. Pantry
+  0.7.0 and earlier reject catalogs that use `version`.
 
 ### Changed
 
@@ -94,6 +102,13 @@ version can change the catalog format or a command.
   broken entries that have caveats.
 - `pantry list` leaves out hidden and `retired` entries in every
   format, `--plain` included, unless `--all` is given.
+- Pantry records an entry's `version` in `installed.yaml` and
+  `installed-cli.yaml` when the entry has one. Pantry 0.7.0 and earlier
+  can't read a record that contains it: they treat the file as empty,
+  and their next `pantry install` rewrites it without your other
+  installs. After this release installs or upgrades a versioned entry,
+  don't go back to an older Pantry. Records with no versioned installs
+  stay readable by older versions.
 
 ## 0.7.0 - 2026-12-27
 
