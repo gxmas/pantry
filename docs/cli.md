@@ -990,8 +990,9 @@ other entries, and exits with 1.
 pantry site [DIR] [--out OUT] [--repo-url URL] [--ref REF]
 ```
 
-Builds one HTML page that lists every entry of the catalog in `DIR`, for
-a catalog's maintainers to publish.
+Builds one HTML page that lists the entries of the catalog in `DIR`, for
+a catalog's maintainers to publish. The page leaves out hidden and
+`retired` entries.
 
 | Argument or option | Default | Meaning |
 |---|---|---|
@@ -1013,13 +1014,15 @@ in `OUT` alone. It doesn't use the network.
 
 The page shows, in this order:
 
-1. The catalog's name and its number of entries. The name is the
-   catalog's `name`, or the name of `DIR` when the catalog sets none.
+1. The catalog's name and its number of entries, not counting hidden
+   and `retired` ones. The name is the catalog's `name`, or the name of
+   `DIR` when the catalog sets none.
 2. With `--repo-url`, the command to follow the catalog:
    `pantry catalog add URL`.
-3. Filters by type, tool, category, and status, and a text search. They
+3. Filters by type, tool, category, and status, and a text search. Each
+   filter offers only the values of the entries on the page. The filters
    need JavaScript. Without it, Pantry hides them, and the page lists
-   every entry.
+   every entry it shows.
 4. One section per category that has entries, in the order of
    `categories`, with the category's meaning. Inside it, the entries,
    sorted by name.
@@ -1028,10 +1031,12 @@ Each entry shows:
 
 - its name, which is also the anchor `#ENTRY`, so `index.html#tldr`
   links to it
-- its type, status (`ready`, `needs-work`, or `planned`), tools, and
-  invocation
+- its type, status (`experimental`, `ready`, `needs-work`, `broken`,
+  `deprecated`, or `planned`), tools, and invocation. The status stamp
+  uses the colors of `pantry list`.
 - its `description`, `use_when`, `tags`, and `caveats`
-- `requires`, each a link to that entry's anchor
+- `requires`, each a link to that entry's anchor. A hidden or `retired`
+  entry has no anchor, so its name appears without a link.
 - `includes`, as `TYPE NAME`
 - where it comes from:
   - stored, with `--repo-url`: a link to `URL/tree/REF/PATH`

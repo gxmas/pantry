@@ -430,6 +430,8 @@ people can read before they follow the catalog.
   browser's find works across all of them.
 - **Readable without JavaScript.** The filters make a long catalog
   easier to scan, but every entry is on the page without them.
+- **Listed entries only.** Hidden and `retired` entries are left out,
+  as `pantry list` leaves them out. The page has no switch to show them.
 - **Byte-for-byte output.** No dates and no random IDs, so a rebuild of
   the same catalog changes nothing, and a site deploy only happens when
   the catalog changed.
