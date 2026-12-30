@@ -38,7 +38,9 @@ Pantry colors a few words that carry a meaning:
 | `warning:` at the start of a line | yellow |
 | `note:` at the start of a line | cyan |
 | Table headers of `pantry list` and `pantry status`, such as `NAME` and `STATE` | bold |
-| `STATUS` in `pantry list` | `ready` green, `needs-work` yellow, `planned` dim |
+| `STATUS` in `pantry list --plain` | `ready` green, `needs-work` yellow, `planned` dim |
+| Catalog headings of `pantry list` | bold |
+| Markers of `pantry list` and its legend | `!` yellow, `~` dim |
 | `STATE` in `pantry status` | `up to date` green. `update available`, `unknown`, and `changed` yellow. Every other state red. |
 | The diff of `pantry drift ENTRY` | file headers, a `--- ` line and the `+++ ` line after it, bold. Other added lines green, other removed lines red, `@@` lines cyan. |
 
@@ -280,7 +282,7 @@ are the first 7 characters of a commit.
 ## `pantry list`
 
 ```
-pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready] [--plain]
+pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready] [-l | --long | --names | --plain]
 ```
 
 Lists the entries in your catalogs, planned entries included. Pantry
@@ -301,16 +303,71 @@ you don't follow, Pantry prints
 `error: no catalog named "NAME"; see pantry catalog list` and exits with
 1.
 
-`--plain` prints the table that [Output](#output) describes, which is
-also what Pantry prints without it. Scripts that parse the output should
-pass `--plain`, so the output stays the same when the default changes.
+These options choose the format. Give at most one:
+
+| Option | Format |
+|---|---|
+| none | Entries grouped by catalog, as Output below describes. |
+| `-l`, `--long` | One card per entry. For now, prints the `--plain` table. |
+| `--names` | Entry names only. For now, prints the `--plain` table. |
+| `--plain` | One table row per entry, as [`--plain` output](#--plain-output) describes. |
+
+The default format is for people and may change. Scripts that parse the
+output should pass `--plain` or `--names`.
 
 ### Output
+
+On standard output: a summary line, then a block for each catalog, then
+a legend. Catalogs are sorted by name, and entries by name within a
+catalog. When no entry matches, Pantry prints nothing on standard
+output.
+
+```
+6 entries, 1 needs work, 1 planned
+
+mine
+  sharpen       claude-code         Rewrites your prompt to ask for a deeper ve…
+! shipit   cli  claude-code, codex  Tags a release, writes the notes from the c…
+
+staples                                                   for claude-code, codex
+  brief-skill  Turns a skill idea, or a change to an existing skill, into a rea…
+  plain        Rewords your last answer, or a file, link, or pasted text, so it…
+  tldr         Shortens your last answer, or a file, link, or pasted text, keep…
+~ write-skill  Writes, revises, and reviews skills for Claude Code and Codex.
+
+! needs work   ~ planned
+```
+
+- The summary line gives the number of entries, then the number that
+  need work and the number planned, each only when it's above zero.
+- Each catalog starts with a blank line and a heading with the catalog
+  name. Rows show the entry name without the catalog.
+- When every entry of a catalog has the same `works_with` tools, the
+  heading ends with `for` and the tools joined by `, `, and rows don't
+  show them. Otherwise each row shows its own tools, or `-` when it has
+  none. When no entry of the catalog has tools, the heading shows none.
+- A row shows its `type` only when it differs from the most common type
+  in its catalog. On a tie, the most common type is the first in the
+  order `skill`, `agent`, `hook`, `script`, `library`, `cli`.
+- Each row starts with a marker: `!` for `needs-work`, `~` for planned,
+  and a space for `ready`. The legend at the end lists only the markers
+  that appear. With no markers, there is no legend.
+- Each catalog's columns are padded on their own. The heading tools of
+  every catalog end at the same column: the end of the longest row, or
+  the screen width when that's smaller.
+- When standard output is a terminal, each description is cut so its
+  row fits the screen width, and ends with `…`. The width is `COLUMNS`
+  when it's set, otherwise the width the terminal reports, otherwise 80.
+  A row can still be wider when the columns before the description don't
+  fit. When standard output isn't a terminal, nothing is cut.
+
+### `--plain` output
 
 A header line, then one line per entry on standard output, sorted by
 catalog name and then by entry name. Each column is padded to its
 longest value. When no entry matches, Pantry prints nothing on standard
-output.
+output. This was the default output before 0.8.0, and it stays the same
+byte for byte.
 
 ```
 NAME                 TYPE   STATUS  TOOLS              DESCRIPTION
