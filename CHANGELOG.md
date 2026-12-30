@@ -14,8 +14,7 @@ version can change the catalog format or a command.
   invalid: with warnings alone, `pantry validate` prints them, then
   `DIR/catalog.yaml: valid`, and exits with 0. Other commands that check
   a catalog, such as `pantry catalog add`, `pantry store`, and
-  `pantry site`, stop only on errors and don't print warnings. No check
-  gives a warning yet, so output is unchanged.
+  `pantry site`, stop only on errors and don't print warnings.
 - Catalog entries can have the statuses `experimental`, `broken`,
   `deprecated`, and `retired`, and the optional fields `replaced_by` and
   `hidden`. `pantry show` prints `replaced by` and `hidden`, and
@@ -26,7 +25,9 @@ version can change the catalog format or a command.
   `replaced_by` or `caveats` on a `deprecated` or `retired` one. It
   rejects `replaced_by` on any other entry, a `replaced_by` that names
   the entry itself or an entry not in the catalog, and a `requires`
-  that names a `retired` entry from an entry that isn't retired.
+  that names a `retired` entry from an entry that isn't retired. It
+  warns about a `requires` that names a `broken` entry from an entry
+  that isn't broken.
 
 ## 0.7.0 - 2026-12-27
 

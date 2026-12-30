@@ -337,13 +337,32 @@ spec = do
         [Want 16 16 ["requires \"beta\", which is retired"]]
     it "accepts a retired entry that requires a retired entry" $
       checkEntries [Ent "alpha" (Just "retired") [requires "beta", caveats], Ent "beta" (Just "retired") [caveats]] []
-    it "accepts an entry that requires a deprecated or broken entry" $
+    it "accepts an entry that requires a deprecated entry" $
+      checkEntries
+        [ Ent "alpha" (Just "ready") [requires "beta"]
+        , Ent "beta" (Just "deprecated") [caveats]
+        ]
+        []
+    it "warns about an entry that requires a broken entry" $
       checkEntries
         [ Ent "alpha" (Just "ready") ["    requires: [beta, gamma]"]
         , Ent "beta" (Just "deprecated") [caveats]
         , Ent "gamma" (Just "broken") [caveats]
         ]
-        []
+        [Want 18 22 ["requires \"gamma\", which is broken"]]
+    it "reports requiring a broken entry as a warning, not an error" $
+      withScratchDir $ \scratch -> do
+        writeFile
+          (scratch </> "catalog.yaml")
+          (entriesCatalog [Ent "alpha" (Just "ready") [requires "beta"], Ent "beta" (Just "broken") [caveats]])
+        diagnostics <- validateDir scratch
+        map diagnosticSeverity diagnostics `shouldBe` [Warning]
+    it "warns about a planned entry that requires a broken entry" $
+      checkEntries
+        [Ent "alpha" Nothing [requires "beta"], Ent "beta" (Just "broken") [caveats]]
+        [Want 16 16 ["requires \"beta\", which is broken"]]
+    it "accepts a broken entry that requires a broken entry" $
+      checkEntries [Ent "alpha" (Just "broken") [requires "beta", caveats], Ent "beta" (Just "broken") [caveats]] []
     forM_ ["true", "false"] $ \v ->
       it ("accepts hidden: " <> Text.unpack v) $
         checkEntries [Ent "alpha" (Just "ready") ["    hidden: " <> v]] []

@@ -80,7 +80,8 @@ optional are required for every entry, whatever its `type`.
   - `needs-work`: installs, but has known problems, described in
     `caveats`.
   - `broken`: known not to work right now. Needs `caveats` saying what's
-    broken.
+    broken. `pantry validate` warns when an entry that isn't broken
+    `requires` a broken one.
   - `deprecated`: still works, but is being phased out. Needs
     `replaced_by`, or `caveats` saying why.
   - `retired`: no longer offered, and kept so that people who have it

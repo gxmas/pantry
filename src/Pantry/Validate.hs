@@ -14,7 +14,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
 import Data.Text.Encoding qualified as Text
-import Pantry.Diagnostic (Diagnostic (..), Pos)
+import Pantry.Diagnostic (Diagnostic (..), Pos, Severity (..))
 import Pantry.Agent (agentFile, agentProblemText, readAgent, toolLabel)
 import Pantry.Hook (hookProblemText, leftOutParts, readHooks)
 import Pantry.Skill (skillName)
@@ -26,20 +26,23 @@ import System.FilePath (isAbsolute, splitDirectories, (</>))
 validateDir :: FilePath -> IO [Diagnostic]
 validateDir dir = do
   let file = dir </> "catalog.yaml"
-      diagnostic (pos, message) = Diagnostic file pos message
+      diagnostic (pos, severity, message) = MkDiagnostic file pos message severity
+      tag severity = map (\(pos, message) -> (pos, severity, message))
   found <- doesFileExist file
   contents <- try (readStrict file)
-  problems <- case contents of
+  (problems, warnings) <- case contents of
     Left (err :: IOException)
-      | not found -> pure [(Nothing, "no catalog.yaml here; pass the catalog's directory, e.g. pantry validate path/to/catalog")]
-      | otherwise -> pure [(Nothing, "cannot read catalog.yaml: " <> Text.pack (show err))]
+      | not found -> pure ([(Nothing, "no catalog.yaml here; pass the catalog's directory, e.g. pantry validate path/to/catalog")], [])
+      | otherwise -> pure ([(Nothing, "cannot read catalog.yaml: " <> Text.pack (show err))], [])
     Right bytes -> do
       let shape = either id (const []) (parseCatalog bytes)
-      rest <- case outlineCatalog bytes of
-        Nothing -> pure []
-        Just outline -> (checkEntries outline <>) <$> checkFiles dir outline
-      pure (shape <> rest)
-  pure (map diagnostic (sortOn fst problems))
+      case outlineCatalog bytes of
+        Nothing -> pure (shape, [])
+        Just outline -> do
+          files <- checkFiles dir outline
+          pure (shape <> checkEntries outline <> files, entryWarnings outline)
+  let tagged = tag Error problems <> tag Warning warnings
+  pure (map diagnostic (sortOn (\(pos, _, _) -> pos) tagged))
 
 type Problem = (Maybe Pos, Text)
 
@@ -48,6 +51,13 @@ at l message = (Just (locPos l), message)
 
 quoted :: Text -> Text
 quoted t = "\"" <> t <> "\""
+
+-- | The status of an entry that can be installed. A planned entry has
+-- none; the parser reports one that sets it.
+statusOf :: EntryOutline -> Maybe Status
+statusOf e
+  | entryPlanned e = Nothing
+  | otherwise = locValue <$> entryStatus e
 
 -- | Checks that span entries.
 checkEntries :: Outline -> [Problem]
@@ -58,11 +68,6 @@ checkEntries outline =
     entryNames = mapMaybe entryName entries
     names = Set.fromList (map locValue entryNames)
 
-    -- The status of an entry that can be installed. A planned entry has
-    -- none; the parser reports one that sets it.
-    statusOf e
-      | entryPlanned e = Nothing
-      | otherwise = locValue <$> entryStatus e
     retired = Set.fromList [locValue n | e <- entries, statusOf e == Just Retired, Just n <- [entryName e]]
 
     statusRules e =
@@ -118,6 +123,21 @@ checkEntries outline =
       | r <- concatMap entryRequires entries
       , locValue r `Set.notMember` names
       ]
+
+-- | Warnings that span entries. They don't make the catalog invalid.
+entryWarnings :: Outline -> [Problem]
+entryWarnings outline =
+  -- Install refuses a broken entry without --force, so an entry that
+  -- requires one can't be installed without it either.
+  [ at r ("requires " <> quoted (locValue r) <> ", which is broken")
+  | e <- entries
+  , statusOf e /= Just Broken
+  , r <- entryRequires e
+  , locValue r `Set.member` broken
+  ]
+  where
+    entries = outlineEntries outline
+    broken = Set.fromList [locValue n | e <- entries, statusOf e == Just Broken, Just n <- [entryName e]]
 
 -- | Checks that read the disk: each stored entry's path.
 checkFiles :: FilePath -> Outline -> IO [Problem]
