@@ -235,16 +235,6 @@ listSpec = describe "list" $ do
           renderSpans False spans `shouldBe` pinnedText
           renderSpans True spans `shouldBe` pinnedColored
 
-    -- SPEC GAP: until the names renderer lands, --names prints the
-    -- --plain table.
-    it "prints the pinned table with --names" $
-      withFixtureEntries $ \entries ->
-        forM_ [["--names"]] $ \flags ->
-          forM_ screens $ \screen -> do
-            let spans = renderListSpans (formatOf flags) screen entries
-            renderSpans False spans `shouldBe` pinnedText
-            renderSpans True spans `shouldBe` pinnedColored
-
     it "prints one card per entry with -l and --long" $
       withFixtureEntries $ \entries ->
         forM_ [["-l"], ["--long"]] $ \flags -> do
@@ -266,6 +256,27 @@ listSpec = describe "list" $ do
             , ""
             , "full/gamma" <> Text.replicate 50 " " <> "hook · ready · codex"
             , "    Referenced from upstream at a pinned commit."
+            ]
+
+    it "prints one CATALOG/ENTRY per line with --names when piped, even with colors" $
+      withFixtureEntries $ \entries -> do
+        let spans = renderListSpans (formatOf ["--names"]) (Screen False 80) entries
+            names = ["empty/alpha", "full/alpha", "full/beta", "full/delta", "full/epsilon", "full/eta", "full/gamma", "full/zeta"]
+        renderSpans False spans `shouldBe` Text.unlines names
+        renderSpans True spans `shouldBe` Text.unlines names
+
+    it "prints names in columns with --names in a terminal" $
+      withFixtureEntries $ \entries ->
+        renderSpans False (renderListSpans (formatOf ["--names"]) (Screen True 80) entries)
+          `shouldBe` Text.unlines
+            [ "empty"
+            , "  alpha~"
+            , ""
+            , "full"
+            , "  alpha!  beta  delta~  epsilon~  eta  gamma  zeta~"
+            , ""
+            , "! needs work   ~ planned"
+            , "Run `pantry list -l` for descriptions."
             ]
 
     it "prints the grouped layout with no format flag, with and without colors" $

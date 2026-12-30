@@ -27,7 +27,7 @@ import Pantry.Catalog
   , parseCatalog
   )
 import Pantry.Catalogs
-import Pantry.Color (Span (..), Style (..), spansText)
+import Pantry.Color (Span (..), Style (..), renderSpans, spansText)
 import Pantry.Entries
 import Pantry.Yaml (Located (..))
 import System.Directory
@@ -261,6 +261,7 @@ spec = do
   groupedSpec
   longSpec
   summarySpec
+  namesSpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -1126,3 +1127,66 @@ summarySpec = describe "the summary field" $ do
     case [c | c <- catalogComponents catalog, locValue (componentName c) == "alpha"] of
       [c] -> renderEntry (Entry (CatalogRef "full" Nothing "/cat") c) `shouldSatisfy` Text.isInfixOf (fld "summary" "Alpha, in short." <> "\n")
       _ -> expectationFailure "all-fields has no entry named alpha"
+
+namesText :: Screen -> [Entry] -> Text
+namesText screen = spansText . renderNamesSpans screen
+
+namesSpec :: Spec
+namesSpec = describe "renderNamesSpans" $ do
+  let ready catalog name = described catalog name "skill" "ready" "codex" "D."
+      short = map (ready "c") ["aa", "bb", "cc", "dd", "ee"]
+      hint = "Run `pantry list -l` for descriptions."
+      rowsAt w = takeWhile (not . Text.null) (drop 1 (Text.lines (namesText (Screen True w) short)))
+      mixed = [ready "a" "x", described "a" "y" "skill" "needs-work" "codex" "D.", plannedIn "b" "z" "skill" ""]
+
+  it "is what renderListSpans prints for Names" $
+    forM_ [offScreen, terminal80, Screen True 10] $ \screen ->
+      renderListSpans Names screen mixed `shouldBe` renderNamesSpans screen mixed
+
+  it "prints nothing when the list is empty" $ do
+    renderNamesSpans offScreen [] `shouldBe` []
+    renderNamesSpans terminal80 [] `shouldBe` []
+
+  describe "not in a terminal" $ do
+    it "prints exactly one CATALOG/ENTRY per line, whatever the width" $
+      forM_ [Screen False 80, Screen False 5] $ \screen ->
+        namesText screen mixed `shouldBe` "a/x\na/y\nb/z\n"
+
+    it "has no styles, so no escape codes whatever --color says" $ do
+      [t | Span (Just _) t <- renderNamesSpans offScreen mixed] `shouldBe` []
+      renderSpans True (renderNamesSpans offScreen mixed) `shouldNotSatisfy` Text.isInfixOf "\ESC"
+
+  describe "in a terminal" $ do
+    it "groups names by catalog under a bold heading, then the legend and a hint" $ do
+      namesText terminal80 mixed
+        `shouldBe` Text.unlines ["a", "  x  y!", "", "b", "  z~", "", "! needs work   ~ planned", hint]
+      [(st, t) | Span (Just st) t <- renderNamesSpans terminal80 mixed]
+        `shouldBe` [(Bold, "a"), (Yellow, "!"), (Bold, "b"), (Dim, "~"), (Yellow, "!"), (Dim, "~")]
+
+    it "has no suffixes and no legend when every entry is ready" $
+      namesText terminal80 (take 2 short) `shouldBe` Text.unlines ["c", "  aa  bb", "", hint]
+
+    it "shows only the markers that appear" $
+      namesText terminal80 [ready "c" "a", plannedIn "c" "b" "skill" ""]
+        `shouldBe` Text.unlines ["c", "  a  b~", "", "~ planned", hint]
+
+    it "lays names out in as many columns as fit, down then across" $ do
+      rowsAt 80 `shouldBe` ["  aa  bb  cc  dd  ee"]
+      rowsAt 20 `shouldBe` ["  aa  bb  cc  dd  ee"]
+      rowsAt 19 `shouldBe` ["  aa  cc  ee", "  bb  dd"]
+      rowsAt 12 `shouldBe` ["  aa  cc  ee", "  bb  dd"]
+      rowsAt 8 `shouldBe` ["  aa  dd", "  bb  ee", "  cc"]
+      rowsAt 4 `shouldBe` ["  aa", "  bb", "  cc", "  dd", "  ee"]
+
+    it "uses one column when even one name doesn't fit" $
+      rowsAt 3 `shouldBe` ["  aa", "  bb", "  cc", "  dd", "  ee"]
+
+    it "pads each column to its widest name, suffix included" $ do
+      let entries = [ready "c" "a", described "c" "bbbb" "skill" "needs-work" "codex" "D.", ready "c" "cc"]
+      take 3 (Text.lines (namesText (Screen True 11) entries)) `shouldBe` ["c", "  a      cc", "  bbbb!"]
+
+    it "keeps every row of names within the screen width when names fit" $
+      forM_ [20, 30, 40] $ \w -> do
+        let rows = takeWhile (not . Text.null) (drop 1 (Text.lines (namesText (Screen True w) (map (ready "c") ["alpha", "beta", "delta", "epsilon", "eta", "gamma", "zeta"]))))
+        rows `shouldSatisfy` all ((<= w) . Text.length)
+        length rows `shouldSatisfy` (< 7)

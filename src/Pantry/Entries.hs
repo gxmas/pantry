@@ -23,6 +23,7 @@ module Pantry.Entries
   , renderListSpans
   , renderGroupedSpans
   , renderLongSpans
+  , renderNamesSpans
   , renderEntries
   , renderEntriesSpans
   , renderEntry
@@ -45,7 +46,7 @@ module Pantry.Entries
 import Data.ByteString qualified as BS
 import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.ByteString.Lazy qualified as BL
-import Data.List (groupBy, intercalate, nub, sortOn)
+import Data.List (groupBy, intercalate, nub, sortOn, transpose)
 import Data.Function (on)
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
@@ -205,13 +206,13 @@ data Screen = Screen
 
 -- | What @pantry list@ prints on standard output for these entries in the
 -- format. 'Grouped' is 'renderGroupedSpans', 'Long' is 'renderLongSpans',
--- and 'Plain' is the table of 'renderEntriesSpans'. 'Names' prints the
--- 'Plain' table for now.
+-- 'Names' is 'renderNamesSpans', and 'Plain' is the table of
+-- 'renderEntriesSpans'.
 renderListSpans :: ListFormat -> Screen -> [Entry] -> [Span]
 renderListSpans format screen entries = case format of
   Grouped -> renderGroupedSpans screen entries
   Long -> renderLongSpans screen entries
-  Names -> renderEntriesSpans entries
+  Names -> renderNamesSpans screen entries
   Plain -> renderEntriesSpans entries
 
 -- | What @pantry list@ prints by default: a summary line, then one block
@@ -405,6 +406,58 @@ cutToWidth n t
   | Text.length t <= n = t
   | n <= 1 = "…"
   | otherwise = Text.stripEnd (Text.take (n - 1) t) <> "…"
+
+-- | What @pantry list --names@ prints. Nothing when the list is empty.
+--
+-- Not in a terminal: one @CATALOG/ENTRY@ per line, sorted by catalog, all
+-- plain, so it has no escape codes whatever @--color@ says.
+--
+-- In a terminal: one block per catalog, separated by blank lines. A block
+-- is a bold heading with the catalog name, then the names without the
+-- catalog, indented two spaces and laid out in columns down then across,
+-- like @ls@, using as many columns as fit the screen width. A name whose
+-- status has a marker (see 'markers') ends with it. Then a blank line,
+-- the legend of the markers that appear, if any, and a hint to run
+-- @pantry list -l@ for descriptions.
+renderNamesSpans :: Screen -> [Entry] -> [Span]
+renderNamesSpans _ [] = []
+renderNamesSpans screen entries
+  | not (screenIsTerminal screen) =
+      [plainSpan (name <> "/" <> nameOf e <> "\n") | (name, es) <- byCatalog entries, e <- es]
+  | otherwise =
+      intercalate [plainSpan "\n"] (map block (byCatalog entries))
+        <> [plainSpan "\n"]
+        <> legendSpans (map (componentStatus . entryComponent) entries)
+        <> [plainSpan "Run `pantry list -l` for descriptions.\n"]
+  where
+    nameOf = locValue . componentName . entryComponent
+    block (name, es) = [styledSpan Bold name, plainSpan "\n"] <> tableSpans (map ([] :) (columnRows (screenWidth screen - 2) (map cell es)))
+    cell e =
+      plainSpan (nameOf e)
+        : [styledSpan (markerStyle m) (Text.singleton (markerChar m)) | Just m <- [statusMarker (componentStatus (entryComponent e))]]
+
+-- | Lays cells out in columns, filled down then across, like @ls@: the
+-- most columns whose widest cells, with two spaces between columns, fit
+-- in this many columns of text. One column when even that doesn't fit.
+-- Returns the rows.
+columnRows :: Int -> [[Span]] -> [[[Span]]]
+columnRows _ [] = []
+columnRows width cells = case [rs | n <- [count, count - 1 .. 1], let rs = rowsOf n, fits rs] of
+  rs : _ -> rs
+  [] -> rowsOf 1
+  where
+    count = length cells
+    -- The rows of a layout with at most n columns. Short rows end with
+    -- empty cells, so every row has a cell in every column.
+    rowsOf n =
+      let tall = (count + n - 1) `div` n
+       in transpose [c <> replicate (tall - length c) [] | c <- chunksOf tall cells]
+    fits rs =
+      let widths = foldr (zipWith max . map (Text.length . spansText)) (repeat 0) rs
+       in sum widths + 2 * (length widths - 1) <= width
+    chunksOf k xs = case splitAt k xs of
+      (a, []) -> [a]
+      (a, rest) -> a : chunksOf k rest
 
 -- | What @pantry list --plain@ prints on standard output for these
 -- entries: the header and one line per entry, or nothing when the list

@@ -661,7 +661,7 @@ commands =
 listFormatOption :: Parser ListFormat
 listFormatOption =
   flag' Long (short 'l' <> long "long" <> help "One card per entry, with the full description")
-    <|> flag' Names (long "names" <> help "Entry names only (prints the --plain table for now)")
+    <|> flag' Names (long "names" <> help "Entry names only: in columns in a terminal, one per line otherwise")
     <|> flag' Plain (long "plain" <> help "One table row per entry, for scripts")
     <|> pure Grouped
 
