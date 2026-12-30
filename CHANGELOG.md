@@ -18,8 +18,8 @@ version can change the catalog format or a command.
 - Catalog entries can have the statuses `experimental`, `broken`,
   `deprecated`, and `retired`, and the optional fields `replaced_by` and
   `hidden`. `pantry show` prints `replaced by` and `hidden`, and
-  `pantry list` colors the new statuses. List filtering doesn't act on
-  them yet. Pantry 0.7.0 and earlier reject a catalog that uses them.
+  `pantry list` colors the new statuses. Pantry 0.7.0 and earlier
+  reject a catalog that uses them.
 - `pantry validate` requires `caveats` on a `broken` entry, and
   `replaced_by` or `caveats` on a `deprecated` or `retired` one. It
   rejects `replaced_by` on any other entry, a `replaced_by` that names
@@ -53,6 +53,16 @@ version can change the catalog format or a command.
   `pantry validate` warns about a summary longer than 60 characters, but
   the catalog stays valid. Older versions of Pantry reject unknown
   fields, so catalogs need this release before they use `summary`.
+- `pantry list --status STATUS` keeps entries with that status. Give it
+  more than once to match any of the statuses. It accepts
+  `experimental`, `ready`, `needs-work`, `broken`, `deprecated`,
+  `retired`, and `planned`.
+- `pantry list --all` lists hidden and `retired` entries. The grouped
+  layout shows hidden names dim.
+- The grouped `pantry list` marks `experimental` `?`, `broken` `x`,
+  `deprecated` `v`, and `retired` `-`, in color. The summary line and
+  the legend count and list each one that appears, and `--names` uses
+  the same markers as suffixes.
 
 ### Changed
 
@@ -82,6 +92,8 @@ version can change the catalog format or a command.
   `replaced_by` as `CATALOG/ENTRY` when it has one, or its caveats. The
   plan's `caveats:` line also appears for experimental, deprecated, and
   broken entries that have caveats.
+- `pantry list` leaves out hidden and `retired` entries in every
+  format, `--plain` included, unless `--all` is given.
 
 ## 0.7.0 - 2026-12-27
 
