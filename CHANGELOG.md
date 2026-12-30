@@ -33,6 +33,10 @@ version can change the catalog format or a command.
   default changes.
 - `pantry site` shows a stamp and a status filter option for
   `experimental`, `broken`, and `deprecated` entries.
+- `pantry status` adds a notice to STATE when the catalog marks an
+  installed entry `broken` (red), `deprecated` (yellow), or `retired`
+  (red), naming `replaced_by` when set, for example
+  `update available, deprecated, use plain`.
 
 ### Changed
 
@@ -48,6 +52,10 @@ version can change the catalog format or a command.
   a terminal, descriptions are cut to the screen width with `…`. Scripts
   that parse `pantry list` should switch to `pantry list --plain`, which
   prints the old table byte for byte.
+- `pantry upgrade` skips `broken` entries unless `--force` is given, and
+  never upgrades `retired` entries: it prints
+  `NAME is retired; use REPLACEMENT instead`. It still upgrades
+  `deprecated` entries, with a warning.
 
 ## 0.7.0 - 2026-12-27
 
