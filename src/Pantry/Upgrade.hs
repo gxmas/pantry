@@ -292,7 +292,7 @@ pickAll req statuses = (mempty, notes, picked)
        in case (statusUpdate st, entry) of
             (Unavailable (NoLongerWorksWith t), _) -> ([ToolDropped entryName t (installedFolder i)], [])
             (Unavailable why, _) -> ([SkippedUnavailable entryName why], [])
-            _ | Just (NowRetired r) <- statusNotice st -> ([SkippedRetired entryName r], [])
+            _ | Just (NowRetired r) <- statusNotice st -> ([SkippedRetired entryName (inCatalog st <$> r)], [])
             (UpToDate, _) -> ([], [])
             (_, Just e)
               | statusNotice st == Just NowBroken && not (upgradeForce req) -> ([SkippedBroken entryName], [])
@@ -315,7 +315,8 @@ pickNamed req statuses names = (concat problems, concat notes, concat picked)
       | length catalogs > 1 = ([UpgradeAmbiguous arg [c <> "/" <> arg | c <- catalogs]], [], [])
       -- Nothing can be upgraded, so a note would hide that the request failed.
       | length droppedTools == length matching = ([CantUpgrade entryName (NoLongerWorksWith t) | t <- droppedTools], [], [])
-      | r : _ <- [r | (st, _) <- matching, Just (NowRetired r) <- [statusNotice st]] = ([UpgradeRetired entryName r], [], [])
+      | (st, r) : _ <- [(st, r) | (st, _) <- matching, Just (NowRetired r) <- [statusNotice st]] =
+          ([UpgradeRetired entryName (inCatalog st <$> r)], [], [])
       | not (upgradeForce req)
       , any (\(st, _) -> statusNotice st == Just NowBroken && statusUpdate st `elem` [UpdateAvailable, UpdateUnknown]) matching =
           ([UpgradeBroken entryName], [], [])
@@ -362,8 +363,13 @@ renderUpgradePlan = Text.concat . map (\item -> Text.unlines (planBlock "upgrade
 -- its entry is deprecated.
 deprecatedNote :: Text -> InstallStatus -> Entry -> [UpgradeNote]
 deprecatedNote entryName st e = case statusNotice st of
-  Just (NowDeprecated r) -> [UpgradingDeprecated entryName r (componentCaveats (entryComponent e))]
+  Just (NowDeprecated r) -> [UpgradingDeprecated entryName (inCatalog st <$> r) (componentCaveats (entryComponent e))]
   _ -> []
+
+-- | Names a @replaced_by@ entry as @CATALOG/ENTRY@, in the catalog of the
+-- given install, as @pantry install@ names it.
+inCatalog :: InstallStatus -> Text -> Text
+inCatalog st r = installedCatalog (statusInstall st) <> "/" <> r
 
 -- | The notice for an entry's @status@, if it has one.
 entryNotice :: Entry -> Maybe Notice

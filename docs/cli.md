@@ -851,7 +851,8 @@ These notes go to standard error and don't stop the upgrade:
   catalog or entry, such as `entry removed`. Only without `NAME`.
 - `note: NAME is broken; use --force to upgrade it anyway`, for a
   `broken` entry with an update. Only without `NAME` and `--force`.
-- `note: NAME is retired; use REPLACEMENT instead`, or
+- `note: NAME is retired; use REPLACEMENT instead`, where `REPLACEMENT`
+  is the entry's `replaced_by` as `CATALOG/ENTRY`, or
   `note: NAME is retired` when the entry has no `replaced_by`, for every
   installed `retired` entry, with or without an update. Only without
   `NAME`.

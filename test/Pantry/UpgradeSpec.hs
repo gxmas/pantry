@@ -1700,8 +1700,8 @@ noticeUpgradeSpec = describe "planUpgrade and the entry's status" $ do
       withScene $ \sc -> do
         installedRestate sc
         setStatus sc True "retired" Nothing (Just "claude-only")
-        planUp sc (upReq []) `shouldReturn` ([SkippedRetired "official/restate" (Just "claude-only")], [])
-        planUp sc (upForce []) `shouldReturn` ([SkippedRetired "official/restate" (Just "claude-only")], [])
+        planUp sc (upReq []) `shouldReturn` ([SkippedRetired "official/restate" (Just "official/claude-only")], [])
+        planUp sc (upForce []) `shouldReturn` ([SkippedRetired "official/restate" (Just "official/claude-only")], [])
 
     it "is noted without names even when up to date, and without replaced_by" $
       withScene $ \sc -> do
@@ -1713,8 +1713,8 @@ noticeUpgradeSpec = describe "planUpgrade and the entry's status" $ do
       withScene $ \sc -> do
         installedRestate sc
         setStatus sc True "retired" Nothing (Just "claude-only")
-        planUpProblems sc (upReq ["restate"]) `shouldReturn` [UpgradeRetired "official/restate" (Just "claude-only")]
-        planUpProblems sc (upForce ["official/restate"]) `shouldReturn` [UpgradeRetired "official/restate" (Just "claude-only")]
+        planUpProblems sc (upReq ["restate"]) `shouldReturn` [UpgradeRetired "official/restate" (Just "official/claude-only")]
+        planUpProblems sc (upForce ["official/restate"]) `shouldReturn` [UpgradeRetired "official/restate" (Just "official/claude-only")]
 
     it "leaves the folder and the record alone" $
       withScene $ \sc -> do
@@ -1732,7 +1732,7 @@ noticeUpgradeSpec = describe "planUpgrade and the entry's status" $ do
         installedRestate sc
         setStatus sc True "deprecated" Nothing (Just "claude-only")
         (notes, items) <- upgradeOk sc (upReq [])
-        notes `shouldBe` [UpgradingDeprecated "official/restate" (Just "claude-only") Nothing]
+        notes `shouldBe` [UpgradingDeprecated "official/restate" (Just "official/claude-only") Nothing]
         map installedEntry items `shouldBe` ["restate"]
         readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` newRestateSkill
 
@@ -1751,7 +1751,7 @@ noticeUpgradeSpec = describe "planUpgrade and the entry's status" $ do
         _ <- installOk sc env (req ["official/restate"])
         setStatus sc True "deprecated" Nothing (Just "claude-only")
         (notes, items) <- planUp sc (upReq [])
-        notes `shouldBe` [UpgradingDeprecated "official/restate" (Just "claude-only") Nothing]
+        notes `shouldBe` [UpgradingDeprecated "official/restate" (Just "official/claude-only") Nothing]
         map (planTools . upgradePlan) items `shouldBe` [[ClaudeCode, Codex]]
 
     it "is not mentioned without an update" $

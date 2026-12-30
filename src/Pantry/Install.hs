@@ -339,11 +339,11 @@ planInstall dirs env req =
           statusWarnings = [w | item <- rights results, Just w <- [statusWarning (planEntry item)]]
       pure (if null problems then Right (warnings <> statusWarnings, rights results) else Left problems)
   where
-    statusProblem e@(Entry _ c) = case statusOf c of
+    statusProblem e@(Entry _ c) = case componentStatus c of
       Just Retired -> Just (IsRetired (qualified e) (replacement e))
       Just Broken | not (installForce req) -> Just (IsBroken (qualified e) (fromMaybe "" (componentCaveats c)))
       _ -> Nothing
-    statusWarning e@(Entry _ c) = case statusOf c of
+    statusWarning e@(Entry _ c) = case componentStatus c of
       Just Experimental -> Just (IsExperimental (qualified e))
       Just Deprecated -> Just (IsDeprecated (qualified e) (replacement e) (componentCaveats c))
       _ -> Nothing
@@ -706,7 +706,7 @@ planBlock verb was (PlanItem entry@(Entry ref c) folders tools command) =
       Nothing -> zipWith into [0 :: Int ..] (zip folders tools)
     into i (folder, tool) =
       (if i == 0 then "  into: " else "        ") <> Text.pack folder <> " (" <> toolText tool <> ")"
-    caveats = case statusOf c of
+    caveats = case componentStatus c of
       Just NeedsWork -> ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
       Just s | s `elem` [Experimental, Broken, Deprecated] -> ["  caveats: " <> t | Just t <- [componentCaveats c]]
       _ -> []
@@ -1313,10 +1313,3 @@ renderRecord installs =
       '\n' -> "\\n"
       '\t' -> "\\t"
       ch -> Text.singleton ch
-
--- | The entry's status. 'Nothing' for a planned entry.
-statusOf :: Component -> Maybe Status
-statusOf c = case componentAvailability c of
-  Stored {storedStatus = s} -> Just s
-  Referenced {referencedStatus = s} -> Just s
-  Planned -> Nothing
