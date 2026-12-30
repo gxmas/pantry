@@ -72,9 +72,21 @@ optional are required for every entry, whatever its `type`.
   - referenced: no `path`, has `source.commit`. Install fetches upstream
     at that commit, unchanged.
   - planned: neither. Listed but not installable yet.
-- `status`: `ready` (installs and works) | `needs-work` (installs, but has
-  known problems, described in `caveats`). Required for stored and referenced
-  entries, omitted for planned ones.
+- `status`: required for stored and referenced entries, omitted for
+  planned ones. One of:
+  - `experimental`: works, but its behavior or interface may change
+    without notice.
+  - `ready`: installs and works.
+  - `needs-work`: installs, but has known problems, described in
+    `caveats`.
+  - `broken`: known not to work right now. Needs `caveats` saying what's
+    broken.
+  - `deprecated`: still works, but is being phased out. Needs
+    `replaced_by`, or `caveats` saying why.
+  - `retired`: no longer offered, and kept so that people who have it
+    installed hear about it. Needs `replaced_by`, or `caveats` saying why.
+    Other entries can't `requires` a retired entry, unless they're
+    retired too.
 - `works_with`: a list of the tools it runs in today: `claude-code`,
   `codex`, `cursor`. For planned entries, the tools upstream runs in.
   Stored and referenced entries must name at least one tool. Planned
@@ -91,6 +103,12 @@ optional are required for every entry, whatever its `type`.
   aren't installed on their own, as `{type, name}` pairs, where `type` is
   `hook` or `script`.
 - `caveats`: optional. What a reader should know before installing.
+- `replaced_by`: optional. The name of an entry in the same catalog to use
+  instead, as `requires` names entries. Allowed only on `deprecated` and
+  `retired` entries, and can't name the entry itself.
+- `hidden`: optional. `true` or `false`, default `false`. Marks an entry
+  to leave out of listings, such as a helper that other entries
+  `requires`. Other entries can still `requires` a hidden entry.
 - `source`: optional. Omit for entries written in the catalog itself,
   which use the catalog's license.
   - `license`: the license the upstream item is under, as an

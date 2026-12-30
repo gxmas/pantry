@@ -194,6 +194,54 @@ referencedCatalog repo path =
     , "      commit: 37a77f767cd0a409a746e00bff005f6a9166d218"
     ]
 
+-- | One entry of 'entriesCatalog': its name, its status ('Nothing' for a
+-- planned entry), and extra lines added after its other fields.
+data Ent = Ent Text (Maybe Text) [Text]
+
+-- | A catalog of referenced and planned entries, so it needs no files.
+-- The first entry starts on line 6. Its @status@ value is at 9:13, and
+-- its first extra line is line 18 when it has a status and line 16 when
+-- it's planned.
+entriesCatalog :: [Ent] -> String
+entriesCatalog ents =
+  Text.unpack . Text.unlines $
+    [ "format: 1"
+    , "name: test"
+    , "categories:"
+    , "  explanation: Help you understand things."
+    , "components:"
+    ]
+      <> concatMap block ents
+  where
+    block (Ent name status extras) =
+      [ "  - name: " <> name
+      , "    type: skill"
+      , "    category: explanation"
+      ]
+        <> ["    status: " <> st | Just st <- [status]]
+        <> [ "    works_with: [claude-code]"
+           , "    invocation: manual"
+           , "    description: Does " <> name <> " things."
+           , "    source:"
+           , "      license: MIT"
+           , "      repo: https://example.com/up"
+           , "      path: up/" <> name
+           ]
+        <> ["      commit: 37a77f767cd0a409a746e00bff005f6a9166d218" | Just _ <- [status]]
+        <> extras
+
+-- | Validate 'entriesCatalog' in a scratch directory and compare its
+-- diagnostics with the expectation.
+checkEntries :: [Ent] -> [Want] -> Expectation
+checkEntries ents wants =
+  withScratchDir $ \scratch -> do
+    writeFile (scratch </> "catalog.yaml") (entriesCatalog ents)
+    checkDir scratch wants
+
+-- | An entry with nothing that the status checks look at.
+plain :: Text -> Text -> Ent
+plain name status = Ent name (Just status) []
+
 -- | Run an action with a fresh empty directory, removed afterwards.
 withScratchDir :: (FilePath -> IO a) -> IO a
 withScratchDir =
@@ -244,6 +292,68 @@ spec = do
   describe "top level" $ mapM_ checkFixture topLevelCases
   describe "entry fields" $ mapM_ checkFixture entryCases
   describe "status" $ mapM_ checkFixture statusCases
+  describe "statuses, replaced_by, and hidden" $ do
+    let caveats = "    caveats: Something to know."
+        replacedBy name = "    replaced_by: " <> name
+        requires name = "    requires: [" <> name <> "]"
+        needCaveats = "broken entries need caveats saying what's broken"
+        needReplacement = "deprecated and retired entries need replaced_by or caveats"
+        onlyAllowed = "replaced_by is only allowed on deprecated and retired entries"
+    forM_ ["experimental", "ready", "needs-work"] $ \st ->
+      it ("accepts status " <> Text.unpack st <> " with no other fields") $
+        checkEntries [plain "alpha" st] []
+    forM_ ["broken", "deprecated", "retired"] $ \st ->
+      it ("accepts status " <> Text.unpack st <> " with caveats") $
+        checkEntries [Ent "alpha" (Just st) [caveats]] []
+    forM_ ["deprecated", "retired"] $ \st ->
+      it ("accepts status " <> Text.unpack st <> " with a replaced_by naming an entry in the catalog") $
+        checkEntries [Ent "alpha" (Just st) [replacedBy "beta"], plain "beta" "ready"] []
+    it "rejects an unknown status, listing the known ones" $
+      checkEntries [plain "alpha" "stable"] [Want 9 13 ["experimental, ready, needs-work, broken, deprecated, retired"]]
+    it "rejects broken without caveats, at status" $
+      checkEntries [plain "alpha" "broken"] [Want 9 13 [needCaveats]]
+    it "rejects broken with only a replaced_by, once for each" $
+      checkEntries [Ent "alpha" (Just "broken") [replacedBy "beta"], plain "beta" "ready"] [Want 9 13 [needCaveats], Want 18 18 [onlyAllowed]]
+    forM_ ["deprecated", "retired"] $ \st ->
+      it ("rejects " <> Text.unpack st <> " with neither replaced_by nor caveats, at status") $
+        checkEntries [plain "alpha" st] [Want 9 13 [needReplacement]]
+    forM_ ["experimental", "ready", "needs-work"] $ \st ->
+      it ("rejects replaced_by on an entry with status " <> Text.unpack st <> ", at replaced_by") $
+        checkEntries [Ent "alpha" (Just st) [replacedBy "beta"], plain "beta" "ready"] [Want 18 18 [onlyAllowed]]
+    it "rejects replaced_by on a planned entry, at replaced_by" $
+      checkEntries [Ent "alpha" Nothing [replacedBy "beta"], plain "beta" "ready"] [Want 16 18 [onlyAllowed]]
+    it "rejects replaced_by naming an entry that isn't in the catalog" $
+      checkEntries [Ent "alpha" (Just "deprecated") [replacedBy "ghost"]] [Want 18 18 ["replaced_by \"ghost\", which is not in this catalog"]]
+    it "rejects replaced_by naming the entry itself" $
+      checkEntries [Ent "alpha" (Just "retired") [replacedBy "alpha"]] [Want 18 18 ["replaced_by names the entry itself"]]
+    forM_ ["experimental", "ready", "needs-work", "deprecated"] $ \st ->
+      it ("rejects an entry with status " <> Text.unpack st <> " that requires a retired entry, at requires") $
+        checkEntries
+          [Ent "alpha" (Just st) [requires "beta", caveats], Ent "beta" (Just "retired") [caveats]]
+          [Want 18 16 ["requires \"beta\", which is retired"]]
+    it "rejects a planned entry that requires a retired entry" $
+      checkEntries
+        [Ent "alpha" Nothing [requires "beta"], Ent "beta" (Just "retired") [caveats]]
+        [Want 16 16 ["requires \"beta\", which is retired"]]
+    it "accepts a retired entry that requires a retired entry" $
+      checkEntries [Ent "alpha" (Just "retired") [requires "beta", caveats], Ent "beta" (Just "retired") [caveats]] []
+    it "accepts an entry that requires a deprecated or broken entry" $
+      checkEntries
+        [ Ent "alpha" (Just "ready") ["    requires: [beta, gamma]"]
+        , Ent "beta" (Just "deprecated") [caveats]
+        , Ent "gamma" (Just "broken") [caveats]
+        ]
+        []
+    forM_ ["true", "false"] $ \v ->
+      it ("accepts hidden: " <> Text.unpack v) $
+        checkEntries [Ent "alpha" (Just "ready") ["    hidden: " <> v]] []
+    it "accepts hidden on a planned entry" $
+      checkEntries [Ent "alpha" Nothing ["    hidden: true"]] []
+    it "rejects hidden that isn't true or false" $
+      checkEntries [Ent "alpha" (Just "ready") ["    hidden: yes"]] [Want 18 13 ["hidden", "yes"]]
+    it "rejects status on a planned entry, whatever the status" $
+      checkEntries [Ent "alpha" Nothing ["    status: retired", caveats]] [Want 16 13 ["status"]]
+
   describe "path" $ do
     mapM_ checkFixture pathCases
     it "rejects an absolute path, even when it holds a component with a LICENSE" $

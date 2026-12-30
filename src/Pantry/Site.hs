@@ -194,8 +194,12 @@ statusText c = case componentAvailability c of
   Referenced {referencedStatus = s} -> st s
   Planned -> "planned"
   where
+    st Experimental = "experimental"
     st Ready = "ready"
     st NeedsWork = "needs-work"
+    st Broken = "broken"
+    st Deprecated = "deprecated"
+    st Retired = "retired"
 
 css :: Text
 css =

@@ -51,11 +51,51 @@ quoted t = "\"" <> t <> "\""
 
 -- | Checks that span entries.
 checkEntries :: Outline -> [Problem]
-checkEntries outline = duplicateNames <> unknownCategories <> unknownRequires
+checkEntries outline =
+  duplicateNames <> unknownCategories <> unknownRequires <> concatMap statusRules entries <> retiredRequires
   where
     entries = outlineEntries outline
     entryNames = mapMaybe entryName entries
     names = Set.fromList (map locValue entryNames)
+
+    -- The status of an entry that can be installed. A planned entry has
+    -- none; the parser reports one that sets it.
+    statusOf e
+      | entryPlanned e = Nothing
+      | otherwise = locValue <$> entryStatus e
+    retired = Set.fromList [locValue n | e <- entries, statusOf e == Just Retired, Just n <- [entryName e]]
+
+    statusRules e =
+      [ at s "broken entries need caveats saying what's broken"
+      | Just s <- [entryStatus e]
+      , statusOf e == Just Broken
+      , null (entryCaveats e)
+      ]
+        <> [ at s "deprecated and retired entries need replaced_by or caveats"
+           | Just s <- [entryStatus e]
+           , statusOf e `elem` [Just Deprecated, Just Retired]
+           , null (entryReplacedBy e)
+           , null (entryCaveats e)
+           ]
+        <> case entryReplacedBy e of
+          Nothing -> []
+          Just r
+            | entryPlanned e || maybe False (`notElem` [Deprecated, Retired]) (statusOf e) ->
+                [at r "replaced_by is only allowed on deprecated and retired entries"]
+            | Just (locValue r) == (locValue <$> entryName e) -> [at r "replaced_by names the entry itself"]
+            | locValue r `Set.notMember` names ->
+                [at r ("replaced_by " <> quoted (locValue r) <> ", which is not in this catalog")]
+            | otherwise -> []
+
+    -- Install refuses a retired entry, so an entry that requires one could
+    -- never be installed.
+    retiredRequires =
+      [ at r ("requires " <> quoted (locValue r) <> ", which is retired")
+      | e <- entries
+      , statusOf e /= Just Retired
+      , r <- entryRequires e
+      , locValue r `Set.member` retired
+      ]
 
     duplicateNames = go Set.empty entryNames
       where

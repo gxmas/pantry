@@ -377,7 +377,9 @@ The fields appear in this order:
 | `type` | `type`. |
 | `category` | `category`. |
 | `tags` | `tags`, joined by `, `. |
-| `status` | `ready`, `needs-work`, or `planned`. |
+| `status` | `experimental`, `ready`, `needs-work`, `broken`, `deprecated`, `retired`, or `planned`. |
+| `replaced by` | `replaced_by`. |
+| `hidden` | `yes` when `hidden` is `true`. Left out otherwise. |
 | `works with` | `works_with`, joined by `, `. |
 | `invocation` | `manual` or `auto`. |
 | `use when` | `use_when`, one item per line. |

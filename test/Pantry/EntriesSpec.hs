@@ -256,6 +256,7 @@ spec = do
   renderEntriesSpec
   renderEntriesSpansSpec
   renderEntrySpec
+  statusesSpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -739,3 +740,63 @@ renderEntrySpec = describe "renderEntry" $ do
     lbls `shouldNotContain` ["upstream name"]
     lbls `shouldNotContain` ["license"]
     lbls `shouldNotContain` ["note"]
+
+-- ---------------------------------------------------------------------
+
+-- | A referenced entry with the given status and extra lines.
+withExtras :: Text -> Text -> [Text] -> Entry
+withExtras name st extras = entryIn "official" (refEntry name "skill" "explanation" st "claude-code" <> Text.unlines extras)
+
+statusesSpec :: Spec
+statusesSpec = describe "the statuses beyond ready and needs-work" $ do
+  let newStatuses = ["experimental", "broken", "deprecated", "retired"]
+
+  it "parses each new status and shows it in pantry show" $
+    forM_ newStatuses $ \st ->
+      renderEntry (withExtras "x" st []) `shouldSatisfy` Text.isInfixOf (fld "status" st <> "\n")
+
+  it "shows each new status in pantry list" $
+    forM_ newStatuses $ \st ->
+      renderEntries [withExtras "x" st []] `shouldSatisfy` Text.isInfixOf st
+
+  it "colors experimental cyan, broken red, deprecated yellow, and retired dim" $
+    [ (st, Text.strip t)
+    | Span (Just st) t <- renderEntriesSpans (map (\st' -> withExtras st' st' []) newStatuses)
+    , st /= Bold
+    ]
+      `shouldBe` [(Cyan, "experimental"), (Red, "broken"), (Yellow, "deprecated"), (Dim, "retired")]
+
+  it "shows replaced by right after status, and hidden after that" $ do
+    let e = withExtras "old" "deprecated" ["    replaced_by: new", "    hidden: true"]
+        out = Text.lines (renderEntry e)
+    take 3 (dropWhile (not . ("  status:" `Text.isPrefixOf`)) out)
+      `shouldBe` [fld "status" "deprecated", fld "replaced by" "new", fld "hidden" "yes"]
+
+  it "leaves out replaced by and hidden when they aren't set" $ do
+    let out = renderEntry (withExtras "x" "ready" ["    hidden: false"])
+    out `shouldNotSatisfy` Text.isInfixOf "replaced by:"
+    out `shouldNotSatisfy` Text.isInfixOf "hidden:"
+
+  describe "isListed" $ do
+    it "is False for a hidden entry" $
+      isListed (entryComponent (withExtras "x" "ready" ["    hidden: true"])) `shouldBe` False
+    it "is False for a retired entry" $
+      isListed (entryComponent (withExtras "x" "retired" ["    caveats: Gone."])) `shouldBe` False
+    it "is True for a ready entry" $
+      isListed (entryComponent skillEntry) `shouldBe` True
+    it "is True for an entry with hidden: false" $
+      isListed (entryComponent (withExtras "x" "ready" ["    hidden: false"])) `shouldBe` True
+    it "is True for a planned, broken, deprecated, or experimental entry" $ do
+      isListed (entryComponent plannedCli) `shouldBe` True
+      forM_ ["broken", "deprecated", "experimental"] $ \st ->
+        isListed (entryComponent (withExtras "x" st ["    caveats: Note."])) `shouldBe` True
+
+  it "pantry show prints replaced_by and hidden from the all-fields fixture" $ do
+    bytes <- BL.readFile ("test" </> "fixtures" </> "all-fields" </> "catalog.yaml")
+    catalog <- either (\ps -> fail ("all-fields does not parse: " <> show ps)) pure (parseCatalog bytes)
+    case [c | c <- catalogComponents catalog, locValue (componentName c) == "eta"] of
+      [c] -> do
+        let out = renderEntry (Entry (CatalogRef "full" Nothing "/cat") c)
+        out `shouldSatisfy` Text.isInfixOf (fld "replaced by" "beta" <> "\n")
+        out `shouldSatisfy` Text.isInfixOf (fld "hidden" "yes" <> "\n")
+      _ -> expectationFailure "all-fields has no entry named eta"

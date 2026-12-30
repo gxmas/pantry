@@ -11,6 +11,7 @@ module Pantry.Entries
   , Filter (..)
   , noFilter
   , matches
+  , isListed
 
     -- * Finding one entry
   , Lookup (..)
@@ -135,6 +136,11 @@ matches f (Entry ref c) =
     , not (filterReady f) || status c == Just Ready
     ]
 
+-- | Whether listings show the entry without being asked to: 'False' for
+-- a hidden or retired entry.
+isListed :: Component -> Bool
+isListed c = not (componentHidden c) && status c /= Just Retired
+
 -- | The result of looking up the argument of @pantry show@.
 data Lookup
   = Found Entry
@@ -171,8 +177,8 @@ renderEntries :: [Entry] -> Text
 renderEntries = spansText . renderEntriesSpans
 
 -- | Returns the table of 'renderEntries' as spans: the header bold, and
--- @STATUS@ green for @ready@, yellow for @needs-work@, and dim for
--- @planned@. 'spansText' of the result is 'renderEntries'.
+-- @STATUS@ in the style 'statusStyle' gives it. 'spansText' of the result
+-- is 'renderEntries'.
 renderEntriesSpans :: [Entry] -> [Span]
 renderEntriesSpans [] = []
 renderEntriesSpans entries = tableSpans (map (map pure) (header : map columns entries))
@@ -187,10 +193,6 @@ renderEntriesSpans entries = tableSpans (map (map pure) (header : map columns en
           tools -> Text.intercalate "," (map toolText tools)
       , plainSpan (componentDescription c)
       ]
-    statusStyle = \case
-      Just Ready -> Green
-      Just NeedsWork -> Yellow
-      Nothing -> Dim
 
 -- | What @pantry show@ prints on standard output for this entry.
 renderEntry :: Entry -> Text
@@ -220,6 +222,8 @@ renderEntry (Entry ref c) =
         , ("category", [locValue (componentCategory c)])
         , ("tags", commas (componentTags c))
         , ("status", [statusText (status c)])
+        , ("replaced by", one (locValue <$> componentReplacedBy c))
+        , ("hidden", ["yes" | componentHidden c])
         , ("works with", commas (map toolText (componentWorksWith c)))
         , ("invocation", [case componentInvocation c of Manual -> "manual"; Auto -> "auto"])
         , ("use when", componentUseWhen c)
@@ -253,9 +257,24 @@ status c = case componentAvailability c of
 
 statusText :: Maybe Status -> Text
 statusText = \case
+  Just Experimental -> "experimental"
   Just Ready -> "ready"
   Just NeedsWork -> "needs-work"
+  Just Broken -> "broken"
+  Just Deprecated -> "deprecated"
+  Just Retired -> "retired"
   Nothing -> "planned"
+
+-- | The style of a status in @pantry list@.
+statusStyle :: Maybe Status -> Style
+statusStyle = \case
+  Just Experimental -> Cyan
+  Just Ready -> Green
+  Just NeedsWork -> Yellow
+  Just Broken -> Red
+  Just Deprecated -> Yellow
+  Just Retired -> Dim
+  Nothing -> Dim
 
 -- | A type as written in @catalog.yaml@.
 typeText :: ComponentType -> Text

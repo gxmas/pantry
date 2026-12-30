@@ -16,6 +16,17 @@ version can change the catalog format or a command.
   a catalog, such as `pantry catalog add`, `pantry store`, and
   `pantry site`, stop only on errors and don't print warnings. No check
   gives a warning yet, so output is unchanged.
+- Catalog entries can have the statuses `experimental`, `broken`,
+  `deprecated`, and `retired`, and the optional fields `replaced_by` and
+  `hidden`. `pantry show` prints `replaced by` and `hidden`, and
+  `pantry list` colors the new statuses. Install, list filtering, and
+  the catalog site don't act on them yet. Pantry 0.7.0 and earlier
+  reject a catalog that uses them.
+- `pantry validate` requires `caveats` on a `broken` entry, and
+  `replaced_by` or `caveats` on a `deprecated` or `retired` one. It
+  rejects `replaced_by` on any other entry, a `replaced_by` that names
+  the entry itself or an entry not in the catalog, and a `requires`
+  that names a `retired` entry from an entry that isn't retired.
 
 ## 0.7.0 - 2026-12-27
 
