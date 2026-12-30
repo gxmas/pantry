@@ -248,6 +248,43 @@ evil =
       , "      note: " <> quoted (payload 4)
       ]
 
+-- | 'richYaml' with more entries appended to its components.
+richWith :: [Text] -> Catalog
+richWith extra = parseOrFail (richYaml (Just "mycat") <> Text.unlines extra)
+
+-- | A referenced entry in the workflow category with this status and
+-- these extra lines.
+statusEntry :: Text -> Text -> [Text] -> [Text]
+statusEntry name status extra =
+  [ "  - name: " <> name
+  , "    type: agent"
+  , "    category: workflow"
+  , "    status: " <> status
+  , "    works_with: [codex]"
+  , "    invocation: auto"
+  , "    description: Entry " <> name <> "."
+  ]
+    <> extra
+    <> [ "    source:"
+       , "      license: MIT"
+       , "      repo: https://example.com/up"
+       , "      path: up/" <> name
+       , "      commit: " <> commitA
+       ]
+
+-- | One hidden entry and one retired entry, neither of which the site shows.
+unlistedEntries :: [Text]
+unlistedEntries =
+  statusEntry "hid-one" "ready" ["    hidden: true"]
+    <> statusEntry "ret-one" "retired" ["    replaced_by: alpha"]
+
+-- | One entry of each new status the site shows.
+newStatusEntries :: [Text]
+newStatusEntries =
+  statusEntry "exp-one" "experimental" []
+    <> statusEntry "brk-one" "broken" ["    caveats: Fails on start."]
+    <> statusEntry "dep-one" "deprecated" ["    replaced_by: alpha"]
+
 emptyCatalog :: Catalog
 emptyCatalog =
   parseOrFail "format: 1\ncategories:\n  workflow: Meaning of the workflow section.\ncomponents: []\n"
@@ -355,6 +392,44 @@ spec = describe "site" $ do
       let links = hrefs (render defaultSiteOptions)
       links `shouldSatisfy` elem "#alpha"
       links `shouldSatisfy` elem "#plan-one"
+
+  describe "renderSite: statuses and unlisted entries" $ do
+    let classes = attrValues "class"
+        hasRule status html = (".status-" <> status <> " .stamp{color:") `Text.isInfixOf` html
+
+    it "leaves out hidden and retired entries, and doesn't count them" $ do
+      let html = renderSite defaultSiteOptions "mycat" (richWith unlistedEntries)
+      forM_ ["hid-one", "ret-one"] $ \n -> do
+        html `shouldNotSatisfy` (`shows'` n)
+        ids html `shouldSatisfy` notElem n
+      html `shouldSatisfy` (`shows'` "4 entries")
+
+    it "leaves the retired status out of the status filter" $ do
+      let html = renderSite defaultSiteOptions "mycat" (richWith unlistedEntries)
+      attrValues "value" html `shouldSatisfy` notElem "retired"
+      classes html `shouldSatisfy` notElem "entry status-retired"
+
+    it "renders a catalog with unlisted entries as if they weren't there" $
+      renderSite defaultSiteOptions "mycat" (richWith unlistedEntries) `shouldBe` render defaultSiteOptions
+
+    it "shows a requires naming a hidden entry as text, without a link" $ do
+      let extra = statusEntry "needs-hidden" "ready" ["    requires: [hid-one]"] <> statusEntry "hid-one" "ready" ["    hidden: true"]
+          html = renderSite defaultSiteOptions "mycat" (richWith extra)
+      html `shouldSatisfy` (`shows'` "hid-one")
+      hrefs html `shouldSatisfy` notElem "#hid-one"
+      ids html `shouldSatisfy` notElem "hid-one"
+
+    it "stamps each shown new status, counts it, and offers it in the filter" $ do
+      let html = renderSite defaultSiteOptions "mycat" (richWith newStatusEntries)
+      html `shouldSatisfy` (`shows'` "7 entries")
+      forM_ ["experimental", "broken", "deprecated"] $ \st -> do
+        classes html `shouldSatisfy` elem ("entry status-" <> st)
+        attrValues "value" html `shouldSatisfy` elem st
+        html `shouldSatisfy` hasRule st
+
+    it "has a stamp rule for every new status" $
+      forM_ ["experimental", "broken", "deprecated", "retired"] $ \st ->
+        render defaultSiteOptions `shouldSatisfy` hasRule st
 
   describe "renderSite: categories" $ do
     it "has sections only for categories with entries, with their meanings" $ do
