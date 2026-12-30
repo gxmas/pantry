@@ -373,6 +373,27 @@ spec = do
     it "rejects status on a planned entry, whatever the status" $
       checkEntries [Ent "alpha" Nothing ["    status: retired", caveats]] [Want 16 13 ["status"]]
 
+  describe "summary" $ do
+    let summary t = "    summary: " <> t
+        tooLong = "summary is longer than 60 characters"
+    it "accepts a summary of 60 characters without a warning" $
+      checkEntries [Ent "alpha" (Just "ready") [summary (Text.replicate 60 "a")]] []
+    it "counts characters, not bytes" $
+      checkEntries [Ent "alpha" (Just "ready") [summary (Text.replicate 60 "\233")]] []
+    it "warns about a summary of 61 characters, at summary" $
+      checkEntries [Ent "alpha" (Just "ready") [summary (Text.replicate 61 "a")]] [Want 18 14 [tooLong]]
+    it "warns about a long summary on a planned entry" $
+      checkEntries [Ent "alpha" Nothing [summary (Text.replicate 61 "a")]] [Want 16 14 [tooLong]]
+    it "reports a long summary as a warning, not an error" $
+      withScratchDir $ \scratch -> do
+        writeFile (scratch </> "catalog.yaml") (entriesCatalog [Ent "alpha" (Just "ready") [summary (Text.replicate 61 "a")]])
+        diagnostics <- validateDir scratch
+        map diagnosticSeverity diagnostics `shouldBe` [Warning]
+    it "rejects an empty summary" $
+      checkEntries [Ent "alpha" (Just "ready") [summary "\"\""]] [Want 18 14 ["summary", "empty"]]
+    it "rejects a summary that isn't a string" $
+      checkEntries [Ent "alpha" (Just "ready") [summary "[a, b]"]] [Want 18 14 ["summary", "string"]]
+
   describe "path" $ do
     mapM_ checkFixture pathCases
     it "rejects an absolute path, even when it holds a component with a LICENSE" $

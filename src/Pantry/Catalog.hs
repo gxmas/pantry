@@ -66,6 +66,8 @@ data Component = Component
   , componentWorksWith :: [Tool]
   , componentInvocation :: Invocation
   , componentDescription :: Text
+  , componentSummary :: Maybe (Located Text)
+  -- ^ A short label for listings. Falls back to the description.
   , componentUseWhen :: [Text]
   , componentRequires :: [Located Text]
   , componentIncludes :: [Include]
@@ -163,6 +165,7 @@ data EntryOutline = EntryOutline
   , entryCaveats :: Maybe Text
   -- ^ 'Nothing' when @caveats@ is missing or empty.
   , entryReplacedBy :: Maybe (Located Text)
+  , entrySummary :: Maybe (Located Text)
   , entryPlanned :: Bool
   -- ^ Has neither @path@ nor @source.commit@.
   }
@@ -192,6 +195,7 @@ outlineCatalog bytes = case decodeDocument "catalog.yaml" bytes of
         , entryStatus = get "status" (located (oneOf statuses))
         , entryCaveats = get "caveats" text
         , entryReplacedBy = get "replaced_by" (located text)
+        , entrySummary = get "summary" (located text)
         , entryPlanned = isNothing (field "path" node) && isNothing (field "source" node >>= field "commit")
         }
       where
@@ -244,6 +248,7 @@ component node =
       <*> (((,) <$> availability fs <*> required "works_with" (located (list (oneOf tools))) fs) `andThen` toolsFor)
       <*> required "invocation" (oneOf invocations) fs
       <*> required "description" text fs
+      <*> optional "summary" (located text) fs
       <*> optionalList "use_when" text fs
       <*> optionalList "requires" (located text) fs
       <*> optionalList "includes" (const include) fs
@@ -253,8 +258,8 @@ component node =
     )
       `andThen` singleFileTools fs
   where
-    build name ty category tags ((avail, src), works) invocation description useWhen requires includes caveats replacedBy hidden =
-      Component name ty category tags avail works invocation description useWhen requires includes caveats src replacedBy (hidden == Just True)
+    build name ty category tags ((avail, src), works) invocation description summary useWhen requires includes caveats replacedBy hidden =
+      Component name ty category tags avail works invocation description summary useWhen requires includes caveats src replacedBy (hidden == Just True)
 
 -- | A referenced agent whose @source.path@ names one file installs into
 -- the one tool that file is for, so @works_with@ must name exactly it.
@@ -288,7 +293,7 @@ toolsFor (avail, Located pos works) = case (fst avail, works) of
 componentFields :: [Text]
 componentFields =
   [ "name", "type", "category", "tags", "path", "status", "works_with", "invocation"
-  , "description", "use_when", "requires", "includes", "caveats", "source"
+  , "description", "summary", "use_when", "requires", "includes", "caveats", "source"
   , "replaced_by", "hidden"
   ]
 

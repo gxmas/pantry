@@ -124,7 +124,7 @@ checkEntries outline =
       , locValue r `Set.notMember` names
       ]
 
--- | Warnings that span entries. They don't make the catalog invalid.
+-- | Warnings about entries. They don't make the catalog invalid.
 entryWarnings :: Outline -> [Problem]
 entryWarnings outline =
   -- Install refuses a broken entry without --force, so an entry that
@@ -135,9 +135,18 @@ entryWarnings outline =
   , r <- entryRequires e
   , locValue r `Set.member` broken
   ]
+    <> [ at s ("summary is longer than " <> Text.pack (show summaryLimit) <> " characters")
+       | e <- entries
+       , Just s <- [entrySummary e]
+       , Text.length (locValue s) > summaryLimit
+       ]
   where
     entries = outlineEntries outline
     broken = Set.fromList [locValue n | e <- entries, statusOf e == Just Broken, Just n <- [entryName e]]
+
+-- | The longest @summary@ that doesn't draw a warning.
+summaryLimit :: Int
+summaryLimit = 60
 
 -- | Checks that read the disk: each stored entry's path.
 checkFiles :: FilePath -> Outline -> IO [Problem]

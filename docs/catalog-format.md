@@ -95,6 +95,12 @@ optional are required for every entry, whatever its `type`.
 - `invocation`: `manual` (you start it, such as with `/tldr`) | `auto` (the
   model starts it when the request matches).
 - `description`: what you get, in one line.
+- `summary`: optional. A short label for `pantry list`, which shows it
+  instead of `description` when it's set. Keep it to 60 characters or
+  less: `pantry validate` warns about a longer one, but the catalog stays
+  valid. Pantry 0.8.0 is the first version that reads `summary`, and older
+  versions reject a catalog that uses it, so say in your catalog's notes
+  which version it needs before you add one.
 - `use_when`: optional. A list of requests or situations it's meant
   for.
 - `requires`: optional. Other entries in the same catalog it needs
