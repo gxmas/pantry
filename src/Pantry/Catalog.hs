@@ -60,6 +60,9 @@ data Category = Category
 data Component = Component
   { componentName :: Located Text
   , componentType :: ComponentType
+  , componentVersion :: Maybe Text
+  -- ^ The entry's own version, as the catalog writes it. Pantry shows it
+  -- and never compares it.
   , componentCategory :: Located Text
   , componentTags :: [Text]
   , componentAvailability :: Availability
@@ -243,6 +246,7 @@ component node =
     ( build
       <$> required "name" (located safeName) fs
       <*> required "type" (oneOf componentTypes) fs
+      <*> optional "version" text fs
       <*> required "category" (located text) fs
       <*> optionalList "tags" text fs
       <*> (((,) <$> availability fs <*> required "works_with" (located (list (oneOf tools))) fs) `andThen` toolsFor)
@@ -258,8 +262,8 @@ component node =
     )
       `andThen` singleFileTools fs
   where
-    build name ty category tags ((avail, src), works) invocation description summary useWhen requires includes caveats replacedBy hidden =
-      Component name ty category tags avail works invocation description summary useWhen requires includes caveats src replacedBy (hidden == Just True)
+    build name ty version category tags ((avail, src), works) invocation description summary useWhen requires includes caveats replacedBy hidden =
+      Component name ty version category tags avail works invocation description summary useWhen requires includes caveats src replacedBy (hidden == Just True)
 
 -- | A referenced agent whose @source.path@ names one file installs into
 -- the one tool that file is for, so @works_with@ must name exactly it.
@@ -292,7 +296,7 @@ toolsFor (avail, Located pos works) = case (fst avail, works) of
 
 componentFields :: [Text]
 componentFields =
-  [ "name", "type", "category", "tags", "path", "status", "works_with", "invocation"
+  [ "name", "type", "version", "category", "tags", "path", "status", "works_with", "invocation"
   , "description", "summary", "use_when", "requires", "includes", "caveats", "source"
   , "replaced_by", "hidden"
   ]

@@ -388,7 +388,7 @@ cards. Entries are sorted by catalog name and then by entry name. When
 no entry matches, Pantry prints nothing on standard output.
 
 ```
-mine/shipit                                cli · needs work · claude-code, codex
+mine/shipit                        cli · 1.4.0 · needs work · claude-code, codex
     Tags a release, writes the notes from the commits since the last tag, and
     pushes both to the remote, so a release takes one command.
 
@@ -396,11 +396,12 @@ staples/write-skill                                              skill · planne
     Writes, revises, and reviews skills for Claude Code and Codex.
 ```
 
-- The first line has the full name, then the `type`, the status, and
-  the `works_with` tools joined by `, `, separated by ` · ` and
-  right-aligned to the screen width. The status is colored as in the
-  `--plain` table, and reads `needs work` for `needs-work`. An entry
-  with no tools leaves them out. When the line doesn't fit, two spaces
+- The first line has the full name, then the `type`, the `version` when
+  the entry has one, the status, and the `works_with` tools joined by
+  `, `, separated by ` · ` and right-aligned to the screen width. The
+  status is colored as in the `--plain` table, and reads `needs work`
+  for `needs-work`. An entry with no tools leaves them out, and one with
+  no `version` leaves it out. When the line doesn't fit, two spaces
   separate the name from the rest.
 - The full `description` follows, indented 4 spaces and wrapped at
   spaces to the screen width. A word longer than the line stays whole
@@ -512,6 +513,7 @@ on standard output:
 staples/plain
   description:     Rewords your last answer, or a file, link, or pasted text, so it reads clearly without cutting anything.
   type:            skill
+  version:         1.2.0
   category:        reading
   status:          ready
   works with:      claude-code, codex
@@ -530,6 +532,7 @@ The fields appear in this order:
 | `description` | `description`. |
 | `summary` | `summary`. |
 | `type` | `type`. |
+| `version` | `version`, as the catalog writes it. |
 | `category` | `category`. |
 | `tags` | `tags`, joined by `, `. |
 | `status` | `experimental`, `ready`, `needs-work`, `broken`, `deprecated`, `retired`, or `planned`. |

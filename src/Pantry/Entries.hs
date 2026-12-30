@@ -303,9 +303,10 @@ renderGroupedSpans screen entries =
 -- | What @pantry list --long@ prints: one card per entry, with a blank
 -- line between cards. Nothing when the list is empty.
 --
--- A card's first line is the full name, then the type, the status, and
--- the tools joined by @, @, separated by @ · @ and right-aligned to the
--- screen width, such as @skill · needs work · claude-code@. The status is
+-- A card's first line is the full name, then the type, the version when
+-- the entry has one, the status, and the tools joined by @, @, separated
+-- by @ · @ and right-aligned to the screen width, such as
+-- @skill · 1.2.0 · needs work · claude-code@. The status is
 -- in the style 'statusStyle' gives it, with spaces for hyphens. An entry
 -- with no tools leaves them out. When the line doesn't fit, two spaces
 -- separate the name from the rest.
@@ -317,7 +318,7 @@ renderLongSpans screen = intercalate [plainSpan "\n"] . map card
   where
     width = screenWidth screen
     card (Entry ref c) =
-      [plainSpan name, plainSpan (Text.replicate gap " " <> typeText (componentType c) <> " · "), styledSpan (statusStyle status) statusWords]
+      [plainSpan name, plainSpan (Text.replicate gap " " <> Text.intercalate " · " before <> " · "), styledSpan (statusStyle status) statusWords]
         <> [plainSpan (" · " <> Text.intercalate ", " (map toolText tools)) | not (null tools)]
         <> [plainSpan "\n"]
         <> [plainSpan ("    " <> l <> "\n") | l <- wrapToWidth (width - 4) (componentDescription c)]
@@ -326,8 +327,10 @@ renderLongSpans screen = intercalate [plainSpan "\n"] . map card
         status = componentStatus c
         statusWords = Text.replace "-" " " (statusText status)
         tools = componentWorksWith c
+        -- What comes before the status.
+        before = typeText (componentType c) : maybe [] pure (componentVersion c)
         rest =
-          Text.intercalate " · " ([typeText (componentType c), statusWords] <> [Text.intercalate ", " (map toolText tools) | not (null tools)])
+          Text.intercalate " · " (before <> [statusWords] <> [Text.intercalate ", " (map toolText tools) | not (null tools)])
         gap = max 2 (width - Text.length name - Text.length rest)
 
 -- | Splits text into lines of at most this many columns, breaking only
@@ -525,6 +528,7 @@ renderEntry (Entry ref c) =
         [ ("description", [componentDescription c])
         , ("summary", one (locValue <$> componentSummary c))
         , ("type", [typeText (componentType c)])
+        , ("version", one (componentVersion c))
         , ("category", [locValue (componentCategory c)])
         , ("tags", commas (componentTags c))
         , ("status", [statusText (componentStatus c)])

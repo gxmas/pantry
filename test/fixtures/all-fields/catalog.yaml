@@ -7,6 +7,7 @@ categories:
 components:
   - name: alpha
     type: skill
+    version: 1.4.0
     category: workflow
     tags: [explanation, extras]
     path: components/alpha

@@ -262,6 +262,7 @@ spec = do
   longSpec
   summarySpec
   namesSpec
+  versionSpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -1249,3 +1250,56 @@ namesSpec = describe "renderNamesSpans" $ do
         let rows = takeWhile (not . Text.null) (drop 1 (Text.lines (namesText (Screen True w) (map (ready "c") ["alpha", "beta", "delta", "epsilon", "eta", "gamma", "zeta"]))))
         rows `shouldSatisfy` all ((<= w) . Text.length)
         length rows `shouldSatisfy` (< 7)
+
+-- ---------------------------------------------------------------------
+
+-- | An entry with this version.
+versioned :: Text -> Text -> Entry
+versioned name v = entryIn "c" (refEntry name "skill" "explanation" "ready" "codex" <> "    version: " <> v <> "\n")
+
+versionSpec :: Spec
+versionSpec = describe "the version field" $ do
+  it "parses an entry without a version as Nothing" $
+    componentVersion (entryComponent skillEntry) `shouldBe` Nothing
+
+  it "parses the version as the catalog writes it" $ do
+    componentVersion (entryComponent (versioned "a" "1.2.0")) `shouldBe` Just "1.2.0"
+    componentVersion (entryComponent (versioned "a" "\"2024-06 beta\"")) `shouldBe` Just "2024-06 beta"
+
+  it "puts the version after the type on the first line of --long, right-aligned" $
+    forM_ [offScreen, Screen True 60] $ \screen ->
+      case Text.lines (longText screen [versioned "a" "1.2.0"]) of
+        first : _ -> do
+          Text.length first `shouldBe` screenWidth screen
+          first `shouldSatisfy` Text.isSuffixOf "  skill · 1.2.0 · ready · codex"
+        [] -> expectationFailure "no output"
+
+  it "keeps two spaces after the name in --long when the line doesn't fit" $
+    take 1 (Text.lines (longText (Screen True 20) [versioned "a" "1.2.0"]))
+      `shouldBe` ["c/a  skill · 1.2.0 · ready · codex"]
+
+  it "colors only the status in --long" $
+    [(st, t) | Span (Just st) t <- renderLongSpans offScreen [versioned "a" "1.2.0"]] `shouldBe` [(Green, "ready")]
+
+  it "adds nothing to --long without a version" $
+    take 1 (Text.lines (longText offScreen [skillEntry]))
+      `shouldBe` ["official/restate" <> Text.replicate 30 " " <> "skill · ready · claude-code, codex"]
+
+  it "shows version right after type in pantry show" $ do
+    let ls = Text.lines (renderEntry (versioned "a" "1.2.0"))
+    take 2 (drop 2 ls) `shouldBe` [fld "type" "skill", fld "version" "1.2.0"]
+
+  it "leaves version out of pantry show when it isn't set" $
+    renderEntry skillEntry `shouldNotSatisfy` Text.isInfixOf "  version:"
+
+  it "leaves the version out of --plain, the grouped format, and --names" $
+    forM_ [Plain, Grouped, Names] $ \fmt ->
+      forM_ [offScreen, terminal80] $ \screen ->
+        spansText (renderListSpans fmt screen [versioned "a" "1.2.0"]) `shouldNotSatisfy` Text.isInfixOf "1.2.0"
+
+  it "pantry show prints the version from the all-fields fixture" $ do
+    bytes <- BL.readFile ("test" </> "fixtures" </> "all-fields" </> "catalog.yaml")
+    catalog <- either (\ps -> fail ("all-fields does not parse: " <> show ps)) pure (parseCatalog bytes)
+    case [c | c <- catalogComponents catalog, locValue (componentName c) == "alpha"] of
+      [c] -> renderEntry (Entry (CatalogRef "full" Nothing "/cat") c) `shouldSatisfy` Text.isInfixOf (fld "version" "1.4.0" <> "\n")
+      _ -> expectationFailure "all-fields has no entry named alpha"

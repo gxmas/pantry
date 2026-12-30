@@ -54,6 +54,14 @@ optional are required for every entry, whatever its `type`.
   - `cli`: a program you install on your PATH and run by name.
   - `script`: a file that runs inside a project or component and isn't
     installed on its own, often called by something else.
+- `version`: optional. The entry's own version, as a string, such as
+  `1.2.0`. Pantry records it at install time and shows it in
+  `pantry status`, `pantry list --long`, and `pantry show`. Pantry never
+  compares versions: it still decides whether an update exists from the
+  entry's files and commits, so changing `version` without changing the
+  files is not an update. Pantry 0.8.0 is the first version that reads
+  `version`, and older versions reject a catalog that uses it, so say in
+  your catalog's notes which version it needs before you add one.
 - `category`: one key from `categories`.
 - `tags`: optional. A list of extra labels for themes that cut across
   categories.
