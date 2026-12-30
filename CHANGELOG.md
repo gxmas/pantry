@@ -39,6 +39,15 @@ version can change the catalog format or a command.
 - `pantry site` leaves out hidden and `retired` entries. The entry count
   and the filters cover only the entries shown, and a `requires` naming
   a left-out entry shows as text without a link.
+- **Breaking:** `pantry list` prints entries grouped by catalog by
+  default: a summary line, a bold heading per catalog (with its tools
+  when every entry shares them), names without the catalog prefix, and
+  a type only when it differs from the catalog's most common type. A
+  marker column flags entries that aren't ready (`!` needs work, `~`
+  planned), and a legend at the bottom lists the markers that appear. In
+  a terminal, descriptions are cut to the screen width with `…`. Scripts
+  that parse `pantry list` should switch to `pantry list --plain`, which
+  prints the old table byte for byte.
 
 ## 0.7.0 - 2026-12-27
 
