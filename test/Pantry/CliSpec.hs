@@ -9,7 +9,7 @@ import Options.Applicative
 import Pantry.Catalogs (Dirs (..))
 import Pantry.Cli (Command (..), parseArgs, parseInvocation, printable, versionString)
 import Pantry.Color (ColorWhen (..), renderSpans, spansText)
-import Pantry.Entries (Entry, Filter (..), ListFormat (..), Screen (..), loadEntries, noFilter, renderListSpans)
+import Pantry.Entries (Entry, Filter (..), ListFormat (..), Screen (..), loadEntries, matches, noFilter, renderListSpans)
 import System.Directory (canonicalizePath, createDirectory, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -235,15 +235,47 @@ listSpec = describe "list" $ do
           renderSpans False spans `shouldBe` pinnedText
           renderSpans True spans `shouldBe` pinnedColored
 
-    -- SPEC GAP: until the grouped, long, and names renderers land, every
-    -- format prints the --plain table.
-    it "prints the pinned table for every format" $
+    -- SPEC GAP: until the long and names renderers land, -l, --long, and
+    -- --names print the --plain table.
+    it "prints the pinned table with -l, --long, and --names" $
       withFixtureEntries $ \entries ->
-        forM_ [[], ["-l"], ["--long"], ["--names"]] $ \flags ->
+        forM_ [["-l"], ["--long"], ["--names"]] $ \flags ->
           forM_ screens $ \screen -> do
             let spans = renderListSpans (formatOf flags) screen entries
             renderSpans False spans `shouldBe` pinnedText
             renderSpans True spans `shouldBe` pinnedColored
+
+    it "prints the grouped layout with no format flag, with and without colors" $
+      withFixtureEntries $ \entries -> do
+        let spans = renderListSpans (formatOf []) (Screen False 80) entries
+        renderSpans False spans `shouldBe` groupedText
+        renderSpans True spans `shouldBe` groupedColored
+
+    it "cuts the grouped layout to the width of a terminal" $
+      withFixtureEntries $ \entries -> do
+        let out = renderSpans False (renderListSpans (formatOf []) (Screen True 60) entries)
+        Text.lines out `shouldSatisfy` all ((<= 60) . Text.length)
+        out `shouldSatisfy` Text.isInfixOf "\8230"
+
+    it "prints no escape codes without colors, in any format" $
+      withFixtureEntries $ \entries ->
+        forM_ [[], ["-l"], ["--names"], ["--plain"]] $ \flags ->
+          forM_ screens $ \screen ->
+            renderSpans False (renderListSpans (formatOf flags) screen entries)
+              `shouldNotSatisfy` Text.isInfixOf "\ESC"
+
+    it "prints nothing in any format when no entry matches" $
+      forM_ [[], ["-l"], ["--names"], ["--plain"]] $ \flags ->
+        forM_ screens $ \screen ->
+          renderListSpans (formatOf flags) screen [] `shouldBe` []
+
+    it "keeps only the entries that match a filter in the grouped layout" $
+      withFixtureEntries $ \entries -> do
+        let only f = renderSpans False (renderListSpans Grouped (Screen False 80) (filter (matches f) entries))
+        only noFilter {filterCatalog = Just "empty"}
+          `shouldBe` Text.unlines ["1 entry, 1 planned", "", "empty", "~ alpha  Does alpha things.", "", "~ planned"]
+        only noFilter {filterReady = True}
+          `shouldSatisfy` Text.isPrefixOf "2 entries\n\nfull\n"
   where
     formatFlags = ["-l", "--long", "--names", "--plain"]
     screens = [Screen True 40, Screen True 200, Screen False 80]
@@ -279,6 +311,50 @@ pinnedColored =
     , "full/eta      skill    \ESC[33mdeprecated\ESC[0m  claude-code               Deprecated in favor of beta, and hidden."
     , "full/gamma    hook     \ESC[32mready\ESC[0m       codex                     Referenced from upstream at a pinned commit."
     , "full/zeta     cli      \ESC[2mplanned\ESC[0m     claude-code               Planned CLI with no source."
+    ]
+
+-- | What @pantry list@ prints by default for the fixture catalogs, when
+-- standard output isn't a terminal.
+groupedText :: Text
+groupedText =
+  Text.unlines
+    [ "8 entries, 1 needs work, 4 planned"
+    , ""
+    , "empty"
+    , "~ alpha  Does alpha things."
+    , ""
+    , "full"
+    , "! alpha             claude-code, codex, cursor  Does alpha things, with \252n\239c\246d\233."
+    , "  beta     agent    claude-code                 Written in this catalog, no source."
+    , "~ delta    script   cursor                      Planned, upstream runs in Cursor."
+    , "~ epsilon  library  claude-code                 Planned library with no source."
+    , "  eta               claude-code                 Deprecated in favor of beta, and hidden."
+    , "  gamma    hook     codex                       Referenced from upstream at a pinned commit."
+    , "~ zeta     cli      claude-code                 Planned CLI with no source."
+    , ""
+    , "! needs work   ~ planned"
+    ]
+
+-- | What @pantry list --color always@ prints by default for the fixture
+-- catalogs, when standard output isn't a terminal.
+groupedColored :: Text
+groupedColored =
+  Text.unlines
+    [ "8 entries, 1 needs work, 4 planned"
+    , ""
+    , "\ESC[1mempty\ESC[0m"
+    , "\ESC[2m~\ESC[0m alpha  Does alpha things."
+    , ""
+    , "\ESC[1mfull\ESC[0m"
+    , "\ESC[33m!\ESC[0m alpha             claude-code, codex, cursor  Does alpha things, with \252n\239c\246d\233."
+    , "  beta     agent    claude-code                 Written in this catalog, no source."
+    , "\ESC[2m~\ESC[0m delta    script   cursor                      Planned, upstream runs in Cursor."
+    , "\ESC[2m~\ESC[0m epsilon  library  claude-code                 Planned library with no source."
+    , "  eta               claude-code                 Deprecated in favor of beta, and hidden."
+    , "  gamma    hook     codex                       Referenced from upstream at a pinned commit."
+    , "\ESC[2m~\ESC[0m zeta     cli      claude-code                 Planned CLI with no source."
+    , ""
+    , "\ESC[33m!\ESC[0m needs work   \ESC[2m~\ESC[0m planned"
     ]
 
 -- | Runs the action on the entries @pantry list@ reads when it follows

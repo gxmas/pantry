@@ -22,6 +22,7 @@ import Pantry.Catalog
   ( Catalog (..)
   , Component (..)
   , ComponentType (..)
+  , Status (..)
   , Tool (..)
   , parseCatalog
   )
@@ -257,6 +258,7 @@ spec = do
   renderEntriesSpansSpec
   renderEntrySpec
   statusesSpec
+  groupedSpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -800,3 +802,192 @@ statusesSpec = describe "the statuses beyond ready and needs-work" $ do
         out `shouldSatisfy` Text.isInfixOf (fld "replaced by" "beta" <> "\n")
         out `shouldSatisfy` Text.isInfixOf (fld "hidden" "yes" <> "\n")
       _ -> expectationFailure "all-fields has no entry named eta"
+
+-- ---------------------------------------------------------------------
+
+-- | A referenced entry in a catalog, with this description.
+described :: Text -> Text -> Text -> Text -> Text -> Text -> Entry
+described catalog name ty st tools desc =
+  entryIn catalog (Text.replace ("About " <> name <> ".") desc (refEntry name ty "explanation" st tools))
+
+-- | A planned entry in a catalog.
+plannedIn :: Text -> Text -> Text -> Text -> Entry
+plannedIn catalog name ty tools = entryIn catalog (plannedEntry name ty "workflow" tools)
+
+offScreen, terminal80 :: Screen
+offScreen = Screen False 80
+terminal80 = Screen True 80
+
+groupedText :: Screen -> [Entry] -> Text
+groupedText screen = spansText . renderGroupedSpans screen
+
+groupedSpec :: Spec
+groupedSpec = describe "renderGroupedSpans" $ do
+  let styled spans = [(st, t) | Span (Just st) t <- spans]
+      shared =
+        [ described "staples" "brief" "skill" "ready" "claude-code, codex" "Turns a skill idea into an authoring prompt."
+        , described "staples" "plain" "skill" "ready" "claude-code, codex" "Rewords text so it reads clearly."
+        ]
+
+  it "is what renderListSpans prints for the grouped format" $
+    forM_ [offScreen, terminal80, Screen True 30] $ \screen ->
+      renderListSpans Grouped screen shared `shouldBe` renderGroupedSpans screen shared
+
+  it "prints nothing for no entries" $ do
+    renderGroupedSpans offScreen [] `shouldBe` []
+    renderGroupedSpans terminal80 [] `shouldBe` []
+
+  it "puts shared tools on the heading, right-aligned to the widest row" $
+    groupedText offScreen shared
+      `shouldBe` Text.unlines
+        [ "2 entries"
+        , ""
+        , "staples" <> Text.replicate 24 " " <> "for claude-code, codex"
+        , "  brief  Turns a skill idea into an authoring prompt."
+        , "  plain  Rewords text so it reads clearly."
+        ]
+
+  it "treats the same tools in another order as shared" $
+    groupedText offScreen [described "c" "a" "skill" "ready" "codex, claude-code" "A.", described "c" "b" "skill" "ready" "claude-code, codex" "B."]
+      `shouldSatisfy` Text.isInfixOf "c  for claude-code, codex\n  a  A.\n  b  B.\n"
+
+  it "leaves the tools off the heading when every entry has none" $
+    groupedText offScreen [plannedIn "c" "idea" "skill" ""]
+      `shouldBe` Text.unlines ["1 entry, 1 planned", "", "c", "~ idea  Planned idea.", "", "~ planned"]
+
+  it "shows tools on each row when they differ, with - for none" $
+    groupedText offScreen
+      [ described "mix" "one" "skill" "ready" "claude-code" "One."
+      , described "mix" "two" "skill" "ready" "claude-code, codex" "Two."
+      , plannedIn "mix" "zed" "skill" ""
+      ]
+      `shouldBe` Text.unlines
+        [ "3 entries, 1 planned"
+        , ""
+        , "mix"
+        , "  one  claude-code         One."
+        , "  two  claude-code, codex  Two."
+        , "~ zed  -                   Planned zed."
+        , ""
+        , "~ planned"
+        ]
+
+  it "shows a type only when it differs from the most common type of the catalog" $
+    groupedText offScreen
+      [ described "c" "a" "skill" "ready" "codex" "A."
+      , described "c" "b" "cli" "ready" "codex" "B."
+      , described "c" "c" "skill" "ready" "codex" "C."
+      , described "d" "x" "agent" "ready" "codex" "X."
+      , described "d" "y" "agent" "ready" "codex" "Y."
+      ]
+      `shouldBe` Text.unlines
+        [ "5 entries"
+        , ""
+        , "c  for codex"
+        , "  a       A."
+        , "  b  cli  B."
+        , "  c       C."
+        , ""
+        , "d  for codex"
+        , "  x  X."
+        , "  y  Y."
+        ]
+
+  -- SPEC GAP: #4 doesn't say which type is the most common on a tie.
+  -- Pantry takes the first in the order of the catalog format's list.
+  it "takes the first type in the catalog format's order on a tie" $
+    groupedText offScreen [described "c" "a" "hook" "ready" "codex" "A.", described "c" "b" "agent" "ready" "codex" "B."]
+      `shouldSatisfy` Text.isInfixOf "  a  hook  A.\n  b        B.\n"
+
+  it "shows names without the catalog and one heading per catalog" $ do
+    let out = groupedText offScreen [skillEntry, agentEntry, hookReady]
+    out `shouldNotSatisfy` Text.isInfixOf "official/"
+    out `shouldNotSatisfy` Text.isInfixOf "mine/"
+    filter (`elem` ["mine", "official"]) (map (Text.takeWhile (/= ' ')) (Text.lines out)) `shouldBe` ["mine", "official"]
+
+  it "puts a blank line between the summary and each catalog, and ends every heading's tools at the same column" $
+    Text.lines (groupedText offScreen [skillEntry, agentEntry])
+      `shouldBe` ["2 entries", "", "mine" <> Text.replicate 11 " " <> "for cursor", "  helper  About helper.", "", "official  for claude-code, codex", "  restate  About restate."]
+
+  it "makes the catalog name bold" $
+    filter ((== Bold) . fst) (styled (renderGroupedSpans offScreen [skillEntry, agentEntry]))
+      `shouldBe` [(Bold, "mine"), (Bold, "official")]
+
+  describe "markers" $ do
+    it "marks needs-work with a yellow ! and lists it in the legend" $ do
+      let spans = renderGroupedSpans offScreen [needsWork, skillEntry]
+      spansText spans `shouldSatisfy` Text.isInfixOf "\n! rough"
+      spansText spans `shouldSatisfy` Text.isSuffixOf "\n\n! needs work\n"
+      filter ((/= Bold) . fst) (styled spans) `shouldBe` [(Yellow, "!"), (Yellow, "!")]
+
+    it "marks planned with a dim ~ and lists it in the legend" $ do
+      let spans = renderGroupedSpans offScreen [plannedCli, skillEntry]
+      spansText spans `shouldSatisfy` Text.isInfixOf "\n~ tool"
+      spansText spans `shouldSatisfy` Text.isSuffixOf "\n\n~ planned\n"
+      filter ((/= Bold) . fst) (styled spans) `shouldBe` [(Dim, "~"), (Dim, "~")]
+
+    it "lists both markers in one legend line, needs work first" $
+      Text.lines (groupedText offScreen [plannedCli, needsWork, skillEntry])
+        `shouldEndWith` ["", "! needs work   ~ planned"]
+
+    it "has no legend and blank markers when every entry is ready" $ do
+      let out = groupedText offScreen [skillEntry, agentEntry, hookReady]
+      Text.lines out `shouldSatisfy` all (\l -> not ("!" `Text.isPrefixOf` l || "~" `Text.isPrefixOf` l))
+      fmap fst (Text.unsnoc out) `shouldSatisfy` maybe False (not . Text.isSuffixOf "\n")
+      styled (renderGroupedSpans offScreen [skillEntry]) `shouldBe` [(Bold, "official")]
+
+    it "gives only needs-work and planned a marker for now" $
+      [s | s <- Nothing : map Just [minBound .. maxBound], statusMarker s /= Nothing]
+        `shouldBe` [Nothing, Just NeedsWork]
+
+  describe "summary line" $ do
+    it "counts entries, and needs-work and planned entries when there are any" $ do
+      summaryText [Just Ready] `shouldBe` "1 entry"
+      summaryText [Just Ready, Just Ready] `shouldBe` "2 entries"
+      summaryText [Just NeedsWork] `shouldBe` "1 entry, 1 needs work"
+      summaryText [Just NeedsWork, Just NeedsWork, Nothing, Just Ready] `shouldBe` "4 entries, 2 need work, 1 planned"
+      summaryText [Nothing, Nothing] `shouldBe` "2 entries, 2 planned"
+
+    it "is the first line" $
+      take 1 (Text.lines (groupedText offScreen [needsWork, plannedCli])) `shouldBe` ["2 entries, 1 needs work, 1 planned"]
+
+  describe "cutting descriptions" $ do
+    let long = Text.unwords (replicate 30 "word")
+        entries = [described "c" "a" "skill" "ready" "codex" long, described "c" "bb" "skill" "needs-work" "codex" "Short."]
+
+    it "cuts each row to 80 columns with … in a terminal" $ do
+      let out = groupedText terminal80 entries
+      Text.lines out `shouldSatisfy` all ((<= 80) . Text.length)
+      Text.lines out `shouldContain` ["  a   " <> Text.stripEnd (Text.take 73 long) <> "…"]
+      out `shouldSatisfy` Text.isInfixOf "! bb  Short.\n"
+
+    it "right-aligns the shared tools to the screen width in a terminal" $
+      Text.lines (groupedText terminal80 entries) !! 2 `shouldBe` "c" <> Text.replicate 70 " " <> "for codex"
+
+    it "cuts to the screen width it's given" $
+      Text.lines (groupedText (Screen True 40) entries) `shouldSatisfy` all ((<= 40) . Text.length)
+
+    it "never cuts when not in a terminal, whatever the width" $
+      forM_ [Screen False 80, Screen False 20] $ \screen -> do
+        let out = groupedText screen entries
+        out `shouldSatisfy` Text.isInfixOf ("  a   " <> long <> "\n")
+        out `shouldNotSatisfy` Text.isInfixOf "…"
+
+    it "doesn't cut a row that fits" $
+      groupedText terminal80 shared `shouldNotSatisfy` Text.isInfixOf "…"
+
+  describe "cutToWidth" $ do
+    it "keeps text that fits" $ do
+      cutToWidth 5 "abcde" `shouldBe` "abcde"
+      cutToWidth 10 "abc" `shouldBe` "abc"
+
+    it "ends cut text with … within the width" $
+      cutToWidth 5 "abcdefgh" `shouldBe` "abcd…"
+
+    it "drops spaces before the …" $ do
+      cutToWidth 6 "abc defgh" `shouldBe` "abc d…"
+      cutToWidth 5 "abc defgh" `shouldBe` "abc…"
+
+    it "gives … alone when there's no room" $ do
+      cutToWidth 1 "abc" `shouldBe` "…"
+      cutToWidth 0 "abc" `shouldBe` "…"

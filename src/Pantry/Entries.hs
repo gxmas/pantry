@@ -21,17 +21,31 @@ module Pantry.Entries
   , ListFormat (..)
   , Screen (..)
   , renderListSpans
+  , renderGroupedSpans
   , renderEntries
   , renderEntriesSpans
   , renderEntry
   , typeText
   , toolText
+
+    -- * Pieces of the list formats
+  , Marker (..)
+  , markers
+  , statusMarker
+  , markerSpan
+  , legendSpans
+  , summaryText
+  , byCatalog
+  , cutToWidth
+  , componentStatus
   ) where
 
 import Data.ByteString qualified as BS
 import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.ByteString.Lazy qualified as BL
-import Data.List (sortOn)
+import Data.List (groupBy, nub, sortOn)
+import Data.Function (on)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
@@ -136,13 +150,13 @@ matches f (Entry ref c) =
     , maybe True (== componentType c) (filterType f)
     , maybe True (`elem` componentWorksWith c) (filterTool f)
     , maybe True (== locValue (componentCategory c)) (filterCategory f)
-    , not (filterReady f) || status c == Just Ready
+    , not (filterReady f) || componentStatus c == Just Ready
     ]
 
 -- | Whether listings show the entry without being asked to: 'False' for
 -- a hidden or retired entry.
 isListed :: Component -> Bool
-isListed c = not (componentHidden c) && status c /= Just Retired
+isListed c = not (componentHidden c) && componentStatus c /= Just Retired
 
 -- | The result of looking up the argument of @pantry show@.
 data Lookup
@@ -188,14 +202,162 @@ data Screen = Screen
   deriving stock (Eq, Show)
 
 -- | What @pantry list@ prints on standard output for these entries in the
--- format. 'Plain' is the table of 'renderEntriesSpans'. The other formats
--- print the same table for now.
+-- format. 'Grouped' is 'renderGroupedSpans' and 'Plain' is the table of
+-- 'renderEntriesSpans'. 'Long' and 'Names' print the 'Plain' table for
+-- now.
 renderListSpans :: ListFormat -> Screen -> [Entry] -> [Span]
-renderListSpans format _ entries = case format of
-  Grouped -> renderEntriesSpans entries
+renderListSpans format screen entries = case format of
+  Grouped -> renderGroupedSpans screen entries
   Long -> renderEntriesSpans entries
   Names -> renderEntriesSpans entries
   Plain -> renderEntriesSpans entries
+
+-- | What @pantry list@ prints by default: a summary line, then one block
+-- per catalog, then a legend of the markers that appear. Nothing when the
+-- list is empty.
+--
+-- A block is a bold heading with the catalog name, then one row per
+-- entry: a marker (see 'markers'), the name without the catalog, the type
+-- when it differs from the most common type of the catalog, the tools
+-- when the entries of the catalog don't all share them, and the
+-- description. Shared tools go on the heading, right-aligned to the
+-- widest row or the screen width, whichever is less. Each block is
+-- aligned on its own.
+--
+-- In a terminal, each description is cut with 'cutToWidth' so its row
+-- fits the screen width. Otherwise nothing is cut.
+renderGroupedSpans :: Screen -> [Entry] -> [Span]
+renderGroupedSpans _ [] = []
+renderGroupedSpans screen entries =
+  [plainSpan (summaryText statuses <> "\n")]
+    <> concat [plainSpan "\n" : heading name tools <> tableSpans rows | (name, tools, rows, _) <- blocks]
+    <> legend
+  where
+    statuses = map (componentStatus . entryComponent) entries
+    legend = case legendSpans statuses of
+      [] -> []
+      ls -> plainSpan "\n" : ls
+    blocks = map block (byCatalog entries)
+    -- The column the heading's tools end at.
+    edge = minimum [screenWidth screen, maximum [w | (_, _, _, ws) <- blocks, w <- ws]]
+    heading name tools =
+      styledSpan Bold name
+        : case tools of
+          [] -> [plainSpan "\n"]
+          _ ->
+            let for = "for " <> Text.intercalate ", " (map toolText tools)
+                gap = max 2 (edge - Text.length name - Text.length for)
+             in [plainSpan (Text.replicate gap " " <> for <> "\n")]
+    -- The catalog name, its shared tools, its rows as cells, and the width
+    -- of each row.
+    block (name, es) = (name, fromMaybe [] shared, map cells es, map rowWidth es)
+      where
+        components = map entryComponent es
+        shared = case nub (map toolSet components) of
+          [ts] -> Just ts
+          _ -> Nothing
+        common = mostCommon (map componentType components)
+        typeOf c = if componentType c == common then "" else typeText (componentType c)
+        toolsOf c = case componentWorksWith c of
+          [] -> "-"
+          ts -> Text.intercalate ", " (map toolText ts)
+        showTypes = any (not . Text.null . typeOf) components
+        middle c = [typeOf c | showTypes] <> [toolsOf c | isNothing shared]
+        nameOf c = locValue (componentName c)
+        -- Everything before the description: the marker, a space, the
+        -- name, and the middle columns, each padded and followed by two
+        -- spaces.
+        prefix =
+          sum
+            [ w + 2
+            | w <- foldr (zipWith max . map Text.length) (repeat 0) [nameOf c : middle c | c <- components]
+            ]
+            + 2
+        describe c
+          | screenIsTerminal screen = cutToWidth (screenWidth screen - prefix) (componentDescription c)
+          | otherwise = componentDescription c
+        cells (Entry _ c) =
+          [markerSpan (componentStatus c), plainSpan " ", plainSpan (nameOf c)]
+            : map (pure . plainSpan) (middle c)
+            <> [[plainSpan (describe c)]]
+        rowWidth (Entry _ c) = prefix + Text.length (describe c)
+    toolSet c = sortOn fromEnum (nub (componentWorksWith c))
+
+-- | The most common value, the first in 'Enum' order on a tie. The list
+-- must not be empty.
+mostCommon :: (Eq a, Enum a) => [a] -> a
+mostCommon xs = toEnum (negate (snd (maximum [(length (filter (== x) xs), negate (fromEnum x)) | x <- nub xs])))
+
+-- | The entries of each catalog, sorted by catalog name, keeping the order
+-- of the entries within each catalog.
+byCatalog :: [Entry] -> [(Text, [Entry])]
+byCatalog entries =
+  [ (refName (entryCatalog e), group')
+  | group'@(e : _) <- groupBy ((==) `on` (refName . entryCatalog)) (sortOn (refName . entryCatalog) entries)
+  ]
+
+-- | How the list formats mark an entry that isn't ready.
+data Marker = Marker
+  { markerChar :: Char
+  , markerStyle :: Style
+  , markerLegend :: Text
+  -- ^ What the legend says the marker means.
+  , markerCount :: (Text, Text)
+  -- ^ What the summary line says after a count of one, and after any
+  -- other count, such as @needs work@ and @need work@.
+  }
+  deriving stock (Eq, Show)
+
+-- | The marker of each status that has one, in the order the legend and
+-- the summary line list them. 'Nothing' is planned. A ready entry has no
+-- marker.
+markers :: [(Maybe Status, Marker)]
+markers =
+  [ (Just NeedsWork, Marker '!' Yellow "needs work" ("needs work", "need work"))
+  , (Nothing, Marker '~' Dim "planned" ("planned", "planned"))
+  ]
+
+-- | The marker of a status, from 'markers'.
+statusMarker :: Maybe Status -> Maybe Marker
+statusMarker s = lookup s markers
+
+-- | The marker column of a row: the marker in its style, or a space.
+markerSpan :: Maybe Status -> Span
+markerSpan s = case statusMarker s of
+  Just m -> styledSpan (markerStyle m) (Text.singleton (markerChar m))
+  Nothing -> plainSpan " "
+
+-- | The legend line for the markers of these statuses, in the order of
+-- 'markers', such as @! needs work   ~ planned@ and a newline. Empty when
+-- no status has a marker.
+legendSpans :: [Maybe Status] -> [Span]
+legendSpans statuses = case [m | (s, m) <- markers, s `elem` statuses] of
+  [] -> []
+  ms -> intercalateSpans [plainSpan "   "] (map item ms) <> [plainSpan "\n"]
+  where
+    item m = [styledSpan (markerStyle m) (Text.singleton (markerChar m)), plainSpan (" " <> markerLegend m)]
+    intercalateSpans sep = \case
+      [] -> []
+      x : xs -> x <> concatMap (sep <>) xs
+
+-- | The summary line, without a newline: the number of entries, then the
+-- count of each status in 'markers' that appears, such as
+-- @18 entries, 2 need work, 1 planned@.
+summaryText :: [Maybe Status] -> Text
+summaryText statuses =
+  Text.intercalate ", " (counted (length statuses) ("entry", "entries") : [counted n (markerCount m) | (s, m) <- markers, let n = length (filter (== s) statuses), n > 0])
+  where
+    counted n (one, many) = Text.pack (show n) <> " " <> if n == 1 then one else many
+
+-- | Fits text into this many columns: unchanged when it fits, otherwise
+-- cut, with trailing spaces dropped, and ended with @…@. Counts one column
+-- per character. Gives @…@ alone when there's room for at most one
+-- column.
+cutToWidth :: Int -> Text -> Text
+cutToWidth n t
+  | Text.length t <= n = t
+  | n <= 1 = "…"
+  | otherwise = Text.stripEnd (Text.take (n - 1) t) <> "…"
 
 -- | What @pantry list --plain@ prints on standard output for these
 -- entries: the header and one line per entry, or nothing when the list
@@ -214,7 +376,7 @@ renderEntriesSpans entries = tableSpans (map (map pure) (header : map columns en
     columns (Entry ref c) =
       [ plainSpan (refName ref <> "/" <> locValue (componentName c))
       , plainSpan (typeText (componentType c))
-      , styledSpan (statusStyle (status c)) (statusText (status c))
+      , styledSpan (statusStyle (componentStatus c)) (statusText (componentStatus c))
       , plainSpan $ case componentWorksWith c of
           [] -> "-"
           tools -> Text.intercalate "," (map toolText tools)
@@ -248,7 +410,7 @@ renderEntry (Entry ref c) =
         , ("type", [typeText (componentType c)])
         , ("category", [locValue (componentCategory c)])
         , ("tags", commas (componentTags c))
-        , ("status", [statusText (status c)])
+        , ("status", [statusText (componentStatus c)])
         , ("replaced by", one (locValue <$> componentReplacedBy c))
         , ("hidden", ["yes" | componentHidden c])
         , ("works with", commas (map toolText (componentWorksWith c)))
@@ -276,8 +438,8 @@ renderEntry (Entry ref c) =
       IncludeScript -> "script"
 
 -- | 'Nothing' for a planned entry.
-status :: Component -> Maybe Status
-status c = case componentAvailability c of
+componentStatus :: Component -> Maybe Status
+componentStatus c = case componentAvailability c of
   Stored {storedStatus = s} -> Just s
   Referenced {referencedStatus = s} -> Just s
   Planned -> Nothing
