@@ -28,6 +28,9 @@ version can change the catalog format or a command.
   that names a `retired` entry from an entry that isn't retired. It
   warns about a `requires` that names a `broken` entry from an entry
   that isn't broken.
+- `pantry list --plain` prints the table `pantry list` prints now. Scripts
+  that parse `pantry list` can pass it and keep the same output when the
+  default changes.
 
 ## 0.7.0 - 2026-12-27
 

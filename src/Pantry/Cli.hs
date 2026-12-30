@@ -21,7 +21,7 @@ import Data.Version (showVersion)
 import Options.Applicative
 import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
-import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans)
+import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans, widthFor)
 import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Tool (..))
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
@@ -49,8 +49,8 @@ data Command
     CatalogRemove Text
   | -- | Fetch the latest commit of these catalogs, or of all of them.
     CatalogUpdate [Text]
-  | -- | List the entries of every catalog that match.
-    List Filter
+  | -- | List the entries of every catalog that match, in the format.
+    List Filter ListFormat
   | -- | Show one entry.
     Show Text
   | -- | Install entries: names, @--tool@, @--force@, @--yes@.
@@ -115,13 +115,14 @@ run out = \case
       Right results -> do
         mapM_ ((putText out) . renderUpdate) results
         unless (all succeeded results) exitFailure
-  List f -> do
+  List f format -> do
     dirs <- defaultDirs
     (entries, skipped, names) <- load dirs
     case filterCatalog f of
       Just c | c `notElem` names -> (failWith out) (UnknownCatalog c)
       _ -> pure ()
-    putSpans out (renderEntriesSpans (filter (matches f) entries))
+    screen <- Screen <$> hIsTerminalDevice stdout <*> widthFor stdout
+    putSpans out (renderListSpans format screen (filter (matches f) entries))
     unless (all isNote skipped) exitFailure
   Show arg -> do
     dirs <- defaultDirs
@@ -540,13 +541,15 @@ commands =
         <> command
           "list"
           ( info
-              ( fmap List $
-                  Filter
-                    <$> optional (strOption (long "catalog" <> metavar "NAME" <> help "Only entries in this catalog"))
-                    <*> optional (option (enumReader (Text.unpack . typeText)) (long "type" <> metavar "TYPE" <> help "Only entries of this type: skill, agent, hook, script, library, or cli"))
-                    <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Only entries that work with this tool: claude-code, codex, or cursor"))
-                    <*> optional (strOption (long "category" <> metavar "NAME" <> help "Only entries in this category"))
-                    <*> switch (long "ready" <> help "Only entries with status ready")
+              ( List
+                  <$> ( Filter
+                          <$> optional (strOption (long "catalog" <> metavar "NAME" <> help "Only entries in this catalog"))
+                          <*> optional (option (enumReader (Text.unpack . typeText)) (long "type" <> metavar "TYPE" <> help "Only entries of this type: skill, agent, hook, script, library, or cli"))
+                          <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Only entries that work with this tool: claude-code, codex, or cursor"))
+                          <*> optional (strOption (long "category" <> metavar "NAME" <> help "Only entries in this category"))
+                          <*> switch (long "ready" <> help "Only entries with status ready")
+                      )
+                  <*> listFormatOption
               )
               (progDesc "List the entries in your catalogs.")
           )
@@ -631,6 +634,15 @@ commands =
             (progDesc "Check a catalog against the catalog format.")
         )
     )
+
+-- | The format of @pantry list@: @-l@ or @--long@, @--names@, or
+-- @--plain@. Only one can be given. Without any, 'Grouped'.
+listFormatOption :: Parser ListFormat
+listFormatOption =
+  flag' Long (short 'l' <> long "long" <> help "One card per entry (prints the --plain table for now)")
+    <|> flag' Names (long "names" <> help "Entry names only (prints the --plain table for now)")
+    <|> flag' Plain (long "plain" <> help "One table row per entry, for scripts")
+    <|> pure Grouped
 
 -- | @--dir DIR@, the catalog directory, defaulting to the current one.
 dirOption :: Parser FilePath

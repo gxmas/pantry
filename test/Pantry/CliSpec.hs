@@ -1,10 +1,19 @@
 module Pantry.CliSpec (spec) where
 
+import Control.Exception (bracket)
+import Control.Monad (forM_)
 import Data.List (isPrefixOf)
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Options.Applicative
+import Pantry.Catalogs (Dirs (..))
 import Pantry.Cli (Command (..), parseArgs, parseInvocation, printable, versionString)
-import Pantry.Color (ColorWhen (..))
+import Pantry.Color (ColorWhen (..), renderSpans, spansText)
+import Pantry.Entries (Entry, Filter (..), ListFormat (..), Screen (..), loadEntries, noFilter, renderListSpans)
+import System.Directory (canonicalizePath, createDirectory, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
+import System.IO (hClose, openTempFile)
 import Test.Hspec
 
 -- | What pantry prints and how it exits, when parsing stops early.
@@ -30,6 +39,7 @@ invoked args = case parseInvocation args of
 spec :: Spec
 spec = do
   parseInvocationSpec
+  listSpec
   describe "--version" $
     it "prints the package version and exits successfully" $
       rendered ["--version"] `shouldBe` Just (versionString, ExitSuccess)
@@ -185,3 +195,121 @@ parseInvocationSpec = describe "parseInvocation" $ do
     case parseInvocation [] of
       Failure _ -> pure ()
       _ -> expectationFailure "expected the help text"
+
+listSpec :: Spec
+listSpec = describe "list" $ do
+  it "parses with no options as the grouped format and no filter" $
+    parsed ["list"] `shouldBe` Just (List noFilter Grouped)
+
+  it "takes -l and --long, --names, and --plain" $ do
+    parsed ["list", "-l"] `shouldBe` Just (List noFilter Long)
+    parsed ["list", "--long"] `shouldBe` Just (List noFilter Long)
+    parsed ["list", "--names"] `shouldBe` Just (List noFilter Names)
+    parsed ["list", "--plain"] `shouldBe` Just (List noFilter Plain)
+
+  it "takes a format with filters, before or after them" $ do
+    parsed ["list", "--plain", "--ready", "--catalog", "mine"]
+      `shouldBe` Just (List noFilter {filterCatalog = Just "mine", filterReady = True} Plain)
+    parsed ["list", "--catalog", "mine", "-l"]
+      `shouldBe` Just (List noFilter {filterCatalog = Just "mine"} Long)
+
+  it "rejects two format flags" $
+    forM_
+      [ [a, b]
+      | a <- formatFlags
+      , b <- formatFlags
+      ]
+      $ \flags -> parsed ("list" : flags) `shouldBe` Nothing
+
+  it "rejects two format flags with a filter between them" $
+    parsed ["list", "--plain", "--ready", "--names"] `shouldBe` Nothing
+
+  describe "output for the fixture catalogs" $ do
+    -- These pin what pantry list printed before it had format flags.
+    -- --plain must keep printing it, byte for byte.
+    it "prints the pinned table with --plain, with and without colors" $
+      withFixtureEntries $ \entries ->
+        forM_ screens $ \screen -> do
+          let spans = renderListSpans (formatOf ["--plain"]) screen entries
+          spansText spans `shouldBe` pinnedText
+          renderSpans False spans `shouldBe` pinnedText
+          renderSpans True spans `shouldBe` pinnedColored
+
+    -- SPEC GAP: until the grouped, long, and names renderers land, every
+    -- format prints the --plain table.
+    it "prints the pinned table for every format" $
+      withFixtureEntries $ \entries ->
+        forM_ [[], ["-l"], ["--long"], ["--names"]] $ \flags ->
+          forM_ screens $ \screen -> do
+            let spans = renderListSpans (formatOf flags) screen entries
+            renderSpans False spans `shouldBe` pinnedText
+            renderSpans True spans `shouldBe` pinnedColored
+  where
+    formatFlags = ["-l", "--long", "--names", "--plain"]
+    screens = [Screen True 40, Screen True 200, Screen False 80]
+    formatOf flags = case parsed ("list" : flags) of
+      Just (List _ format) -> format
+      other -> error ("list " <> unwords flags <> " parsed as " <> show other)
+
+-- | What @pantry list@ printed for the fixture catalogs, without colors.
+pinnedText :: Text
+pinnedText =
+  Text.unlines
+    [ "NAME          TYPE     STATUS      TOOLS                     DESCRIPTION"
+    , "empty/alpha   skill    planned     -                         Does alpha things."
+    , "full/alpha    skill    needs-work  claude-code,codex,cursor  Does alpha things, with \252n\239c\246d\233."
+    , "full/beta     agent    ready       claude-code               Written in this catalog, no source."
+    , "full/delta    script   planned     cursor                    Planned, upstream runs in Cursor."
+    , "full/epsilon  library  planned     claude-code               Planned library with no source."
+    , "full/gamma    hook     ready       codex                     Referenced from upstream at a pinned commit."
+    , "full/zeta     cli      planned     claude-code               Planned CLI with no source."
+    ]
+
+-- | What @pantry list --color always@ printed for the fixture catalogs.
+pinnedColored :: Text
+pinnedColored =
+  Text.unlines
+    [ "\ESC[1mNAME\ESC[0m          \ESC[1mTYPE\ESC[0m     \ESC[1mSTATUS\ESC[0m      \ESC[1mTOOLS\ESC[0m                     \ESC[1mDESCRIPTION\ESC[0m"
+    , "empty/alpha   skill    \ESC[2mplanned\ESC[0m     -                         Does alpha things."
+    , "full/alpha    skill    \ESC[33mneeds-work\ESC[0m  claude-code,codex,cursor  Does alpha things, with \252n\239c\246d\233."
+    , "full/beta     agent    \ESC[32mready\ESC[0m       claude-code               Written in this catalog, no source."
+    , "full/delta    script   \ESC[2mplanned\ESC[0m     cursor                    Planned, upstream runs in Cursor."
+    , "full/epsilon  library  \ESC[2mplanned\ESC[0m     claude-code               Planned library with no source."
+    , "full/gamma    hook     \ESC[32mready\ESC[0m       codex                     Referenced from upstream at a pinned commit."
+    , "full/zeta     cli      \ESC[2mplanned\ESC[0m     claude-code               Planned CLI with no source."
+    ]
+
+-- | Runs the action on the entries @pantry list@ reads when it follows
+-- the fixture catalogs @test/fixtures/all-fields@ as @full@ and
+-- @test/fixtures/planned-empty-works-with@ as @empty@.
+withFixtureEntries :: ([Entry] -> IO a) -> IO a
+withFixtureEntries run = do
+  fullDir <- canonicalizePath "test/fixtures/all-fields"
+  emptyDir <- canonicalizePath "test/fixtures/planned-empty-works-with"
+  bracket scratch removePathForcibly $ \root -> do
+    let dirs =
+          Dirs
+            { dirsSubscriptions = root </> "catalogs.yaml"
+            , dirsState = root </> "state.yaml"
+            , dirsCache = root </> "cache"
+            }
+    writeFile (dirsSubscriptions dirs) $
+      unlines
+        [ "format: 1"
+        , "catalogs:"
+        , "  full:"
+        , "    path: " <> fullDir
+        , "  empty:"
+        , "    path: " <> emptyDir
+        ]
+    loadEntries dirs >>= \case
+      Right (entries, []) -> run entries
+      other -> error ("loading the fixture catalogs gave " <> show other)
+  where
+    scratch = do
+      tmp <- getTemporaryDirectory
+      (file, handle) <- openTempFile tmp "pantry-cli"
+      hClose handle
+      removeFile file
+      createDirectory file
+      canonicalizePath file

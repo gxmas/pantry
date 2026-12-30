@@ -280,7 +280,7 @@ are the first 7 characters of a commit.
 ## `pantry list`
 
 ```
-pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready]
+pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready] [--plain]
 ```
 
 Lists the entries in your catalogs, planned entries included. Pantry
@@ -300,6 +300,10 @@ An entry must match every option given. When `--catalog` names a catalog
 you don't follow, Pantry prints
 `error: no catalog named "NAME"; see pantry catalog list` and exits with
 1.
+
+`--plain` prints the table that [Output](#output) describes, which is
+also what Pantry prints without it. Scripts that parse the output should
+pass `--plain`, so the output stays the same when the default changes.
 
 ### Output
 

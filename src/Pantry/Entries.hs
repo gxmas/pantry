@@ -18,6 +18,9 @@ module Pantry.Entries
   , findEntry
 
     -- * Output
+  , ListFormat (..)
+  , Screen (..)
+  , renderListSpans
   , renderEntries
   , renderEntriesSpans
   , renderEntry
@@ -171,8 +174,32 @@ findEntry catalogs arg entries = case Text.breakOn "/" arg of
       [e] -> Found e
       es -> Ambiguous (sortOn (refName . entryCatalog) es)
 
--- | What @pantry list@ prints on standard output for these entries: the
--- header and one line per entry, or nothing when the list is empty.
+-- | How @pantry list@ shows the entries: grouped by catalog, the default,
+-- or @--long@, @--names@, or @--plain@.
+data ListFormat = Grouped | Long | Names | Plain
+  deriving stock (Eq, Show, Enum, Bounded)
+
+-- | Where @pantry list@ prints: whether standard output is a terminal, and
+-- how many columns wide it is.
+data Screen = Screen
+  { screenIsTerminal :: Bool
+  , screenWidth :: Int
+  }
+  deriving stock (Eq, Show)
+
+-- | What @pantry list@ prints on standard output for these entries in the
+-- format. 'Plain' is the table of 'renderEntriesSpans'. The other formats
+-- print the same table for now.
+renderListSpans :: ListFormat -> Screen -> [Entry] -> [Span]
+renderListSpans format _ entries = case format of
+  Grouped -> renderEntriesSpans entries
+  Long -> renderEntriesSpans entries
+  Names -> renderEntriesSpans entries
+  Plain -> renderEntriesSpans entries
+
+-- | What @pantry list --plain@ prints on standard output for these
+-- entries: the header and one line per entry, or nothing when the list
+-- is empty.
 renderEntries :: [Entry] -> Text
 renderEntries = spansText . renderEntriesSpans
 
