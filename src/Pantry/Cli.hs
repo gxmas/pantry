@@ -188,6 +188,10 @@ run out = \case
         SkippedChanged n t f ->
           (errLine out) ("note: skipped " <> n <> maybe "" ((" for " <>) . toolText) t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
         SkippedUnavailable n why -> (errLine out) ("note: skipped " <> n <> ": " <> unavailableText why)
+        SkippedBroken n -> (errLine out) ("note: " <> n <> " is broken; use --force to upgrade it anyway")
+        SkippedRetired n r -> (errLine out) ("note: " <> retiredText n r)
+        UpgradingDeprecated n r caveats ->
+          (errLine out) ("warning: " <> n <> " is deprecated" <> maybe (maybe "" (": " <>) caveats) (\x -> "; use " <> x <> " instead") r)
   Uninstall names tool force -> do
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
@@ -357,8 +361,15 @@ renderUpgradeProblem = \case
   UpgradeAmbiguous n names -> "error: \"" <> n <> "\" is installed from more than one catalog; name one of: " <> Text.intercalate ", " names <> "\n"
   CantUpgrade n why -> "error: " <> n <> " can't be upgraded: " <> unavailableText why <> "\n"
   UpgradeFolderChanged f -> "error: " <> Text.pack f <> " changed since Pantry installed it; use --force to replace it\n"
+  UpgradeBroken n -> "error: " <> n <> " is broken; use --force to upgrade it anyway\n"
+  UpgradeRetired n r -> "error: " <> retiredText n r <> "\n"
   UpgradeCheckFailed p -> renderInstallProblem p
   UpgradeLoadFailed err -> renderError err
+
+-- | Says a retired entry isn't upgraded: @NAME is retired; use REPLACEMENT
+-- instead@, or @NAME is retired@ without @replaced_by@.
+retiredText :: Text -> Maybe Text -> Text
+retiredText n r = n <> " is retired" <> maybe "" (\x -> "; use " <> x <> " instead") r
 
 -- | Asks whether to go ahead with the verb, as install and upgrade do.
 -- Returns 'True' without asking when @yes@ is set. Otherwise exits with an

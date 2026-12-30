@@ -4,11 +4,13 @@ module Pantry.Upgrade
   ( -- * Status
     Unavailable (..)
   , Update (..)
+  , Notice (..)
   , InstallStatus (..)
   , installStatus
   , renderStatus
   , renderStatusSpans
   , unavailableText
+  , noticeText
 
     -- * Upgrading
   , UpgradeRequest (..)
@@ -20,7 +22,7 @@ module Pantry.Upgrade
   , renderUpgradePlan
   ) where
 
-import Data.List (nub, sort, sortOn)
+import Data.List (intercalate, nub, sort, sortOn)
 import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -61,6 +63,14 @@ data Update
   | Unavailable Unavailable
   deriving stock (Eq, Show)
 
+-- | What the catalog's current entry says about an install's entry, from
+-- its @status@. The 'Maybe' 'Text' is @replaced_by@.
+data Notice
+  = NowBroken
+  | NowDeprecated (Maybe Text)
+  | NowRetired (Maybe Text)
+  deriving stock (Eq, Show)
+
 -- | One install and its state.
 data InstallStatus = InstallStatus
   { statusInstall :: Installed
@@ -68,6 +78,9 @@ data InstallStatus = InstallStatus
   , statusChanges :: [FileChange]
   -- ^ Differences between the folder and the record, sorted by path.
   -- Empty when the files are as Pantry installed them.
+  , statusNotice :: Maybe Notice
+  -- ^ From the catalog's entry of that name, when the catalog has one.
+  -- 'Nothing' for any other status.
   }
   deriving stock (Eq, Show)
 
@@ -83,9 +96,9 @@ renderStatus = spansText . renderStatusSpans
 
 -- | Returns the table of 'renderStatus' as spans: the header bold, and
 -- each part of @STATE@ in its color. @up to date@ is green.
--- @update available@, @unknown@, and @changed@ are yellow. Every other
--- part is red. The @, @ between two parts stays plain. 'spansText' of
--- the result is 'renderStatus'.
+-- @update available@, @unknown@, @changed@, and @deprecated@ are yellow.
+-- Every other part is red. The @, @ between two parts stays plain.
+-- 'spansText' of the result is 'renderStatus'.
 renderStatusSpans :: [InstallStatus] -> [Span]
 renderStatusSpans [] = [plainSpan "nothing installed\n"]
 renderStatusSpans statuses = tableSpans (header : map columns statuses)
@@ -95,14 +108,19 @@ renderStatusSpans statuses = tableSpans (header : map columns statuses)
       let i = statusInstall st
        in [[plainSpan (installedCatalog i <> "/" <> installedEntry i)], [plainSpan (maybe "-" toolText (installedTool i))], stateSpans st]
 
--- | Returns the STATE column as spans, each part in its color: the update
--- state, then @changed@ when files changed. An install that is up to date
--- and changed is just @changed@.
+-- | Returns the STATE column as spans, each part in its color and the
+-- parts joined by a plain @, @: the parts of 'updateParts', then the
+-- notice, if any.
 stateSpans :: InstallStatus -> [Span]
-stateSpans st = case (statusUpdate st, null (statusChanges st)) of
+stateSpans st = intercalate [plainSpan ", "] (map pure (updateParts st <> noticeParts st))
+
+-- | The update state, then @changed@ when files changed. An install that
+-- is up to date and changed is just @changed@.
+updateParts :: InstallStatus -> [Span]
+updateParts st = case (statusUpdate st, null (statusChanges st)) of
   (UpToDate, False) -> [changed]
   (u, True) -> [updateSpan u]
-  (u, False) -> [updateSpan u, plainSpan ", ", changed]
+  (u, False) -> [updateSpan u, changed]
   where
     changed = styledSpan Yellow "changed"
     updateSpan = \case
@@ -110,6 +128,27 @@ stateSpans st = case (statusUpdate st, null (statusChanges st)) of
       UpdateAvailable -> styledSpan Yellow "update available"
       UpdateUnknown -> styledSpan Yellow "unknown"
       Unavailable why -> styledSpan Red (unavailableText why)
+
+-- | The notice as one span: @deprecated@ yellow, @broken@ and @retired@
+-- red. Empty without a notice.
+noticeParts :: InstallStatus -> [Span]
+noticeParts st = case statusNotice st of
+  Nothing -> []
+  Just n -> [styledSpan (style n) (noticeText n)]
+  where
+    style = \case
+      NowDeprecated _ -> Yellow
+      _ -> Red
+
+-- | Renders a notice, such as @broken@, @deprecated, use plain@, or
+-- @retired@ when the entry has no @replaced_by@.
+noticeText :: Notice -> Text
+noticeText = \case
+  NowBroken -> "broken"
+  NowDeprecated r -> "deprecated" <> use r
+  NowRetired r -> "retired" <> use r
+  where
+    use = maybe "" (", use " <>)
 
 -- | Renders the state text, such as @entry removed@ or
 -- @no longer works with codex@.
@@ -156,6 +195,14 @@ data UpgradeNote
     SkippedChanged Text (Maybe Tool) FilePath
   | -- | Without names: the entry, and why it can't be installed.
     SkippedUnavailable Text Unavailable
+  | -- | Without names: a broken entry with an update, without @--force@.
+    SkippedBroken Text
+  | -- | Without names: a retired entry, and its @replaced_by@. Never
+    -- upgraded, so noted whether or not it has an update.
+    SkippedRetired Text (Maybe Text)
+  | -- | A deprecated entry that is upgraded, its @replaced_by@, and its
+    -- @caveats@.
+    UpgradingDeprecated Text (Maybe Text) (Maybe Text)
   deriving stock (Eq, Show)
 
 -- | Why Pantry upgrades nothing.
@@ -168,6 +215,12 @@ data UpgradeProblem
     CantUpgrade Text Unavailable
   | -- | A named entry's folder changed, without @--force@.
     UpgradeFolderChanged FilePath
+  | -- | A named broken entry with an update, as @CATALOG/ENTRY@, without
+    -- @--force@.
+    UpgradeBroken Text
+  | -- | A named retired entry, as @CATALOG/ENTRY@, and its @replaced_by@.
+    -- Even with @--force@.
+    UpgradeRetired Text (Maybe Text)
   | -- | A check of @pantry install@ failed on the new version.
     UpgradeCheckFailed InstallProblem
   | -- | The subscriptions file or a catalog couldn't be read.
@@ -224,8 +277,9 @@ planUpgrade dirs req =
       i : _ -> Just i
       [] -> Nothing
 
--- | Without names: every install with an update, skipping changed folders
--- and entries that can't be installed.
+-- | Without names: every install with an update, skipping changed folders,
+-- entries that can't be installed, retired entries, and broken entries
+-- without @--force@.
 pickAll :: UpgradeRequest -> [(InstallStatus, Maybe Entry)] -> ([UpgradeProblem], [UpgradeNote], [(Entry, Installed)])
 pickAll req statuses = (mempty, notes, picked)
   where
@@ -238,17 +292,20 @@ pickAll req statuses = (mempty, notes, picked)
        in case (statusUpdate st, entry) of
             (Unavailable (NoLongerWorksWith t), _) -> ([ToolDropped entryName t (installedFolder i)], [])
             (Unavailable why, _) -> ([SkippedUnavailable entryName why], [])
+            _ | Just (NowRetired r) <- statusNotice st -> ([SkippedRetired entryName r], [])
             (UpToDate, _) -> ([], [])
             (_, Just e)
+              | statusNotice st == Just NowBroken && not (upgradeForce req) -> ([SkippedBroken entryName], [])
               | not (null (statusChanges st)) && not (upgradeForce req) ->
                   ([SkippedChanged entryName (installedTool i) (installedFolder i)], [])
-              | otherwise -> ([], [(e, i)])
+              | otherwise -> (deprecatedNote entryName st e, [(e, i)])
             (_, Nothing) -> ([], [])
 
 -- | Picks each named install to upgrade. Any problem is an error, except a
 -- tool the entry no longer lists, which gets a 'ToolDropped' note while
 -- the entry's other tools upgrade. When the entry lists none of its
--- installed tools, each one is a 'CantUpgrade' error.
+-- installed tools, each one is a 'CantUpgrade' error. A retired entry is
+-- always an error, and a broken one with an update is without @--force@.
 pickNamed :: UpgradeRequest -> [(InstallStatus, Maybe Entry)] -> [Text] -> ([UpgradeProblem], [UpgradeNote], [(Entry, Installed)])
 pickNamed req statuses names = (concat problems, concat notes, concat picked)
   where
@@ -258,6 +315,10 @@ pickNamed req statuses names = (concat problems, concat notes, concat picked)
       | length catalogs > 1 = ([UpgradeAmbiguous arg [c <> "/" <> arg | c <- catalogs]], [], [])
       -- Nothing can be upgraded, so a note would hide that the request failed.
       | length droppedTools == length matching = ([CantUpgrade entryName (NoLongerWorksWith t) | t <- droppedTools], [], [])
+      | r : _ <- [r | (st, _) <- matching, Just (NowRetired r) <- [statusNotice st]] = ([UpgradeRetired entryName r], [], [])
+      | not (upgradeForce req)
+      , any (\(st, _) -> statusNotice st == Just NowBroken && statusUpdate st `elem` [UpdateAvailable, UpdateUnknown]) matching =
+          ([UpgradeBroken entryName], [], [])
       | otherwise =
           ( concat [ps | (ps, _, _) <- results]
           , concat [ns | (_, ns, _) <- results] <> [AlreadyUpToDate entryName | upToDate]
@@ -284,7 +345,7 @@ pickNamed req statuses names = (concat problems, concat notes, concat picked)
             (UpToDate, _) -> ([], [], [])
             (_, Just e)
               | not (null (statusChanges st)) && not (upgradeForce req) -> ([UpgradeFolderChanged (installedFolder i)], [], [])
-              | otherwise -> ([], [], [(e, i)])
+              | otherwise -> ([], deprecatedNote entryName st e, [(e, i)])
             (_, Nothing) -> ([], [], [])
 
 -- | Installs the new versions, all or nothing, and updates the record.
@@ -296,6 +357,28 @@ renderUpgradePlan :: [UpgradeItem] -> Text
 renderUpgradePlan = Text.concat . map (\item -> Text.unlines (planBlock "upgrade" (upgradeWas item) (upgradePlan item)))
 
 -- Helpers -------------------------------------------------------------------
+
+-- | The 'UpgradingDeprecated' note for an install that is upgraded, when
+-- its entry is deprecated.
+deprecatedNote :: Text -> InstallStatus -> Entry -> [UpgradeNote]
+deprecatedNote entryName st e = case statusNotice st of
+  Just (NowDeprecated r) -> [UpgradingDeprecated entryName r (componentCaveats (entryComponent e))]
+  _ -> []
+
+-- | The notice for an entry's @status@, if it has one.
+entryNotice :: Entry -> Maybe Notice
+entryNotice e = case componentAvailability c of
+  Stored {storedStatus = s} -> fromStatus s
+  Referenced {referencedStatus = s} -> fromStatus s
+  Planned -> Nothing
+  where
+    c = entryComponent e
+    replacement = locValue <$> componentReplacedBy c
+    fromStatus = \case
+      Broken -> Just NowBroken
+      Deprecated -> Just (NowDeprecated replacement)
+      Retired -> Just (NowRetired replacement)
+      _ -> Nothing
 
 -- | Returns @an@ before a type that starts with a vowel, such as
 -- @agent@, and @a@ otherwise.
@@ -326,20 +409,22 @@ statusOne dirs names entries skipped i = do
     if exists
       then folderChanges i
       else pure [FileDeleted f | f <- Map.keys (installedFiles i)]
-  case lookupEntry of
-    Left why -> pure (InstallStatus i (Unavailable why) changes, Nothing)
+  case catalogEntry >>= available of
+    Left why -> pure (InstallStatus i (Unavailable why) changes notice, Nothing)
     Right entry -> do
       update <- newer entry
-      pure (InstallStatus i update changes, Just entry)
+      pure (InstallStatus i update changes notice, Just entry)
   where
     cat = installedCatalog i
-    lookupEntry
+    -- The catalog's entry of that name, whether or not it can be installed.
+    catalogEntry
       | cat `notElem` names = Left CatalogRemoved
       | any (\case NotFetched n -> n == cat; CacheMissing n -> n == cat; _ -> False) skipped = Left CatalogNotFetched
       | any (\case HasProblems n _ -> n == cat; _ -> False) skipped = Left CatalogHasProblems
       | otherwise = case [e | e <- entries, refName (entryCatalog e) == cat, locValue (componentName (entryComponent e)) == installedEntry i] of
           [] -> Left EntryRemoved
-          e : _ -> available e
+          e : _ -> Right e
+    notice = either (const Nothing) entryNotice catalogEntry
     available e
       | Planned <- componentAvailability c = Left NowPlanned
       | componentType c /= installedType i = Left (NoLongerA (installedType i))
