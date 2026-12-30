@@ -6,6 +6,10 @@ module Pantry.Color
   , colorEnabled
   , colorFor
 
+    -- * Width
+  , terminalWidth
+  , widthFor
+
     -- * Styled text
   , Style (..)
   , Span (..)
@@ -23,9 +27,13 @@ module Pantry.Color
 
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Foreign.C.Types (CInt (..))
+import GHC.IO.FD (fdFD)
+import GHC.IO.Handle.FD (handleToFd)
 import System.Environment (lookupEnv)
 import System.IO (Handle, hIsTerminalDevice)
 import Text.Printf (printf)
+import Text.Read (readMaybe)
 
 -- | The value of @--color@.
 data ColorWhen = ColorAuto | ColorAlways | ColorNever
@@ -56,6 +64,38 @@ colorEnabled when noColor term isTerminal = case when of
 colorFor :: ColorWhen -> Handle -> IO Bool
 colorFor when handle =
   colorEnabled when <$> lookupEnv "NO_COLOR" <*> lookupEnv "TERM" <*> hIsTerminalDevice handle
+
+-- | Decides how many columns wide output can be: @COLUMNS@ when it's a
+-- positive number, otherwise the width the terminal reports, and 80 when
+-- there's neither.
+--
+-- Inputs: the value of @COLUMNS@, and the width the terminal reports,
+-- 'Nothing' when the stream isn't a terminal.
+terminalWidth :: Maybe String -> Maybe Int -> Int
+terminalWidth columns reported =
+  case (positive =<< (readMaybe =<< columns), positive =<< reported) of
+    (Just n, _) -> n
+    (Nothing, Just n) -> n
+    (Nothing, Nothing) -> 80
+  where
+    positive n = if n > 0 then Just n else Nothing
+
+-- | Runs 'terminalWidth' for a handle, reading @COLUMNS@ from the
+-- environment and asking the terminal when the handle is one.
+widthFor :: Handle -> IO Int
+widthFor handle = terminalWidth <$> lookupEnv "COLUMNS" <*> reported
+  where
+    reported = do
+      isTerminal <- hIsTerminalDevice handle
+      if not isTerminal
+        then pure Nothing
+        else do
+          fd <- handleToFd handle
+          n <- c_terminalWidth (fdFD fd)
+          pure (if n > 0 then Just (fromIntegral n) else Nothing)
+
+foreign import ccall unsafe "pantry_terminal_width"
+  c_terminalWidth :: CInt -> IO CInt
 
 -- | A color or emphasis Pantry uses.
 data Style = Red | Yellow | Green | Cyan | Bold | Dim

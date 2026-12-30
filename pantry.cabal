@@ -67,6 +67,7 @@ library
     Paths_pantry
 
   autogen-modules: Paths_pantry
+  c-sources:       cbits/terminal.c
   build-depends:
     , aeson                 >=2.2 && <2.4
     , bytestring            ^>=0.12
