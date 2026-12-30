@@ -18,9 +18,9 @@ version can change the catalog format or a command.
 - Catalog entries can have the statuses `experimental`, `broken`,
   `deprecated`, and `retired`, and the optional fields `replaced_by` and
   `hidden`. `pantry show` prints `replaced by` and `hidden`, and
-  `pantry list` colors the new statuses. Install, list filtering, and
-  the catalog site don't act on them yet. Pantry 0.7.0 and earlier
-  reject a catalog that uses them.
+  `pantry list` colors the new statuses. Install and list filtering
+  don't act on them yet. Pantry 0.7.0 and earlier reject a catalog that
+  uses them.
 - `pantry validate` requires `caveats` on a `broken` entry, and
   `replaced_by` or `caveats` on a `deprecated` or `retired` one. It
   rejects `replaced_by` on any other entry, a `replaced_by` that names
@@ -31,6 +31,14 @@ version can change the catalog format or a command.
 - `pantry list --plain` prints the table `pantry list` prints now. Scripts
   that parse `pantry list` can pass it and keep the same output when the
   default changes.
+- `pantry site` shows a stamp and a status filter option for
+  `experimental`, `broken`, and `deprecated` entries.
+
+### Changed
+
+- `pantry site` leaves out hidden and `retired` entries. The entry count
+  and the filters cover only the entries shown, and a `requires` naming
+  a left-out entry shows as text without a link.
 
 ## 0.7.0 - 2026-12-27
 
