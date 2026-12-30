@@ -259,6 +259,7 @@ spec = do
   renderEntrySpec
   statusesSpec
   groupedSpec
+  longSpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -991,3 +992,95 @@ groupedSpec = describe "renderGroupedSpans" $ do
     it "gives … alone when there's no room" $ do
       cutToWidth 1 "abc" `shouldBe` "…"
       cutToWidth 0 "abc" `shouldBe` "…"
+
+-- ---------------------------------------------------------------------
+
+longText :: Screen -> [Entry] -> Text
+longText screen = spansText . renderLongSpans screen
+
+longSpec :: Spec
+longSpec = describe "renderLongSpans" $ do
+  let draft =
+        described "emsxapi" "draft-drqs" "skill" "needs-work" "claude-code" $
+          "Drafts plain-text DRQS notes (updates, replies, linking, transfers) that "
+            <> "paste cleanly into the DRQS UI, with per-example Humio queries and links."
+
+  it "is what renderListSpans prints for the long format" $
+    forM_ [offScreen, terminal80, Screen True 30] $ \screen ->
+      renderListSpans Long screen [draft, skillEntry] `shouldBe` renderLongSpans screen [draft, skillEntry]
+
+  it "prints nothing for no entries" $ do
+    renderLongSpans offScreen [] `shouldBe` []
+    renderLongSpans terminal80 [] `shouldBe` []
+
+  it "prints the card of #4, wrapped to 80 columns" $
+    longText offScreen [draft]
+      `shouldBe` Text.unlines
+        [ "emsxapi/draft-drqs" <> Text.replicate 30 " " <> "skill · needs work · claude-code"
+        , "    Drafts plain-text DRQS notes (updates, replies, linking, transfers) that"
+        , "    paste cleanly into the DRQS UI, with per-example Humio queries and links."
+        ]
+
+  it "right-aligns type, status, and tools to the screen width" $
+    forM_ [60, 80, 120] $ \w ->
+      case Text.lines (longText (Screen True w) [skillEntry]) of
+        first : _ -> do
+          Text.length first `shouldBe` w
+          first `shouldSatisfy` Text.isPrefixOf "official/restate  "
+          first `shouldSatisfy` Text.isSuffixOf "  skill · ready · claude-code, codex"
+        [] -> expectationFailure "no output"
+
+  it "keeps two spaces after the name when the line doesn't fit" $
+    take 1 (Text.lines (longText (Screen True 20) [skillEntry]))
+      `shouldBe` ["official/restate  skill · ready · claude-code, codex"]
+
+  it "leaves out the tools of an entry with none, and shows planned" $
+    take 1 (Text.lines (longText offScreen [plannedIn "c" "idea" "skill" ""]))
+      `shouldBe` ["c/idea" <> Text.replicate 59 " " <> "skill · planned"]
+
+  it "colors only the status, in its --plain style" $ do
+    [(st, t) | Span (Just st) t <- renderLongSpans offScreen [draft, skillEntry, plannedCli]]
+      `shouldBe` [(Yellow, "needs work"), (Green, "ready"), (Dim, "planned")]
+
+  it "puts a blank line between cards and none after the last" $
+    longText offScreen [skillEntry, agentEntry]
+      `shouldBe` Text.unlines
+        [ "official/restate" <> Text.replicate 30 " " <> "skill · ready · claude-code, codex"
+        , "    About restate."
+        , ""
+        , "mine/helper" <> Text.replicate 47 " " <> "agent · ready · cursor"
+        , "    About helper."
+        ]
+
+  it "wraps the full description at the width it's given, in a terminal or not" $ do
+    let long = Text.unwords (replicate 30 "word")
+        e = described "c" "a" "skill" "ready" "codex" long
+    forM_ [Screen True 40, Screen False 40] $ \screen -> do
+      let body = drop 1 (Text.lines (longText screen [e]))
+      body `shouldSatisfy` all ((<= 40) . Text.length)
+      body `shouldSatisfy` all ("    word" `Text.isPrefixOf`)
+      Text.unwords (map Text.strip body) `shouldBe` long
+    longText (Screen True 40) [e] `shouldNotSatisfy` Text.isInfixOf "…"
+
+  it "keeps a word longer than the width whole, on its own line" $ do
+    let word = Text.replicate 50 "x"
+        e = described "c" "a" "skill" "ready" "codex" ("Short " <> word <> " end.")
+    drop 1 (Text.lines (longText (Screen True 30) [e]))
+      `shouldBe` ["    Short", "    " <> word, "    end."]
+
+  describe "wrapToWidth" $ do
+    it "fills each line with as many words as fit" $
+      wrapToWidth 10 "aa bb cc dd ee" `shouldBe` ["aa bb cc", "dd ee"]
+
+    it "fits a line of exactly the width" $
+      wrapToWidth 5 "ab cd ef" `shouldBe` ["ab cd", "ef"]
+
+    it "treats newlines and runs of spaces as one space" $
+      wrapToWidth 80 "one\ntwo   three" `shouldBe` ["one two three"]
+
+    it "gives a long word a line of its own" $
+      wrapToWidth 3 "a abcdef b" `shouldBe` ["a", "abcdef", "b"]
+
+    it "gives no lines for blank text" $ do
+      wrapToWidth 10 "" `shouldBe` []
+      wrapToWidth 10 "   " `shouldBe` []

@@ -660,7 +660,7 @@ commands =
 -- @--plain@. Only one can be given. Without any, 'Grouped'.
 listFormatOption :: Parser ListFormat
 listFormatOption =
-  flag' Long (short 'l' <> long "long" <> help "One card per entry (prints the --plain table for now)")
+  flag' Long (short 'l' <> long "long" <> help "One card per entry, with the full description")
     <|> flag' Names (long "names" <> help "Entry names only (prints the --plain table for now)")
     <|> flag' Plain (long "plain" <> help "One table row per entry, for scripts")
     <|> pure Grouped

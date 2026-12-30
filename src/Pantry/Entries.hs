@@ -22,6 +22,7 @@ module Pantry.Entries
   , Screen (..)
   , renderListSpans
   , renderGroupedSpans
+  , renderLongSpans
   , renderEntries
   , renderEntriesSpans
   , renderEntry
@@ -37,13 +38,14 @@ module Pantry.Entries
   , summaryText
   , byCatalog
   , cutToWidth
+  , wrapToWidth
   , componentStatus
   ) where
 
 import Data.ByteString qualified as BS
 import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.ByteString.Lazy qualified as BL
-import Data.List (groupBy, nub, sortOn)
+import Data.List (groupBy, intercalate, nub, sortOn)
 import Data.Function (on)
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
@@ -202,13 +204,13 @@ data Screen = Screen
   deriving stock (Eq, Show)
 
 -- | What @pantry list@ prints on standard output for these entries in the
--- format. 'Grouped' is 'renderGroupedSpans' and 'Plain' is the table of
--- 'renderEntriesSpans'. 'Long' and 'Names' print the 'Plain' table for
--- now.
+-- format. 'Grouped' is 'renderGroupedSpans', 'Long' is 'renderLongSpans',
+-- and 'Plain' is the table of 'renderEntriesSpans'. 'Names' prints the
+-- 'Plain' table for now.
 renderListSpans :: ListFormat -> Screen -> [Entry] -> [Span]
 renderListSpans format screen entries = case format of
   Grouped -> renderGroupedSpans screen entries
-  Long -> renderEntriesSpans entries
+  Long -> renderLongSpans screen entries
   Names -> renderEntriesSpans entries
   Plain -> renderEntriesSpans entries
 
@@ -282,6 +284,49 @@ renderGroupedSpans screen entries =
             <> [[plainSpan (describe c)]]
         rowWidth (Entry _ c) = prefix + Text.length (describe c)
     toolSet c = sortOn fromEnum (nub (componentWorksWith c))
+
+-- | What @pantry list --long@ prints: one card per entry, with a blank
+-- line between cards. Nothing when the list is empty.
+--
+-- A card's first line is the full name, then the type, the status, and
+-- the tools joined by @, @, separated by @ · @ and right-aligned to the
+-- screen width, such as @skill · needs work · claude-code@. The status is
+-- in the style 'statusStyle' gives it, with spaces for hyphens. An entry
+-- with no tools leaves them out. When the line doesn't fit, two spaces
+-- separate the name from the rest.
+--
+-- The full description follows, indented 4 spaces and wrapped with
+-- 'wrapToWidth' to the screen width, in a terminal or not.
+renderLongSpans :: Screen -> [Entry] -> [Span]
+renderLongSpans screen = intercalate [plainSpan "\n"] . map card
+  where
+    width = screenWidth screen
+    card (Entry ref c) =
+      [plainSpan name, plainSpan (Text.replicate gap " " <> typeText (componentType c) <> " · "), styledSpan (statusStyle status) statusWords]
+        <> [plainSpan (" · " <> Text.intercalate ", " (map toolText tools)) | not (null tools)]
+        <> [plainSpan "\n"]
+        <> [plainSpan ("    " <> l <> "\n") | l <- wrapToWidth (width - 4) (componentDescription c)]
+      where
+        name = refName ref <> "/" <> locValue (componentName c)
+        status = componentStatus c
+        statusWords = Text.replace "-" " " (statusText status)
+        tools = componentWorksWith c
+        rest =
+          Text.intercalate " · " ([typeText (componentType c), statusWords] <> [Text.intercalate ", " (map toolText tools) | not (null tools)])
+        gap = max 2 (width - Text.length name - Text.length rest)
+
+-- | Splits text into lines of at most this many columns, breaking only
+-- between words. Any run of whitespace, newlines included, counts as one
+-- space. A word longer than the width gets a line of its own and is not
+-- cut. No lines for text with no words. Counts one column per character.
+wrapToWidth :: Int -> Text -> [Text]
+wrapToWidth n = go . Text.words
+  where
+    go [] = []
+    go (w : ws) = line w ws
+    line acc = \case
+      w : ws | Text.length acc + 1 + Text.length w <= n -> line (acc <> " " <> w) ws
+      ws -> acc : go ws
 
 -- | The most common value, the first in 'Enum' order on a tie. The list
 -- must not be empty.

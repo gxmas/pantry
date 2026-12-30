@@ -235,15 +235,38 @@ listSpec = describe "list" $ do
           renderSpans False spans `shouldBe` pinnedText
           renderSpans True spans `shouldBe` pinnedColored
 
-    -- SPEC GAP: until the long and names renderers land, -l, --long, and
-    -- --names print the --plain table.
-    it "prints the pinned table with -l, --long, and --names" $
+    -- SPEC GAP: until the names renderer lands, --names prints the
+    -- --plain table.
+    it "prints the pinned table with --names" $
       withFixtureEntries $ \entries ->
-        forM_ [["-l"], ["--long"], ["--names"]] $ \flags ->
+        forM_ [["--names"]] $ \flags ->
           forM_ screens $ \screen -> do
             let spans = renderListSpans (formatOf flags) screen entries
             renderSpans False spans `shouldBe` pinnedText
             renderSpans True spans `shouldBe` pinnedColored
+
+    it "prints one card per entry with -l and --long" $
+      withFixtureEntries $ \entries ->
+        forM_ [["-l"], ["--long"]] $ \flags -> do
+          let out = renderSpans False (renderListSpans (formatOf flags) (Screen False 80) entries)
+          take 3 (Text.lines out)
+            `shouldBe` [ "empty/alpha" <> Text.replicate 54 " " <> "skill · planned"
+                       , "    Does alpha things."
+                       , ""
+                       ]
+          length (filter (Text.isPrefixOf "    ") (Text.lines out)) `shouldBe` length entries
+          out `shouldNotSatisfy` Text.isInfixOf "NAME"
+
+    it "keeps only the entries that match a filter with --long" $
+      withFixtureEntries $ \entries ->
+        renderSpans False (renderListSpans Long (Screen False 80) (filter (matches noFilter {filterReady = True}) entries))
+          `shouldBe` Text.unlines
+            [ "full/beta" <> Text.replicate 44 " " <> "agent · ready · claude-code"
+            , "    Written in this catalog, no source."
+            , ""
+            , "full/gamma" <> Text.replicate 50 " " <> "hook · ready · codex"
+            , "    Referenced from upstream at a pinned commit."
+            ]
 
     it "prints the grouped layout with no format flag, with and without colors" $
       withFixtureEntries $ \entries -> do
