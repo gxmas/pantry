@@ -491,7 +491,7 @@ and the checks it runs first.
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY`, as for `pantry show`. |
 | `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. Not for a CLI. |
-| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. |
+| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. Also install an entry with status `broken`. The two apply together: `--force` on a broken entry also replaces its folder. A `retired` entry can't be installed, even with `--force`. |
 | `--yes` | Install without asking. |
 
 For a referenced entry, Pantry fetches upstream with `git`, unless the
@@ -518,7 +518,19 @@ install staples/tldr
 - For a referenced agent whose `source.name` differs from the entry's
   name, an `agent name:` line follows, such as `agent name: review-bot`.
   The agent shows up in the tool under that name.
-- For an entry with status `needs-work`, a `caveats:` line follows.
+- For an entry with status `needs-work`, a `caveats:` line follows,
+  reading `none listed` when the entry has no `caveats`. For an entry
+  with status `experimental`, `deprecated`, or `broken` (installed with
+  `--force`), the line follows only when the entry has `caveats`.
+
+Before the plan, Pantry prints a warning on standard error for each
+entry with one of these statuses, and goes on:
+
+- `warning: NAME is experimental and may change without notice`
+- `warning: NAME is deprecated; use REPLACEMENT instead`, where
+  `REPLACEMENT` is the entry's `replaced_by` as `CATALOG/ENTRY`, or
+  `warning: NAME is deprecated: CAVEATS` when the entry has no
+  `replaced_by`.
 
 Then Pantry asks `Install? [y/N] ` and reads one line. Only `y` or `yes`
 installs. The end of input, such as Ctrl-D, counts as no. With `--yes`, Pantry doesn't ask. When standard input isn't a
@@ -555,6 +567,12 @@ When a check fails, Pantry installs nothing, for any entry, and prints
 one line per problem on standard error:
 
 - `error: NAME is planned, so it can't be installed yet`
+- `error: NAME is broken: CAVEATS; use --force to install it anyway`.
+  Not with `--force`.
+- `error: NAME is retired; use REPLACEMENT instead`, where `REPLACEMENT`
+  is the entry's `replaced_by` as `CATALOG/ENTRY`, or
+  `error: NAME is retired` when the entry has no `replaced_by`. Even
+  with `--force`.
 - `error: NAME is a TYPE; Pantry installs only skills, agents, hooks, and CLIs for now`
 - `error: NAME doesn't work with TOOL`
 - `error: NAME is a cli, which doesn't install into a tool; leave out --tool`

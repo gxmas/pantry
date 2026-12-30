@@ -155,6 +155,9 @@ command, matcher, or event changes, which includes each upgrade.
 Pantry installs nothing, and reports why, when any of these is true:
 
 - The entry is planned, or its `type` is `script` or `library`.
+- The entry's status is `retired`. `--force` doesn't change this.
+- The entry's status is `broken`, and `--force` isn't given. With
+  `--force`, Pantry installs it, and still runs every other check.
 - No tool is left to install into. This doesn't apply to a CLI.
 - `--tool` is given for a CLI.
 - A skill's folder has no `SKILL.md`.
@@ -193,7 +196,18 @@ Pantry installs nothing, and reports why, when any of these is true:
   changed since Pantry installed them. `--force` replaces the folder.
 
 For an entry with status `needs-work`, Pantry prints its `caveats` and
-installs it.
+installs it. For an entry with status `experimental` or `deprecated`,
+Pantry prints a warning, prints its `caveats` when it has some, and
+installs it. The warning for a deprecated entry names its `replaced_by`.
+
+`--force` has two meanings, and they apply together: it replaces a
+target folder as the checks above describe, and it installs a `broken`
+entry. Installing a broken entry with `--force` also replaces its
+folder when that is needed.
+
+These rules apply to every entry named in the command, including one
+named because another entry `requires` it. Pantry doesn't install a
+required entry you didn't name.
 
 When you name the same entry twice, such as `tldr` and
 `staples/tldr`, Pantry installs it once. When you name two entries
