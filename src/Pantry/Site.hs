@@ -18,7 +18,7 @@ import Data.Version (showVersion)
 import Lucid
 import Lucid.Base (makeAttributes)
 import Pantry.Catalog
-import Pantry.Diagnostic (Diagnostic)
+import Pantry.Diagnostic (Diagnostic, errorsOnly)
 import Pantry.Entries (toolText, typeText)
 import Pantry.Validate (validateDir)
 import Paths_pantry (version)
@@ -46,10 +46,10 @@ renderSite opts name cat = TL.toStrict (renderText (page opts name cat))
 
 -- | Check the catalog in the first directory and write @index.html@ into
 -- the second, creating it when missing. 'Left' holds the catalog's
--- problems, and nothing is written. 'Right' holds the path written.
+-- errors, and nothing is written. Warnings don't stop it. 'Right' holds the path written.
 buildSite :: SiteOptions -> FilePath -> FilePath -> IO (Either [Diagnostic] FilePath)
 buildSite opts dir out = do
-  problems <- validateDir dir
+  problems <- errorsOnly <$> validateDir dir
   if not (null problems)
     then pure (Left problems)
     else do

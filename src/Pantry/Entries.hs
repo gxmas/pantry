@@ -32,7 +32,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
 import Pantry.Catalogs (CatalogError (..), Dirs (..), fetchedFor, readFetched)
-import Pantry.Diagnostic (Diagnostic)
+import Pantry.Diagnostic (Diagnostic, errorsOnly)
 import Pantry.Git qualified as Git
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
@@ -87,7 +87,7 @@ loadEntries dirs =
     key e = (refName (entryCatalog e), locValue (componentName (entryComponent e)))
     loadOne state sub@(Subscription name loc) = case loc of
       LocalPath dir -> do
-        problems <- validateDir dir
+        problems <- errorsOnly <$> validateDir dir
         if null problems
           then readEntries (CatalogRef name Nothing dir)
           else pure (Left (HasProblems name problems))

@@ -9,7 +9,8 @@ import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
-import Pantry.Diagnostic (Diagnostic (..))
+import Pantry.Cli (validateReport)
+import Pantry.Diagnostic (Diagnostic (..), Pos (..), Severity (..))
 import Pantry.Validate (validateDir)
 import System.Directory
   ( canonicalizePath
@@ -111,7 +112,10 @@ mentions :: Text -> [Diagnostic] -> Bool
 mentions t = any (Text.isInfixOf t) . messages
 
 spec :: Spec
-spec = describe "validate: CLIs" $ do
+spec = cliEntries >> exitDecision
+
+cliEntries :: Spec
+cliEntries = describe "validate: CLIs" $ do
   it "accepts a stored CLI with an executable bin/NAME and a LICENSE" $ do
     ds <- reported [storedCli] [("components/foo/LICENSE", "MIT\n"), ("components/foo/bin/foo", program)] ["components/foo/bin/foo"]
     messages ds `shouldBe` []
@@ -160,3 +164,37 @@ spec = describe "validate: CLIs" $ do
   it "accepts a planned CLI" $ do
     ds <- reported [plannedCli] [] []
     messages ds `shouldBe` []
+
+-- | Tests for what @pantry validate@ prints and whether it fails, from
+-- the problems found. No check gives a warning yet, so these build one.
+exitDecision :: Spec
+exitDecision = describe "validate: warnings and errors" $ do
+  let warning = MkDiagnostic "cat/catalog.yaml" (Just (Pos 4 5)) "a test warning" Warning
+      laterWarning = MkDiagnostic "cat/catalog.yaml" (Just (Pos 9 5)) "another test warning" Warning
+      err = Diagnostic "cat/catalog.yaml" (Just (Pos 6 5)) "a test error"
+
+  it "passes with no problems and says the catalog is valid" $
+    validateReport "cat" [] `shouldBe` (["cat/catalog.yaml: valid"], True)
+
+  it "passes with only warnings, printing them and then the valid line" $
+    validateReport "cat" [warning, laterWarning]
+      `shouldBe`
+        ( [ "cat/catalog.yaml:4:5: warning: a test warning"
+          , "cat/catalog.yaml:9:5: warning: another test warning"
+          , "cat/catalog.yaml: valid"
+          ]
+        , True
+        )
+
+  it "fails with warnings and an error, printing them in file order" $
+    validateReport "cat" [warning, err, laterWarning]
+      `shouldBe`
+        ( [ "cat/catalog.yaml:4:5: warning: a test warning"
+          , "cat/catalog.yaml:6:5: error: a test error"
+          , "cat/catalog.yaml:9:5: warning: another test warning"
+          ]
+        , False
+        )
+
+  it "fails with only an error, printing it and no valid line" $
+    validateReport "cat" [err] `shouldBe` (["cat/catalog.yaml:6:5: error: a test error"], False)

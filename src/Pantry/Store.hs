@@ -31,7 +31,7 @@ import Data.Text.Encoding qualified as Text
 import Pantry.Agent (agentFile)
 import Pantry.Catalog
 import Pantry.Catalogs (CatalogError (GitFailed, GitMissing), Dirs)
-import Pantry.Diagnostic (Diagnostic (..), Pos (..))
+import Pantry.Diagnostic (Diagnostic (..), Pos (..), errorsOnly)
 import Pantry.Entries (CatalogRef (..), Entry (..))
 import Pantry.Git qualified as Git
 import Pantry.Install
@@ -66,7 +66,7 @@ import System.FilePath (joinPath, splitDirectories, takeDirectory, takeFileName,
 -- are bare, as in @catalog.yaml@.
 data MaintainProblem
   = -- | The catalog fails the checks of @pantry validate@: the catalog
-    -- file's path, and the problems.
+    -- file's path, and the errors. Warnings don't stop it.
     CatalogProblems FilePath [Diagnostic]
   | -- | No entry has this name: the name, and the catalog file's path.
     NoSuchEntry Text FilePath
@@ -315,7 +315,7 @@ watch dirs dir wanted = withCatalog dir $ \catalogFile _ cat -> do
 withCatalog :: FilePath -> (FilePath -> CatalogRef -> Catalog -> IO (Either MaintainProblem a)) -> IO (Either MaintainProblem a)
 withCatalog dir action = do
   let catalogFile = dir </> "catalog.yaml"
-  problems <- validateDir dir
+  problems <- errorsOnly <$> validateDir dir
   if not (null problems)
     then pure (Left (CatalogProblems catalogFile problems))
     else do

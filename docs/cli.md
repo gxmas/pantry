@@ -97,31 +97,39 @@ Reads `DIR/catalog.yaml` and, for each stored entry, the folder its
 
 ### Output
 
-When the catalog is valid, one line on standard output:
+One line per problem on standard output, sorted by position:
+
+```
+FILE:LINE:COLUMN: error: MESSAGE
+FILE: error: MESSAGE
+FILE:LINE:COLUMN: warning: MESSAGE
+FILE: warning: MESSAGE
+```
+
+- A problem is an error or a warning. An error makes the catalog invalid.
+  A warning points at something to fix but leaves the catalog valid, and
+  doesn't stop `pantry catalog add`, `pantry catalog update`,
+  `pantry store`, `pantry site`, or any other command that checks a
+  catalog. Those commands don't print warnings; run `pantry validate` to
+  see them.
+- `LINE` and `COLUMN` start at 1. `COLUMN` counts characters, not bytes.
+- The forms without a position are for a problem with no position in the
+  file, such as a missing `catalog.yaml`.
+- Pantry reports every problem in one run. When `format` holds a value
+  other than `1`, Pantry reports only that problem.
+
+When the catalog is valid, after any warnings, one more line:
 
 ```
 DIR/catalog.yaml: valid
 ```
 
-Otherwise, one line per problem on standard output, sorted by position:
-
-```
-FILE:LINE:COLUMN: error: MESSAGE
-FILE: error: MESSAGE
-```
-
-- `LINE` and `COLUMN` start at 1. `COLUMN` counts characters, not bytes.
-- The second form is for a problem with no position in the file, such as
-  a missing `catalog.yaml`.
-- Pantry reports every problem in one run. When `format` holds a value
-  other than `1`, Pantry reports only that problem.
-
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | The catalog is valid. |
-| 1 | At least one problem was found. |
+| 0 | The catalog is valid. It may have warnings. |
+| 1 | At least one error was found. |
 
 ## `pantry catalog list`
 

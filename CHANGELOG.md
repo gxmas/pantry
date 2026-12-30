@@ -7,6 +7,16 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+### Added
+
+- `pantry validate` can report warnings as well as errors, as
+  `FILE:LINE:COLUMN: warning: MESSAGE`. Only errors make a catalog
+  invalid: with warnings alone, `pantry validate` prints them, then
+  `DIR/catalog.yaml: valid`, and exits with 0. Other commands that check
+  a catalog, such as `pantry catalog add`, `pantry store`, and
+  `pantry site`, stop only on errors and don't print warnings. No check
+  gives a warning yet, so output is unchanged.
+
 ## 0.7.0 - 2026-12-27
 
 ### Added

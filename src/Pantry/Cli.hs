@@ -7,6 +7,7 @@ module Pantry.Cli
   , versionString
   , printable
   , pathNotes
+  , validateReport
   ) where
 
 import Control.Monad (forM_, unless)
@@ -28,7 +29,7 @@ import Pantry.Install
 import Pantry.Upgrade
 import Pantry.Site
 import Pantry.Store qualified as S
-import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
+import Pantry.Diagnostic (Diagnostic, isError, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
 import Paths_pantry (version)
@@ -85,12 +86,9 @@ data Out = Out
 run :: Out -> Command -> IO ()
 run out = \case
   Validate dir -> do
-    diagnostics <- validateDir dir
-    if null diagnostics
-      then (putLine out) (Text.pack $ dir </> "catalog.yaml" <> ": valid")
-      else do
-        mapM_ ((putLine out) . renderDiagnostic) diagnostics
-        exitFailure
+    (outputLines, valid) <- validateReport dir <$> validateDir dir
+    mapM_ (putLine out) outputLines
+    unless valid exitFailure
   CatalogList -> do
     dirs <- defaultDirs
     readSubscriptions (dirsSubscriptions dirs) >>= \case
@@ -277,6 +275,18 @@ renderError = \case
 
 renderDiagnostics :: [Diagnostic] -> Text
 renderDiagnostics = Text.unlines . map renderDiagnostic
+
+-- | What @pantry validate@ prints for the catalog in this directory and
+-- the problems found in it, and whether the catalog is valid. Problems
+-- come in the order given. The catalog is valid when none is an error,
+-- and then the last line says so.
+validateReport :: FilePath -> [Diagnostic] -> ([Text], Bool)
+validateReport dir diagnostics
+  | valid = (problemLines <> [Text.pack (dir </> "catalog.yaml") <> ": valid"], True)
+  | otherwise = (problemLines, False)
+  where
+    problemLines = map renderDiagnostic diagnostics
+    valid = not (any isError diagnostics)
 
 renderWarning :: Warning -> Text
 renderWarning = \case
