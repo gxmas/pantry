@@ -29,6 +29,7 @@ module Pantry.Entries
   , renderEntry
   , typeText
   , toolText
+  , statusText
 
     -- * Pieces of the list formats
   , Marker (..)
@@ -138,13 +139,21 @@ data Filter = Filter
   , filterCategory :: Maybe Text
   , filterReady :: Bool
   -- ^ Keep only entries with status @ready@.
+  , filterStatuses :: [Maybe Status]
+  -- ^ Keep only entries with one of these statuses, 'Nothing' being
+  -- planned. Any status when empty.
+  , filterAll :: Bool
+  -- ^ Also keep entries that 'isListed' leaves out: hidden and retired
+  -- ones.
   }
   deriving stock (Eq, Show)
 
--- | Keeps every entry.
+-- | Keeps every entry that 'isListed'.
 noFilter :: Filter
-noFilter = Filter Nothing Nothing Nothing Nothing False
+noFilter = Filter Nothing Nothing Nothing Nothing False [] False
 
+-- | Whether the entry passes the filter. An entry that 'isListed' leaves
+-- out passes only with 'filterAll'.
 matches :: Filter -> Entry -> Bool
 matches f (Entry ref c) =
   all
@@ -154,6 +163,8 @@ matches f (Entry ref c) =
     , maybe True (`elem` componentWorksWith c) (filterTool f)
     , maybe True (== locValue (componentCategory c)) (filterCategory f)
     , not (filterReady f) || componentStatus c == Just Ready
+    , null (filterStatuses f) || componentStatus c `elem` filterStatuses f
+    , filterAll f || isListed c
     ]
 
 -- | Whether listings show the entry without being asked to: 'False' for
@@ -220,7 +231,8 @@ renderListSpans format screen entries = case format of
 -- list is empty.
 --
 -- A block is a bold heading with the catalog name, then one row per
--- entry: a marker (see 'markers'), the name without the catalog, the type
+-- entry: a marker (see 'markers'), the name without the catalog (dim for
+-- a hidden entry, which only @--all@ lists), the type
 -- when it differs from the most common type of the catalog, the tools
 -- when the entries of the catalog don't all share them, and the
 -- summary, or the description when the entry has no summary. Shared tools go on the heading, right-aligned to the
@@ -282,7 +294,7 @@ renderGroupedSpans screen entries =
         -- The summary when the entry has one, otherwise the description.
         label c = maybe (componentDescription c) locValue (componentSummary c)
         cells (Entry _ c) =
-          [markerSpan (componentStatus c), plainSpan " ", plainSpan (nameOf c)]
+          [markerSpan (componentStatus c), plainSpan " ", (if componentHidden c then styledSpan Dim else plainSpan) (nameOf c)]
             : map (pure . plainSpan) (middle c)
             <> [[plainSpan (describe c)]]
         rowWidth (Entry _ c) = prefix + Text.length (describe c)
@@ -361,7 +373,11 @@ data Marker = Marker
 -- marker.
 markers :: [(Maybe Status, Marker)]
 markers =
-  [ (Just NeedsWork, Marker '!' Yellow "needs work" ("needs work", "need work"))
+  [ (Just Experimental, Marker '?' Cyan "experimental" ("experimental", "experimental"))
+  , (Just NeedsWork, Marker '!' Yellow "needs work" ("needs work", "need work"))
+  , (Just Broken, Marker 'x' Red "broken" ("broken", "broken"))
+  , (Just Deprecated, Marker 'v' Yellow "deprecated" ("deprecated", "deprecated"))
+  , (Just Retired, Marker '-' Dim "retired" ("retired", "retired"))
   , (Nothing, Marker '~' Dim "planned" ("planned", "planned"))
   ]
 
@@ -545,6 +561,7 @@ componentStatus c = case componentAvailability c of
   Referenced {referencedStatus = s} -> Just s
   Planned -> Nothing
 
+-- | A status as written in @catalog.yaml@, or @planned@ for 'Nothing'.
 statusText :: Maybe Status -> Text
 statusText = \case
   Just Experimental -> "experimental"

@@ -24,7 +24,7 @@ import Options.Applicative
 import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
 import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans, widthFor)
-import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Tool (..))
+import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Status, Tool (..))
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
@@ -569,6 +569,8 @@ commands =
                           <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Only entries that work with this tool: claude-code, codex, or cursor"))
                           <*> optional (strOption (long "category" <> metavar "NAME" <> help "Only entries in this category"))
                           <*> switch (long "ready" <> help "Only entries with status ready")
+                          <*> many (option statusReader (long "status" <> metavar "STATUS" <> help "Only entries with this status; repeat for any of several: experimental, ready, needs-work, broken, deprecated, retired, or planned"))
+                          <*> switch (long "all" <> help "Also list hidden and retired entries")
                       )
                   <*> listFormatOption
               )
@@ -675,6 +677,17 @@ enumReader name = eitherReader $ \s' ->
   case [x | x <- [minBound .. maxBound], name x == s'] of
     x : _ -> Right x
     [] -> Left ("expected one of: " <> unwords (map name [minBound .. maxBound]))
+
+-- | Read a status for @pantry list --status@: a catalog status, or
+-- @planned@ for 'Nothing'.
+statusReader :: ReadM (Maybe Status)
+statusReader = eitherReader $ \s' ->
+  case [x | x <- values, name x == s'] of
+    x : _ -> Right x
+    [] -> Left ("expected one of: " <> unwords (map name values))
+  where
+    values = map Just [minBound .. maxBound] <> [Nothing]
+    name = Text.unpack . statusText
 
 -- | The version @pantry --version@ prints.
 versionString :: String

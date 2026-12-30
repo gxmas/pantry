@@ -2,10 +2,11 @@ module Pantry.CliSpec (spec) where
 
 import Control.Exception (bracket)
 import Control.Monad (forM_)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Options.Applicative
+import Pantry.Catalog (Status (..))
 import Pantry.Catalogs (Dirs (..))
 import Pantry.Cli (Command (..), parseArgs, parseInvocation, printable, versionString)
 import Pantry.Color (ColorWhen (..), renderSpans, spansText)
@@ -213,6 +214,18 @@ listSpec = describe "list" $ do
     parsed ["list", "--catalog", "mine", "-l"]
       `shouldBe` Just (List noFilter {filterCatalog = Just "mine"} Long)
 
+  it "takes --status, repeated, and --all" $ do
+    parsed ["list", "--status", "broken", "--status", "deprecated"]
+      `shouldBe` Just (List noFilter {filterStatuses = [Just Broken, Just Deprecated]} Grouped)
+    parsed ["list", "--status", "planned", "--all", "--names"]
+      `shouldBe` Just (List noFilter {filterStatuses = [Nothing], filterAll = True} Names)
+    forM_ ["experimental", "ready", "needs-work", "broken", "deprecated", "retired", "planned"] $ \st ->
+      parsed ["list", "--status", st] `shouldNotBe` Nothing
+
+  it "rejects an unknown --status with the accepted values" $
+    fmap fst (rendered ["list", "--status", "gone"])
+      `shouldSatisfy` maybe False (isInfixOf "expected one of: experimental ready needs-work broken deprecated retired planned")
+
   it "rejects two format flags" $
     forM_
       [ [a, b]
@@ -226,17 +239,24 @@ listSpec = describe "list" $ do
 
   describe "output for the fixture catalogs" $ do
     -- These pin what pantry list printed before it had format flags.
-    -- --plain must keep printing it, byte for byte.
+    -- --plain must keep printing it, byte for byte. The fixtures have one
+    -- hidden entry, eta, that only --all lists.
     it "prints the pinned table with --plain, with and without colors" $
-      withFixtureEntries $ \entries ->
+      withListedEntries $ \entries ->
         forM_ screens $ \screen -> do
           let spans = renderListSpans (formatOf ["--plain"]) screen entries
           spansText spans `shouldBe` pinnedText
           renderSpans False spans `shouldBe` pinnedText
           renderSpans True spans `shouldBe` pinnedColored
 
+    it "lists hidden entries with --plain and --all" $
+      withFixtureEntries $ \entries -> do
+        let spans = renderListSpans Plain (Screen False 80) (filter (matches noFilter {filterAll = True}) entries)
+        renderSpans False spans `shouldBe` withEta pinnedText "full/eta      skill    deprecated  claude-code               Deprecated in favor of beta, and hidden."
+        renderSpans True spans `shouldBe` withEta pinnedColored "full/eta      skill    \ESC[33mdeprecated\ESC[0m  claude-code               Deprecated in favor of beta, and hidden."
+
     it "prints one card per entry with -l and --long" $
-      withFixtureEntries $ \entries ->
+      withListedEntries $ \entries ->
         forM_ [["-l"], ["--long"]] $ \flags -> do
           let out = renderSpans False (renderListSpans (formatOf flags) (Screen False 80) entries)
           take 3 (Text.lines out)
@@ -259,31 +279,58 @@ listSpec = describe "list" $ do
             ]
 
     it "prints one CATALOG/ENTRY per line with --names when piped, even with colors" $
-      withFixtureEntries $ \entries -> do
+      withListedEntries $ \entries -> do
         let spans = renderListSpans (formatOf ["--names"]) (Screen False 80) entries
-            names = ["empty/alpha", "full/alpha", "full/beta", "full/delta", "full/epsilon", "full/eta", "full/gamma", "full/zeta"]
+            names = ["empty/alpha", "full/alpha", "full/beta", "full/delta", "full/epsilon", "full/gamma", "full/zeta"]
         renderSpans False spans `shouldBe` Text.unlines names
         renderSpans True spans `shouldBe` Text.unlines names
 
-    it "prints names in columns with --names in a terminal" $
+    it "lists hidden entries with --names and --all" $
       withFixtureEntries $ \entries ->
+        renderSpans False (renderListSpans Names (Screen False 80) (filter (matches noFilter {filterAll = True}) entries))
+          `shouldSatisfy` Text.isInfixOf "\nfull/eta\n"
+
+    it "prints names in columns with --names in a terminal" $
+      withListedEntries $ \entries ->
         renderSpans False (renderListSpans (formatOf ["--names"]) (Screen True 80) entries)
           `shouldBe` Text.unlines
             [ "empty"
             , "  alpha~"
             , ""
             , "full"
-            , "  alpha!  beta  delta~  epsilon~  eta  gamma  zeta~"
+            , "  alpha!  beta  delta~  epsilon~  gamma  zeta~"
             , ""
             , "! needs work   ~ planned"
             , "Run `pantry list -l` for descriptions."
             ]
 
+    it "marks a deprecated entry with --names and --all in a terminal" $
+      withFixtureEntries $ \entries ->
+        renderSpans False (renderListSpans Names (Screen True 80) (filter (matches noFilter {filterAll = True}) entries))
+          `shouldBe` Text.unlines
+            [ "empty"
+            , "  alpha~"
+            , ""
+            , "full"
+            , "  alpha!  beta  delta~  epsilon~  etav  gamma  zeta~"
+            , ""
+            , "! needs work   v deprecated   ~ planned"
+            , "Run `pantry list -l` for descriptions."
+            ]
+
     it "prints the grouped layout with no format flag, with and without colors" $
-      withFixtureEntries $ \entries -> do
+      withListedEntries $ \entries -> do
         let spans = renderListSpans (formatOf []) (Screen False 80) entries
         renderSpans False spans `shouldBe` groupedText
         renderSpans True spans `shouldBe` groupedColored
+
+    it "marks and dims a hidden deprecated entry in the grouped layout with --all" $
+      withFixtureEntries $ \entries -> do
+        let spans = renderListSpans Grouped (Screen False 80) (filter (matches noFilter {filterAll = True}) entries)
+            out = Text.lines (renderSpans True spans)
+        take 1 out `shouldBe` ["8 entries, 1 needs work, 1 deprecated, 4 planned"]
+        out `shouldContain` ["\ESC[33mv\ESC[0m \ESC[2meta\ESC[0m               claude-code                 Deprecated in favor of beta, and hidden."]
+        drop (length out - 1) out `shouldBe` ["\ESC[33m!\ESC[0m needs work   \ESC[33mv\ESC[0m deprecated   \ESC[2m~\ESC[0m planned"]
 
     it "cuts the grouped layout to the width of a terminal" $
       withFixtureEntries $ \entries -> do
@@ -327,7 +374,6 @@ pinnedText =
     , "full/beta     agent    ready       claude-code               Written in this catalog, no source."
     , "full/delta    script   planned     cursor                    Planned, upstream runs in Cursor."
     , "full/epsilon  library  planned     claude-code               Planned library with no source."
-    , "full/eta      skill    deprecated  claude-code               Deprecated in favor of beta, and hidden."
     , "full/gamma    hook     ready       codex                     Referenced from upstream at a pinned commit."
     , "full/zeta     cli      planned     claude-code               Planned CLI with no source."
     ]
@@ -342,7 +388,6 @@ pinnedColored =
     , "full/beta     agent    \ESC[32mready\ESC[0m       claude-code               Written in this catalog, no source."
     , "full/delta    script   \ESC[2mplanned\ESC[0m     cursor                    Planned, upstream runs in Cursor."
     , "full/epsilon  library  \ESC[2mplanned\ESC[0m     claude-code               Planned library with no source."
-    , "full/eta      skill    \ESC[33mdeprecated\ESC[0m  claude-code               Deprecated in favor of beta, and hidden."
     , "full/gamma    hook     \ESC[32mready\ESC[0m       codex                     Referenced from upstream at a pinned commit."
     , "full/zeta     cli      \ESC[2mplanned\ESC[0m     claude-code               Planned CLI with no source."
     ]
@@ -352,7 +397,7 @@ pinnedColored =
 groupedText :: Text
 groupedText =
   Text.unlines
-    [ "8 entries, 1 needs work, 4 planned"
+    [ "7 entries, 1 needs work, 4 planned"
     , ""
     , "empty"
     , "~ alpha  Does alpha things."
@@ -362,7 +407,6 @@ groupedText =
     , "  beta     agent    claude-code                 Written in this catalog, no source."
     , "~ delta    script   cursor                      Planned, upstream runs in Cursor."
     , "~ epsilon  library  claude-code                 Planned library with no source."
-    , "  eta               claude-code                 Deprecated in favor of beta, and hidden."
     , "  gamma    hook     codex                       Referenced from upstream at a pinned commit."
     , "~ zeta     cli      claude-code                 Planned CLI with no source."
     , ""
@@ -374,7 +418,7 @@ groupedText =
 groupedColored :: Text
 groupedColored =
   Text.unlines
-    [ "8 entries, 1 needs work, 4 planned"
+    [ "7 entries, 1 needs work, 4 planned"
     , ""
     , "\ESC[1mempty\ESC[0m"
     , "\ESC[2m~\ESC[0m alpha  Does alpha things."
@@ -384,12 +428,21 @@ groupedColored =
     , "  beta     agent    claude-code                 Written in this catalog, no source."
     , "\ESC[2m~\ESC[0m delta    script   cursor                      Planned, upstream runs in Cursor."
     , "\ESC[2m~\ESC[0m epsilon  library  claude-code                 Planned library with no source."
-    , "  eta               claude-code                 Deprecated in favor of beta, and hidden."
     , "  gamma    hook     codex                       Referenced from upstream at a pinned commit."
     , "\ESC[2m~\ESC[0m zeta     cli      claude-code                 Planned CLI with no source."
     , ""
     , "\ESC[33m!\ESC[0m needs work   \ESC[2m~\ESC[0m planned"
     ]
+
+-- | The pinned table with the row of eta added after epsilon.
+withEta :: Text -> Text -> Text
+withEta table row = case break (Text.isPrefixOf "full/gamma") (Text.lines table) of
+  (above, below) -> Text.unlines (above <> [row] <> below)
+
+-- | Runs the action on the fixture entries that @pantry list@ shows with
+-- no options: all but the hidden eta.
+withListedEntries :: ([Entry] -> IO a) -> IO a
+withListedEntries run = withFixtureEntries (run . filter (matches noFilter))
 
 -- | Runs the action on the entries @pantry list@ reads when it follows
 -- the fixture catalogs @test/fixtures/all-fields@ as @full@ and

@@ -453,13 +453,46 @@ matchesSpec = describe "matches" $ do
       `shouldBe` [("official", "restate"), ("mine", "helper"), ("mine", "guard")]
 
   it "requires every set field to match" $ do
-    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") False)
+    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") False [] False)
       `shouldBe` [("official", "restate"), ("official", "rough")]
-    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") True)
+    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") True [] False)
       `shouldBe` [("official", "restate")]
-    keep (Filter (Just "mine") (Just Skill) Nothing Nothing False) `shouldBe` []
-    keep (Filter (Just "mine") Nothing (Just Codex) Nothing False) `shouldBe` []
-    keep (Filter Nothing (Just Hook) Nothing (Just "workflow") True) `shouldBe` [("mine", "guard")]
+    keep (Filter (Just "mine") (Just Skill) Nothing Nothing False [] False) `shouldBe` []
+    keep (Filter (Just "mine") Nothing (Just Codex) Nothing False [] False) `shouldBe` []
+    keep (Filter Nothing (Just Hook) Nothing (Just "workflow") True [] False) `shouldBe` [("mine", "guard")]
+
+  describe "hidden and retired entries" $ do
+    let hidden = withExtras "secret" "ready" ["    hidden: true"]
+        retired = withExtras "gone" "retired" ["    caveats: Gone."]
+        unlisted = [skillEntry, hidden, retired, plannedCli]
+        keepU f = map entryName (filter (matches f) unlisted)
+
+    it "leaves them out by default" $
+      keepU noFilter `shouldBe` [("official", "restate"), ("official", "tool")]
+
+    it "keeps them with --all" $
+      keepU noFilter {filterAll = True} `shouldBe` map entryName unlisted
+
+    it "leaves out a retired entry asked for with --status but not --all" $ do
+      keepU noFilter {filterStatuses = [Just Retired]} `shouldBe` []
+      keepU noFilter {filterStatuses = [Just Retired], filterAll = True} `shouldBe` [("official", "gone")]
+
+  describe "--status" $ do
+    let byStatus = [entryIn "c" (refEntry st "skill" "workflow" st "codex") | st <- ["experimental", "ready", "needs-work", "broken", "deprecated", "retired"]] <> [entryIn "c" (plannedEntry "planned" "skill" "workflow" "codex")]
+        names f = map snd (map entryName (filter (matches f) byStatus))
+
+    it "keeps any status when not given" $
+      names noFilter {filterAll = True} `shouldBe` ["experimental", "ready", "needs-work", "broken", "deprecated", "retired", "planned"]
+
+    it "keeps exactly the statuses given" $
+      names noFilter {filterStatuses = [Just Broken, Just Deprecated]} `shouldBe` ["broken", "deprecated"]
+
+    it "keeps planned entries for planned" $
+      names noFilter {filterStatuses = [Nothing]} `shouldBe` ["planned"]
+
+    it "works with --ready" $ do
+      names noFilter {filterStatuses = [Just Ready, Just Broken], filterReady = True} `shouldBe` ["ready"]
+      names noFilter {filterStatuses = [Just Broken], filterReady = True} `shouldBe` []
 
 -- ---------------------------------------------------------------------
 
@@ -939,9 +972,30 @@ groupedSpec = describe "renderGroupedSpans" $ do
       fmap fst (Text.unsnoc out) `shouldSatisfy` maybe False (not . Text.isSuffixOf "\n")
       styled (renderGroupedSpans offScreen [skillEntry]) `shouldBe` [(Bold, "official")]
 
-    it "gives only needs-work and planned a marker for now" $
-      [s | s <- Nothing : map Just [minBound .. maxBound], statusMarker s /= Nothing]
-        `shouldBe` [Nothing, Just NeedsWork]
+    it "gives every status but ready a marker, in the order of the legend" $
+      [(s, markerChar m, markerStyle m, markerLegend m) | (s, m) <- markers]
+        `shouldBe` [ (Just Experimental, '?', Cyan, "experimental")
+                   , (Just NeedsWork, '!', Yellow, "needs work")
+                   , (Just Broken, 'x', Red, "broken")
+                   , (Just Deprecated, 'v', Yellow, "deprecated")
+                   , (Just Retired, '-', Dim, "retired")
+                   , (Nothing, '~', Dim, "planned")
+                   ]
+
+    it "marks each new status in its style and lists only it in the legend" $
+      forM_ [("experimental", "?", Cyan), ("broken", "x", Red), ("deprecated", "v", Yellow), ("retired", "-", Dim)] $ \(st, mark, style) -> do
+        let spans = renderGroupedSpans offScreen [withExtras "e" st ["    caveats: Note."], skillEntry]
+        spansText spans `shouldSatisfy` Text.isInfixOf ("\n" <> mark <> " e ")
+        spansText spans `shouldSatisfy` Text.isSuffixOf ("\n\n" <> mark <> " " <> st <> "\n")
+        filter ((/= Bold) . fst) (styled spans) `shouldBe` [(style, mark), (style, mark)]
+
+    it "lists every marker that appears in one legend line, in order" $
+      Text.lines (groupedText offScreen [plannedCli, withExtras "r" "retired" ["    caveats: Gone."], withExtras "b" "broken" ["    caveats: Bad."], withExtras "x" "experimental" [], needsWork, withExtras "d" "deprecated" ["    caveats: Old."]])
+        `shouldEndWith` ["", "? experimental   ! needs work   x broken   v deprecated   - retired   ~ planned"]
+
+    it "makes the name of a hidden entry dim" $ do
+      let spans = renderGroupedSpans offScreen [withExtras "secret" "ready" ["    hidden: true"], skillEntry]
+      filter ((/= Bold) . fst) (styled spans) `shouldBe` [(Dim, "secret")]
 
   describe "summary line" $ do
     it "counts entries, and needs-work and planned entries when there are any" $ do
@@ -950,6 +1004,11 @@ groupedSpec = describe "renderGroupedSpans" $ do
       summaryText [Just NeedsWork] `shouldBe` "1 entry, 1 needs work"
       summaryText [Just NeedsWork, Just NeedsWork, Nothing, Just Ready] `shouldBe` "4 entries, 2 need work, 1 planned"
       summaryText [Nothing, Nothing] `shouldBe` "2 entries, 2 planned"
+
+    it "counts each new status that appears" $ do
+      summaryText [Just Ready, Just Broken] `shouldBe` "2 entries, 1 broken"
+      summaryText [Just Experimental, Just Experimental, Just NeedsWork, Just NeedsWork, Just Broken, Just Deprecated, Just Retired, Just Retired, Nothing]
+        `shouldBe` "9 entries, 2 experimental, 2 need work, 1 broken, 1 deprecated, 2 retired, 1 planned"
 
     it "is the first line" $
       take 1 (Text.lines (groupedText offScreen [needsWork, plannedCli])) `shouldBe` ["2 entries, 1 needs work, 1 planned"]
