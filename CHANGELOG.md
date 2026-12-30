@@ -18,9 +18,8 @@ version can change the catalog format or a command.
 - Catalog entries can have the statuses `experimental`, `broken`,
   `deprecated`, and `retired`, and the optional fields `replaced_by` and
   `hidden`. `pantry show` prints `replaced by` and `hidden`, and
-  `pantry list` colors the new statuses. Install and list filtering
-  don't act on them yet. Pantry 0.7.0 and earlier reject a catalog that
-  uses them.
+  `pantry list` colors the new statuses. List filtering doesn't act on
+  them yet. Pantry 0.7.0 and earlier reject a catalog that uses them.
 - `pantry validate` requires `caveats` on a `broken` entry, and
   `replaced_by` or `caveats` on a `deprecated` or `retired` one. It
   rejects `replaced_by` on any other entry, a `replaced_by` that names
@@ -37,6 +36,23 @@ version can change the catalog format or a command.
   installed entry `broken` (red), `deprecated` (yellow), or `retired`
   (red), naming `replaced_by` when set, for example
   `update available, deprecated, use plain`.
+- `pantry list -l`/`--long` prints one card per entry. The first line
+  has the full name, with the type, status, and tools right-aligned. The
+  full description follows, wrapped to the terminal width (80 when
+  output isn't a terminal) and indented 4 spaces.
+- `pantry list --names` prints entry names only. In a terminal, names
+  are grouped by catalog and laid out in columns like `ls`, with a `!`
+  or `~` suffix on entries that aren't ready, the legend, and a hint to
+  run `pantry list -l` for descriptions. When piped, it prints one
+  `catalog/name` per line with no markers, headings, or escape codes,
+  whatever `--color` says.
+- Catalog entries can set an optional `summary`, a short label of 60
+  characters or less. The default `pantry list` shows it in place of
+  `description`, and `pantry show` prints it after `description`.
+  `pantry list --long` and `--plain` keep showing `description`.
+  `pantry validate` warns about a summary longer than 60 characters, but
+  the catalog stays valid. Older versions of Pantry reject unknown
+  fields, so catalogs need this release before they use `summary`.
 
 ### Changed
 
@@ -51,11 +67,21 @@ version can change the catalog format or a command.
   planned), and a legend at the bottom lists the markers that appear. In
   a terminal, descriptions are cut to the screen width with `…`. Scripts
   that parse `pantry list` should switch to `pantry list --plain`, which
-  prints the old table byte for byte.
+  prints the old table byte for byte, or to `pantry list --names`.
 - `pantry upgrade` skips `broken` entries unless `--force` is given, and
   never upgrades `retired` entries: it prints
   `NAME is retired; use REPLACEMENT instead`. It still upgrades
-  `deprecated` entries, with a warning.
+  `deprecated` entries, with the same warning as `pantry install`.
+- `pantry install` refuses an entry with status `broken` unless
+  `--force` is given, and refuses a `retired` entry even with `--force`,
+  naming its `replaced_by`. `--force` now has two meanings, and they
+  apply together: it replaces a target folder, and it installs a broken
+  entry.
+- `pantry install` warns before the plan when an entry is
+  `experimental` or `deprecated`. The deprecated warning names its
+  `replaced_by` as `CATALOG/ENTRY` when it has one, or its caveats. The
+  plan's `caveats:` line also appears for experimental, deprecated, and
+  broken entries that have caveats.
 
 ## 0.7.0 - 2026-12-27
 
