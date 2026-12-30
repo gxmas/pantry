@@ -736,6 +736,20 @@ A CLI shows `-` in the TOOL column.
 A state about the catalog or the entry comes with `, changed` when the
 files changed too, such as `entry removed, changed`.
 
+When the catalog's entry has the status `broken`, `deprecated`, or
+`retired`, a notice follows the state:
+
+| Notice | Color | Meaning |
+|---|---|---|
+| `broken` | red | The entry is known not to work right now. `pantry upgrade` skips it unless `--force` is given. |
+| `deprecated, use NAME` | yellow | The entry is being phased out, and the catalog names `NAME` to use instead. `pantry upgrade` still upgrades it. |
+| `retired, use NAME` | red | The entry is no longer offered. `pantry upgrade` never upgrades it. |
+
+Without `replaced_by`, the notice is just `deprecated` or `retired`. For
+example: `update available, deprecated, use plain`, or
+`up to date, retired`. The notice comes last, after `changed`:
+`update available, changed, broken`.
+
 When nothing is installed, Pantry prints `nothing installed`.
 
 ### Exit codes
@@ -757,10 +771,16 @@ they're installed for. Pantry finds `NAME` in the
 upgrades every install whose state is `update available` or `unknown`.
 [Installs](installs.md#upgrading) gives the rules.
 
+The entry's status in the catalog also counts:
+
+- `broken`: skipped unless `--force` is given.
+- `retired`: never upgraded, even with `--force`.
+- `deprecated`: upgraded, with a warning.
+
 | Argument or option | Meaning |
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
-| `--force` | Replace a folder whose files changed. |
+| `--force` | Replace a folder whose files changed, and upgrade a `broken` entry. |
 | `--yes` | Upgrade without asking. |
 
 `upgrade` doesn't fetch catalogs. Run `pantry catalog update` first. For
@@ -811,6 +831,18 @@ These notes go to standard error and don't stop the upgrade:
   Only without `NAME`. A named entry with changed files is an error.
 - `note: skipped NAME: STATE`, for an install whose state is about its
   catalog or entry, such as `entry removed`. Only without `NAME`.
+- `note: NAME is broken; use --force to upgrade it anyway`, for a
+  `broken` entry with an update. Only without `NAME` and `--force`.
+- `note: NAME is retired; use REPLACEMENT instead`, or
+  `note: NAME is retired` when the entry has no `replaced_by`, for every
+  installed `retired` entry, with or without an update. Only without
+  `NAME`.
+
+Before the plan, Pantry warns on standard error about each `deprecated`
+entry it upgrades, as `pantry install` does:
+`warning: NAME is deprecated; use REPLACEMENT instead`, or
+`warning: NAME is deprecated: CAVEATS` when the entry has no
+`replaced_by`.
 
 When a check fails, Pantry upgrades nothing, for any entry, and prints
 one line per problem on standard error:
@@ -822,6 +854,11 @@ one line per problem on standard error:
   named entry that works with none of the tools it's installed for gets
   one line per tool, with `no longer works with TOOL`.
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
+- `error: NAME is broken; use --force to upgrade it anyway`, for a named
+  `broken` entry with an update.
+- `error: NAME is retired; use REPLACEMENT instead`, or
+  `error: NAME is retired`, for a named `retired` entry, even with
+  `--force`.
 - The errors of [`pantry install`](#pantry-install) for the checks it
   runs on the new version, such as a missing `SKILL.md` or agent file, a missing
   license, a symlink, or `requires`.
