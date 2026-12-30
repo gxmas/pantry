@@ -251,7 +251,7 @@ listSpec = describe "list" $ do
       Just (List _ format) -> format
       other -> error ("list " <> unwords flags <> " parsed as " <> show other)
 
--- | What @pantry list@ printed for the fixture catalogs, without colors.
+-- | What @pantry list@ prints for the fixture catalogs, without colors.
 pinnedText :: Text
 pinnedText =
   Text.unlines
@@ -261,11 +261,12 @@ pinnedText =
     , "full/beta     agent    ready       claude-code               Written in this catalog, no source."
     , "full/delta    script   planned     cursor                    Planned, upstream runs in Cursor."
     , "full/epsilon  library  planned     claude-code               Planned library with no source."
+    , "full/eta      skill    deprecated  claude-code               Deprecated in favor of beta, and hidden."
     , "full/gamma    hook     ready       codex                     Referenced from upstream at a pinned commit."
     , "full/zeta     cli      planned     claude-code               Planned CLI with no source."
     ]
 
--- | What @pantry list --color always@ printed for the fixture catalogs.
+-- | What @pantry list --color always@ prints for the fixture catalogs.
 pinnedColored :: Text
 pinnedColored =
   Text.unlines
@@ -275,6 +276,7 @@ pinnedColored =
     , "full/beta     agent    \ESC[32mready\ESC[0m       claude-code               Written in this catalog, no source."
     , "full/delta    script   \ESC[2mplanned\ESC[0m     cursor                    Planned, upstream runs in Cursor."
     , "full/epsilon  library  \ESC[2mplanned\ESC[0m     claude-code               Planned library with no source."
+    , "full/eta      skill    \ESC[33mdeprecated\ESC[0m  claude-code               Deprecated in favor of beta, and hidden."
     , "full/gamma    hook     \ESC[32mready\ESC[0m       codex                     Referenced from upstream at a pinned commit."
     , "full/zeta     cli      \ESC[2mplanned\ESC[0m     claude-code               Planned CLI with no source."
     ]
