@@ -633,6 +633,7 @@ runInstall dirs items = flip finally (mapM_ removePathForcibly allTmps) $ do
                   , installedType = componentType c
                   , installedHooks = groups
                   , installedCommand = commandHash
+                  , installedVersion = componentVersion c
                   }
               )
         pure $ case r of
@@ -737,6 +738,10 @@ data Installed = Installed
   , installedCommand :: Maybe (FilePath, Text)
   -- ^ A CLI's launcher, and its SHA-256 hash in lowercase hex. 'Nothing'
   -- for other types.
+  , installedVersion :: Maybe Text
+  -- ^ The entry's @version@ when it was installed. 'Nothing' when the
+  -- entry had none, and for installs recorded by Pantry 0.7.0 and
+  -- earlier.
   }
   deriving stock (Eq, Show)
 
@@ -764,7 +769,7 @@ readInstalls dirs = (<>) <$> readRecord (installRecordFile dirs) toolDoc <*> rea
       withFields "install record" ["format", "installs"] root $ \fs ->
         withFormat fs (fromMaybe [] <$> optional "installs" (list cliInstall) fs)
     install key node =
-      withFields key ["entry", "type", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files", "hooks"] node $ \fs ->
+      withFields key ["entry", "type", "version", "catalog", "catalog_commit", "source_commit", "tool", "folder", "files", "hooks"] node $ \fs ->
         Installed
           <$> required "entry" text fs
           <*> required "catalog" text fs
@@ -776,9 +781,10 @@ readInstalls dirs = (<>) <$> readRecord (installRecordFile dirs) toolDoc <*> rea
           <*> (fromMaybe Skill <$> optional "type" installType fs)
           <*> optional "hooks" groups fs
           <*> pure Nothing
+          <*> optional "version" text fs
     cliInstall key node =
-      withFields key ["entry", "catalog", "catalog_commit", "source_commit", "folder", "command", "command_sha256", "files"] node $ \fs ->
-        (\e cat cc folder fl sc cmd h -> Installed e cat cc Nothing folder fl sc Cli Nothing (Just (cmd, h)))
+      withFields key ["entry", "version", "catalog", "catalog_commit", "source_commit", "folder", "command", "command_sha256", "files"] node $ \fs ->
+        (\e cat cc folder fl sc cmd h v -> Installed e cat cc Nothing folder fl sc Cli Nothing (Just (cmd, h)) v)
           <$> required "entry" text fs
           <*> required "catalog" text fs
           <*> optional "catalog_commit" text fs
@@ -787,6 +793,7 @@ readInstalls dirs = (<>) <$> readRecord (installRecordFile dirs) toolDoc <*> rea
           <*> optional "source_commit" text fs
           <*> required "command" (\k n -> Text.unpack <$> text k n) fs
           <*> required "command_sha256" text fs
+          <*> optional "version" text fs
     installType key node = text key node `andThen` \t ->
       case [x | x <- [Skill, Agent, Hook], typeText x == t] of
         x : _ -> pure x
@@ -1296,6 +1303,8 @@ renderRecord installs =
     one i =
       ["  - entry: " <> str (installedEntry i)]
         <> ["    type: " <> typeText (installedType i) | not (cli i)]
+        -- Only when set: Pantry 0.7.0 and earlier reject the field.
+        <> ["    version: " <> str v | Just v <- [installedVersion i]]
         <> ["    catalog: " <> str (installedCatalog i)]
         <> ["    catalog_commit: " <> c | Just c <- [installedCatalogCommit i]]
         <> ["    source_commit: " <> c | Just c <- [installedSourceCommit i]]

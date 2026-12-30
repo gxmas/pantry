@@ -662,8 +662,8 @@ runSpec = describe "runInstall" $ do
             Map.fromList
               [("LICENSE", shaMit), ("SKILL.md", shaRestateSkill), ("refs/guide.md", shaGuide)]
       installed
-        `shouldMatchList` [ Installed "restate" "official" (Just (stCommit std)) (Just ClaudeCode) (claudeSkills sc </> "restate") files Nothing Skill Nothing Nothing
-                          , Installed "restate" "official" (Just (stCommit std)) (Just Codex) (codexSkills sc </> "restate") files Nothing Skill Nothing Nothing
+        `shouldMatchList` [ Installed "restate" "official" (Just (stCommit std)) (Just ClaudeCode) (claudeSkills sc </> "restate") files Nothing Skill Nothing Nothing Nothing
+                          , Installed "restate" "official" (Just (stCommit std)) (Just Codex) (codexSkills sc </> "restate") files Nothing Skill Nothing Nothing Nothing
                           ]
 
   it "hashes the referenced entry's files as installed, with the copied license" $
@@ -687,6 +687,7 @@ runSpec = describe "runInstall" $ do
                        )
                        (Just (upC1 (stUp std)))
                        Skill
+                       Nothing
                        Nothing
                        Nothing
                    ]
@@ -810,9 +811,42 @@ readInstallsSpec = describe "readInstalls" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "restate" "official" (Just "cec90769d138b1fedc12e12530c281c6477fe295") (Just ClaudeCode) "/home/you/.claude/skills/restate" (Map.fromList [("LICENSE", hash), ("SKILL.md", hash)]) Nothing Skill Nothing Nothing
-                       , Installed "mine" "local" Nothing (Just Codex) "/home/you/.agents/skills/mine" (Map.fromList [("SKILL.md", hash)]) Nothing Skill Nothing Nothing
+        `shouldReturn` [ Installed "restate" "official" (Just "cec90769d138b1fedc12e12530c281c6477fe295") (Just ClaudeCode) "/home/you/.claude/skills/restate" (Map.fromList [("LICENSE", hash), ("SKILL.md", hash)]) Nothing Skill Nothing Nothing Nothing
+                       , Installed "mine" "local" Nothing (Just Codex) "/home/you/.agents/skills/mine" (Map.fromList [("SKILL.md", hash)]) Nothing Skill Nothing Nothing Nothing
                        ]
+
+  it "reads version from installed.yaml and installed-cli.yaml" $
+    withScene $ \sc -> do
+      let hash = Text.replicate 64 "a"
+      createDirectoryIfMissing True (scRoot sc </> "state" </> "pantry")
+      writeUtf8 (installRecordFile (scDirs sc)) $
+        Text.unlines
+          [ "format: 1"
+          , "installs:"
+          , "  - entry: \"restate\""
+          , "    type: skill"
+          , "    version: \"1.2.0\""
+          , "    catalog: \"official\""
+          , "    tool: claude-code"
+          , "    folder: \"/home/you/.claude/skills/restate\""
+          , "    files:"
+          , "      \"SKILL.md\": " <> hash
+          ]
+      writeUtf8 (cliRecordFile (scDirs sc)) $
+        Text.unlines
+          [ "format: 1"
+          , "installs:"
+          , "  - entry: \"standup\""
+          , "    version: \"0.3.0\""
+          , "    catalog: \"official\""
+          , "    folder: \"/home/you/.local/share/pantry/cli/standup\""
+          , "    command: \"/home/you/.local/bin/standup\""
+          , "    command_sha256: " <> hash
+          , "    files:"
+          , "      \"bin/standup\": " <> hash
+          ]
+      map (\i -> (installedEntry i, installedVersion i)) <$> readInstalls (scDirs sc)
+        `shouldReturn` [("restate", Just "1.2.0"), ("standup", Just "0.3.0")]
 
 -- ---------------------------------------------------------------------
 

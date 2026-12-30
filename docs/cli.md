@@ -825,12 +825,19 @@ One line per install on standard output, sorted by catalog, entry, then
 tool:
 
 ```
-ENTRY          TOOL         STATE
-staples/plain  claude-code  changed
-staples/tldr   claude-code  update available
+ENTRY          TOOL         VERSION  STATE
+staples/plain  claude-code  1.2.0    changed
+staples/tldr   claude-code  -        update available (0.3.0)
 ```
 
 A CLI shows `-` in the TOOL column.
+
+VERSION is the entry's `version` when Pantry installed it, as the
+catalog wrote it. It shows `-` when the entry had no `version`, and for
+installs that Pantry 0.7.0 and earlier recorded. When there's an update
+and the catalog's entry has a `version`, the state names it, such as
+`update available (0.3.0)`. Pantry doesn't compare versions: whether
+there's an update depends only on the entry's files and commits.
 
 | State | Meaning |
 |---|---|
@@ -838,6 +845,7 @@ A CLI shows `-` in the TOOL column.
 | `update available` | The catalog has a newer version. `pantry upgrade` installs it. |
 | `changed` | Files in the folder changed, were added, or were deleted since Pantry installed it. For a CLI, also: its command changed or is gone, or `bin/ENTRY` lost its executable bit. |
 | `update available, changed` | Both. `pantry upgrade` needs `--force`. |
+| `update available (NEW)` | As `update available`, where `NEW` is the catalog entry's `version`. Also with `, changed`. |
 | `unknown` | Pantry can't tell whether the catalog has a newer version. The install predates `source_commit`, and the upstream copy at the catalog's commit isn't in Pantry's cache, usually because the catalog moved to a commit Pantry hasn't fetched. `pantry upgrade` installs the catalog's version. |
 | `unknown, changed` | Both. `pantry upgrade` needs `--force`. |
 | `catalog removed` | You no longer follow the entry's catalog. |
@@ -862,7 +870,8 @@ When the catalog's entry has the status `broken`, `deprecated`, or
 
 Without `replaced_by`, the notice is just `deprecated` or `retired`. For
 example: `update available, deprecated, use plain`, or
-`up to date, retired`. The notice comes last, after `changed`:
+`up to date, retired`. The notice comes last, after the new version and
+`changed`: `update available (0.2.0), deprecated, use plain`, or
 `update available, changed, broken`.
 
 When nothing is installed, Pantry prints `nothing installed`.

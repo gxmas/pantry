@@ -899,6 +899,7 @@ recordSpec = describe "the install record of an agent" $ do
                               Agent
                               Nothing
                               Nothing
+                              Nothing
                           , Installed
                               "code-reviewer"
                               "official"
@@ -908,6 +909,7 @@ recordSpec = describe "the install record of an agent" $ do
                               (Map.fromList [("LICENSE", shaMit), ("agent.toml", toml)])
                               Nothing
                               Agent
+                              Nothing
                               Nothing
                               Nothing
                           ]
@@ -975,6 +977,7 @@ recordSpec = describe "the install record of an agent" $ do
                            (Map.fromList [("LICENSE", hash), ("agent.toml", hash)])
                            Nothing
                            Agent
+                           Nothing
                            Nothing
                            Nothing
                        ]

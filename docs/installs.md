@@ -332,6 +332,7 @@ format: 1
 installs:
   - entry: "sharpen"
     type: skill
+    version: "1.2.0"
     catalog: "team"
     catalog_commit: 902a16f2841e2264a29270a5add8bfa4c3d52a35
     source_commit: bf0c7cd80abdbf7fe47b634978a7d1b4071f71a7
@@ -345,6 +346,10 @@ installs:
 - Each install is one entry in one tool's folder.
 - `type` is `skill`, `agent`, or `hook`. Records written by Pantry 0.2.0 and
   earlier have none, and Pantry reads them as `skill`.
+- `version` is the entry's `version` at install time. Pantry writes it
+  only when the entry has one. Records written by Pantry 0.7.0 and
+  earlier have none, and `pantry status` shows `-` for them until you
+  upgrade the entry.
 - `catalog_commit` is the catalog's recorded commit at install time. A
   `path` catalog has none.
 - `source_commit` is the upstream commit Pantry fetched, for a referenced
@@ -381,5 +386,12 @@ installs:
 - Pantry 0.6.0 and earlier treat an install record they can't read as
   empty, and would rewrite it without your other installs. A separate
   file keeps `installed.yaml` readable by them.
+
+Pantry 0.7.0 and earlier can't read a record that has `version` in it.
+They reject fields they don't know, treat the whole file as empty, and
+their next `pantry install` rewrites it without your other installs.
+Once Pantry 0.8.0 or later has installed or upgraded an entry that has a
+`version`, don't go back to an older Pantry. Records without any
+`version` stay readable by older versions.
 
 A missing file means nothing is installed.

@@ -23,6 +23,7 @@ module Pantry.Upgrade
   ) where
 
 import Data.List (intercalate, nub, sort, sortOn)
+import Data.Maybe (fromMaybe)
 import Pantry.Color (Span, Style (..), plainSpan, spansText, styledSpan, tableSpans)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -81,6 +82,9 @@ data InstallStatus = InstallStatus
   , statusNotice :: Maybe Notice
   -- ^ From the catalog's entry of that name, when the catalog has one.
   -- 'Nothing' for any other status.
+  , statusNewVersion :: Maybe Text
+  -- ^ The @version@ of the catalog's entry of that name, when the catalog
+  -- has one and it sets one. Shown only with an update.
   }
   deriving stock (Eq, Show)
 
@@ -95,7 +99,8 @@ renderStatus :: [InstallStatus] -> Text
 renderStatus = spansText . renderStatusSpans
 
 -- | Returns the table of 'renderStatus' as spans: the header bold, and
--- each part of @STATE@ in its color. @up to date@ is green.
+-- each part of @STATE@ in its color. @VERSION@ is the installed version,
+-- or @-@ when the install has none. @up to date@ is green.
 -- @update available@, @unknown@, @changed@, and @deprecated@ are yellow.
 -- Every other part is red. The @, @ between two parts stays plain.
 -- 'spansText' of the result is 'renderStatus'.
@@ -103,10 +108,14 @@ renderStatusSpans :: [InstallStatus] -> [Span]
 renderStatusSpans [] = [plainSpan "nothing installed\n"]
 renderStatusSpans statuses = tableSpans (header : map columns statuses)
   where
-    header = map (pure . styledSpan Bold) ["ENTRY", "TOOL", "STATE"]
+    header = map (pure . styledSpan Bold) ["ENTRY", "TOOL", "VERSION", "STATE"]
     columns st =
       let i = statusInstall st
-       in [[plainSpan (installedCatalog i <> "/" <> installedEntry i)], [plainSpan (maybe "-" toolText (installedTool i))], stateSpans st]
+       in [ [plainSpan (installedCatalog i <> "/" <> installedEntry i)]
+          , [plainSpan (maybe "-" toolText (installedTool i))]
+          , [plainSpan (fromMaybe "-" (installedVersion i))]
+          , stateSpans st
+          ]
 
 -- | Returns the STATE column as spans, each part in its color and the
 -- parts joined by a plain @, @: the parts of 'updateParts', then the
@@ -115,7 +124,9 @@ stateSpans :: InstallStatus -> [Span]
 stateSpans st = intercalate [plainSpan ", "] (map pure (updateParts st <> noticeParts st))
 
 -- | The update state, then @changed@ when files changed. An install that
--- is up to date and changed is just @changed@.
+-- is up to date and changed is just @changed@. An update names the new
+-- version when the catalog's entry has one, such as
+-- @update available (0.2.0)@.
 updateParts :: InstallStatus -> [Span]
 updateParts st = case (statusUpdate st, null (statusChanges st)) of
   (UpToDate, False) -> [changed]
@@ -125,7 +136,7 @@ updateParts st = case (statusUpdate st, null (statusChanges st)) of
     changed = styledSpan Yellow "changed"
     updateSpan = \case
       UpToDate -> styledSpan Green "up to date"
-      UpdateAvailable -> styledSpan Yellow "update available"
+      UpdateAvailable -> styledSpan Yellow ("update available" <> maybe "" (\v -> " (" <> v <> ")") (statusNewVersion st))
       UpdateUnknown -> styledSpan Yellow "unknown"
       Unavailable why -> styledSpan Red (unavailableText why)
 
@@ -416,10 +427,10 @@ statusOne dirs names entries skipped i = do
       then folderChanges i
       else pure [FileDeleted f | f <- Map.keys (installedFiles i)]
   case catalogEntry >>= available of
-    Left why -> pure (InstallStatus i (Unavailable why) changes notice, Nothing)
+    Left why -> pure (InstallStatus i (Unavailable why) changes notice newVersion, Nothing)
     Right entry -> do
       update <- newer entry
-      pure (InstallStatus i update changes notice, Just entry)
+      pure (InstallStatus i update changes notice newVersion, Just entry)
   where
     cat = installedCatalog i
     -- The catalog's entry of that name, whether or not it can be installed.
@@ -431,6 +442,7 @@ statusOne dirs names entries skipped i = do
           [] -> Left EntryRemoved
           e : _ -> Right e
     notice = either (const Nothing) entryNotice catalogEntry
+    newVersion = either (const Nothing) (componentVersion . entryComponent) catalogEntry
     available e
       | Planned <- componentAvailability c = Left NowPlanned
       | componentType c /= installedType i = Left (NoLongerA (installedType i))
