@@ -369,7 +369,7 @@ deprecatedNote entryName st e = case statusNotice st of
 -- | Names a @replaced_by@ entry as @CATALOG/ENTRY@, in the catalog of the
 -- given install, as @pantry install@ names it.
 inCatalog :: InstallStatus -> Text -> Text
-inCatalog st r = installedCatalog (statusInstall st) <> "/" <> r
+inCatalog st replacedBy = installedCatalog (statusInstall st) <> "/" <> replacedBy
 
 -- | The notice for an entry's @status@, if it has one.
 entryNotice :: Entry -> Maybe Notice
