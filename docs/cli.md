@@ -282,10 +282,12 @@ are the first 7 characters of a commit.
 ## `pantry list`
 
 ```
-pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready] [-l | --long | --names | --plain]
+pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready] [--status STATUS]... [--all] [-l | --long | --names | --plain]
 ```
 
-Lists the entries in your catalogs, planned entries included. Pantry
+Lists the entries in your catalogs, planned entries included. Hidden
+entries (`hidden: true`) and `retired` entries are left out unless you
+give `--all`, in every format. Pantry
 skips a catalog it can't read, as
 [Catalogs that `list` and `show` skip](#catalogs-that-list-and-show-skip)
 describes.
@@ -297,8 +299,12 @@ describes.
 | `--tool TOOL` | list this tool in `works_with`: `claude-code`, `codex`, or `cursor`. |
 | `--category NAME` | have this `category`. |
 | `--ready` | have status `ready`. |
+| `--status STATUS` | have this status: `experimental`, `ready`, `needs-work`, `broken`, `deprecated`, `retired`, or `planned`. Give it more than once to keep entries with any of the statuses. |
+| `--all` | are hidden or `retired`, as well as every other entry. |
 
-An entry must match every option given. When `--catalog` names a catalog
+An entry must match every option given. `--status retired` lists nothing
+without `--all`. An unknown `--status` value is an error that lists the
+accepted values. When `--catalog` names a catalog
 you don't follow, Pantry prints
 `error: no catalog named "NAME"; see pantry catalog list` and exits with
 1.
@@ -338,8 +344,9 @@ staples                                                   for claude-code, codex
 ! needs work   ~ planned
 ```
 
-- The summary line gives the number of entries, then the number that
-  need work and the number planned, each only when it's above zero.
+- The summary line gives the number of entries, then the number with
+  each status other than `ready`, each only when it's above zero, in the
+  order of the markers below, such as `18 entries, 2 need work, 1 broken`.
 - Each catalog starts with a blank line and a heading with the catalog
   name. Rows show the entry name without the catalog.
 - When every entry of a catalog has the same `works_with` tools, the
@@ -349,9 +356,20 @@ staples                                                   for claude-code, codex
 - A row shows its `type` only when it differs from the most common type
   in its catalog. On a tie, the most common type is the first in the
   order `skill`, `agent`, `hook`, `script`, `library`, `cli`.
-- Each row starts with a marker: `!` for `needs-work`, `~` for planned,
-  and a space for `ready`. The legend at the end lists only the markers
-  that appear. With no markers, there is no legend.
+- Each row starts with a marker, and a space for `ready`:
+
+  | Marker | Status | Color |
+  |---|---|---|
+  | `?` | `experimental` | cyan |
+  | `!` | `needs-work` | yellow |
+  | `x` | `broken` | red |
+  | `v` | `deprecated` | yellow |
+  | `-` | `retired` | dim |
+  | `~` | planned | dim |
+
+  The legend at the end lists only the markers that appear, in this
+  order. With no markers, there is no legend.
+- With `--all`, the name of a hidden entry is dim.
 - Each catalog's columns are padded on their own. The heading tools of
   every catalog end at the same column: the end of the longest row, or
   the screen width when that's smaller.
@@ -409,7 +427,8 @@ staples/write-skill  skill  ready   claude-code,codex  Writes, revises, and revi
 ```
 
 - `NAME` is `CATALOG/ENTRY`.
-- `STATUS` is `ready`, `needs-work`, or `planned`.
+- `STATUS` is `experimental`, `ready`, `needs-work`, `broken`,
+  `deprecated`, `retired`, or `planned`.
 - `TOOLS` is the `works_with` list joined by `,` with no space, or `-`
   when it's empty.
 - `DESCRIPTION` isn't padded or cut.
@@ -450,7 +469,8 @@ Run `pantry list -l` for descriptions.
   many columns as fit the screen width. The width is found as for the
   default format. When even one column doesn't fit, each name gets its
   own line.
-- A `needs-work` entry ends with `!` and a planned entry with `~`.
+- An entry that isn't `ready` ends with its marker from the default
+  format, such as `!` for `needs-work` and `~` for planned.
 - After a blank line, the legend lists only the markers that appear,
   with no legend when there are none. The last line is always the hint
   to run `pantry list -l` for descriptions.
