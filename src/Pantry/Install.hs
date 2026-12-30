@@ -145,6 +145,11 @@ data Warning
   = -- | @CLAUDE_CONFIG_DIR@ isn't set, @~/.claude@ doesn't exist, and
     -- @$XDG_CONFIG_HOME/claude@ does. Pantry skips Claude Code.
     ClaudeXdgOnly
+  | -- | The entry's status is @experimental@: the entry's name.
+    IsExperimental Text
+  | -- | The entry's status is @deprecated@: the entry's name, its
+    -- @replaced_by@ as @CATALOG/ENTRY@, and its @caveats@.
+    IsDeprecated Text (Maybe Text) (Maybe Text)
   deriving stock (Eq, Show)
 
 -- | The tools Pantry finds, in the order @claude-code@, @codex@, with the
@@ -228,6 +233,12 @@ data InstallProblem
     -- only that catalog. For a bare name, every skipped catalog.
     LookupSkipped Text [Skipped]
   | IsPlanned Text
+  | -- | The entry's status is @broken@ and @--force@ wasn't given: the
+    -- entry's name, and its @caveats@, empty when it has none.
+    IsBroken Text Text
+  | -- | The entry's status is @retired@, which no flag overrides: the
+    -- entry's name, and its @replaced_by@ as @CATALOG/ENTRY@.
+    IsRetired Text (Maybe Text)
   | -- | The entry's type isn't skill, agent, hook, or cli.
     NotInstallable Text ComponentType
   | -- | @--tool@ was given for a CLI: the entry's name.
@@ -319,10 +330,25 @@ planInstall dirs env req =
             ]
           toolProblems = [CantInstallInto Cursor | installTool req == Just Cursor]
           ready = if null toolProblems && null clashes then found else []
-      results <- mapM (planOne dirs req folders (cliPlace env) records entries found) ready
+      -- A broken entry without --force, or a retired one, isn't
+      -- checked further: nothing else would let it install.
+      results <-
+        forM ready $ \e ->
+          maybe (planOne dirs req folders (cliPlace env) records entries found e) (pure . Left . pure) (statusProblem e)
       let problems = lookupProblems <> clashes <> toolProblems <> concat (lefts results)
-      pure (if null problems then Right (warnings, rights results) else Left problems)
+          statusWarnings = [w | item <- rights results, Just w <- [statusWarning (planEntry item)]]
+      pure (if null problems then Right (warnings <> statusWarnings, rights results) else Left problems)
   where
+    statusProblem e@(Entry _ c) = case statusOf c of
+      Just Retired -> Just (IsRetired (qualified e) (replacement e))
+      Just Broken | not (installForce req) -> Just (IsBroken (qualified e) (fromMaybe "" (componentCaveats c)))
+      _ -> Nothing
+    statusWarning e@(Entry _ c) = case statusOf c of
+      Just Experimental -> Just (IsExperimental (qualified e))
+      Just Deprecated -> Just (IsDeprecated (qualified e) (replacement e) (componentCaveats c))
+      _ -> Nothing
+    -- replaced_by names an entry in the same catalog.
+    replacement (Entry ref c) = (\r -> refName ref <> "/" <> locValue r) <$> componentReplacedBy c
     isFound = \case
       Found _ -> True
       _ -> False
@@ -680,11 +706,10 @@ planBlock verb was (PlanItem entry@(Entry ref c) folders tools command) =
       Nothing -> zipWith into [0 :: Int ..] (zip folders tools)
     into i (folder, tool) =
       (if i == 0 then "  into: " else "        ") <> Text.pack folder <> " (" <> toolText tool <> ")"
-    caveats = case componentAvailability c of
-      Stored {storedStatus = NeedsWork} -> caveatLine
-      Referenced {referencedStatus = NeedsWork} -> caveatLine
+    caveats = case statusOf c of
+      Just NeedsWork -> ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
+      Just s | s `elem` [Experimental, Broken, Deprecated] -> ["  caveats: " <> t | Just t <- [componentCaveats c]]
       _ -> []
-    caveatLine = ["  caveats: " <> fromMaybe "none listed" (componentCaveats c)]
     agentNameLine = case (componentType c, componentAvailability c, sourceName =<< componentSource c) of
       (Agent, Referenced {}, Just other) | other /= locValue (componentName c) -> ["  agent name: " <> other]
       _ -> []
@@ -1288,3 +1313,10 @@ renderRecord installs =
       '\n' -> "\\n"
       '\t' -> "\\t"
       ch -> Text.singleton ch
+
+-- | The entry's status. 'Nothing' for a planned entry.
+statusOf :: Component -> Maybe Status
+statusOf c = case componentAvailability c of
+  Stored {storedStatus = s} -> Just s
+  Referenced {referencedStatus = s} -> Just s
+  Planned -> Nothing

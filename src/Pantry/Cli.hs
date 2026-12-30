@@ -8,6 +8,8 @@ module Pantry.Cli
   , printable
   , pathNotes
   , validateReport
+  , renderInstallProblem
+  , renderWarning
   ) where
 
 import Control.Monad (forM_, unless)
@@ -296,6 +298,12 @@ validateReport dir diagnostics
 renderWarning :: Warning -> Text
 renderWarning = \case
   ClaudeXdgOnly -> "warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it"
+  IsExperimental n -> "warning: " <> n <> " is experimental and may change without notice"
+  IsDeprecated n replacement caveats ->
+    "warning: " <> n <> " is deprecated" <> case (replacement, caveats) of
+      (Just r, _) -> "; use " <> r <> " instead"
+      (Nothing, Just c) -> ": " <> c
+      (Nothing, Nothing) -> ""
 
 -- | The lines Pantry prints for a problem of @store@, @drift@, or
 -- @watch@.
@@ -329,6 +337,8 @@ renderInstallProblem = \case
     | "/" `Text.isInfixOf` arg -> Text.concat (map (asError . renderSkipped) skipped)
     | otherwise -> line ("no entry named \"" <> arg <> "\"; see pantry list") <> Text.concat (map renderSkipped skipped)
   IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
+  IsBroken n caveats -> line (n <> " is broken" <> (if Text.null caveats then "" else ": " <> caveats) <> "; use --force to install it anyway")
+  IsRetired n replacement -> line (n <> " is retired" <> maybe "" (\r -> "; use " <> r <> " instead") replacement)
   NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills, agents, hooks, and CLIs for now")
   CliWithTool n -> line (n <> " is a cli, which doesn't install into a tool; leave out --tool")
   NoCliProgram n -> line (n <> " has no bin/" <> snd (Text.breakOnEnd "/" n))

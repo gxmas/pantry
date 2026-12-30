@@ -176,11 +176,12 @@ data E = E
   , ePath :: Maybe Text
   , eSource :: Maybe (Text, Text, Maybe Text)
   -- ^ Repo, path, commit.
+  , eReplacedBy :: Maybe Text
   }
 
 stored :: Text -> E
 stored n =
-  E n "skill" (Just "ready") ["claude-code", "codex"] [] Nothing (Just ("components/" <> n)) Nothing
+  E n "skill" (Just "ready") ["claude-code", "codex"] [] Nothing (Just ("components/" <> n)) Nothing Nothing
 
 -- | A referenced entry: no @path@, a @source.commit@.
 referenced :: Text -> Text -> Text -> Text -> E
@@ -211,6 +212,7 @@ renderE e =
        | not (null (eRequires e))
        ]
     <> maybe [] (\c -> ["    caveats: " <> c]) (eCaveats e)
+    <> maybe [] (\r -> ["    replaced_by: " <> r]) (eReplacedBy e)
     <> case eSource e of
       Nothing -> []
       Just (repo, path, commit) ->

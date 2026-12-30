@@ -23,6 +23,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog (ComponentType (..), Tool (..))
 import Pantry.Catalogs
+import Pantry.Cli (renderInstallProblem, renderWarning)
 import Pantry.Entries
 import Pantry.Install
 import System.Directory
@@ -51,6 +52,7 @@ spec = do
   hardeningSpec
   uninstallHardeningSpec
   renderSpec
+  statusSpec
 
 -- ---------------------------------------------------------------------
 
@@ -1579,3 +1581,193 @@ uninstallHardeningSpec = describe "uninstall of folders with extra content" $ do
       result <- timeout 20000000 (uninstall (scDirs sc) (ureq ["restate"]) {uninstallForce = True})
       result `shouldBe` Just (Right ([Uninstalled "official/restate" [ClaudeCode] Nothing], []))
       doesPathExist folder `shouldReturn` False
+
+-- ---------------------------------------------------------------------
+
+-- | The catalog @states@: one entry for each status, with and without
+-- caveats or replaced_by. Returns its commit.
+statesCatalog :: Sc -> IO Text
+statesCatalog sc =
+  snd
+    <$> addCat
+      sc
+      "states"
+      [ stored "fine"
+      , (stored "fine-noted") {eCaveats = Just "Nothing to worry about."}
+      , (stored "rough") {eStatus = Just "needs-work", eCaveats = Just "Slow on big repos."}
+      , (stored "wip") {eStatus = Just "experimental", eCaveats = Just "Flags may change."}
+      , (stored "wip-plain") {eStatus = Just "experimental"}
+      , (stored "shaky") {eStatus = Just "broken", eCaveats = Just "Crashes on start."}
+      , (stored "old") {eStatus = Just "deprecated", eReplacedBy = Just "fine", eCaveats = Just "Use fine."}
+      , (stored "old-why") {eStatus = Just "deprecated", eCaveats = Just "Nobody uses it."}
+      , (stored "gone") {eStatus = Just "retired", eReplacedBy = Just "fine"}
+      , (stored "gone-why") {eStatus = Just "retired", eCaveats = Just "No longer needed."}
+      , (stored "needs-shaky") {eRequires = ["shaky"]}
+      , (stored "needs-wip") {eRequires = ["wip"]}
+      ]
+      []
+
+statusSpec :: Spec
+statusSpec = describe "statuses" $ do
+  describe "broken" $ do
+    it "refuses a broken entry without --force" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        planProblems sc env (req ["states/shaky"]) `shouldReturn` [IsBroken "states/shaky" "Crashes on start."]
+
+    it "installs a broken entry with --force, without a warning" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        (warnings, items) <- planOk sc env (forced ["states/shaky"])
+        warnings `shouldBe` []
+        map itemName items `shouldBe` ["shaky"]
+        _ <- installOk sc env (forced ["states/shaky"])
+        doesFileExist (claudeSkills sc </> "shaky" </> "SKILL.md") `shouldReturn` True
+
+    it "with --force, also replaces a folder Pantry didn't install" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        let folder = claudeSkills sc </> "shaky"
+        createDirectoryIfMissing True folder
+        writeUtf8 (folder </> "mine.txt") "mine\n"
+        _ <- installOk sc env (forced ["states/shaky"])
+        filesIn folder `shouldReturn` ["LICENSE", "SKILL.md"]
+
+    it "reports both the broken entry and a folder problem with the other entry" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        let folder = claudeSkills sc </> "fine"
+        createDirectoryIfMissing True folder
+        planProblems sc env (req ["states/shaky", "states/fine"])
+          `shouldReturn` [IsBroken "states/shaky" "Crashes on start.", FolderNotOurs folder]
+
+    it "refuses a broken entry named because another entry requires it" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        planProblems sc env (req ["states/needs-shaky", "states/shaky"])
+          `shouldReturn` [IsBroken "states/shaky" "Crashes on start."]
+        (_, items) <- planOk sc env (forced ["states/needs-shaky", "states/shaky"])
+        sort (map itemName items) `shouldBe` ["needs-shaky", "shaky"]
+
+  describe "retired" $ do
+    it "refuses a retired entry and names its replacement, with and without --force" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        planProblems sc env (req ["states/gone"]) `shouldReturn` [IsRetired "states/gone" (Just "states/fine")]
+        planProblems sc env (forced ["states/gone"]) `shouldReturn` [IsRetired "states/gone" (Just "states/fine")]
+
+    it "refuses a retired entry without replaced_by" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        planProblems sc env (forced ["states/gone-why"]) `shouldReturn` [IsRetired "states/gone-why" Nothing]
+
+  describe "experimental and deprecated" $ do
+    it "plans an experimental entry with a warning" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        (warnings, items) <- planOk sc env (req ["states/wip"])
+        warnings `shouldBe` [IsExperimental "states/wip"]
+        map itemName items `shouldBe` ["wip"]
+
+    it "plans a deprecated entry with a warning" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        (warnings, items) <- planOk sc env (req ["states/old", "states/old-why"])
+        warnings
+          `shouldBe` [ IsDeprecated "states/old" (Just "states/fine") (Just "Use fine.")
+                     , IsDeprecated "states/old-why" Nothing (Just "Nobody uses it.")
+                     ]
+        sort (map itemName items) `shouldBe` ["old", "old-why"]
+
+    it "installs experimental and deprecated entries" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        _ <- installOk sc env (req ["states/wip", "states/old"])
+        doesFileExist (claudeSkills sc </> "wip" </> "SKILL.md") `shouldReturn` True
+        doesFileExist (claudeSkills sc </> "old" </> "SKILL.md") `shouldReturn` True
+
+    it "warns about an experimental entry named because another entry requires it" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        (warnings, _) <- planOk sc env (req ["states/needs-wip", "states/wip"])
+        warnings `shouldBe` [IsExperimental "states/wip"]
+
+    it "follows the ClaudeXdgOnly warning with status warnings" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        let xdg = scRoot sc </> "xdg"
+        createDirectoryIfMissing True (xdg </> "claude")
+        createDirectoryIfMissing True (home sc </> ".codex")
+        (warnings, _) <- planOk sc (bareEnv sc) {envXdgConfigHome = Just xdg} (req ["states/wip"])
+        warnings `shouldBe` [ClaudeXdgOnly, IsExperimental "states/wip"]
+
+    it "gives no warning for ready and needs-work entries" $
+      withScene $ \sc -> do
+        void (statesCatalog sc)
+        env <- withTools sc
+        (warnings, _) <- planOk sc env (req ["states/fine", "states/fine-noted", "states/rough"])
+        warnings `shouldBe` []
+
+  describe "rendering" $ do
+    let block sc commit name extra =
+          Text.unlines $
+            [ "install states/" <> name
+            , "  from: the catalog states at " <> Text.take 7 commit <> ", components/" <> name
+            , "  into: " <> Text.pack (claudeSkills sc </> Text.unpack name) <> " (claude-code)"
+            ]
+              <> extra
+        rendered sc r = renderPlan . snd <$> planOk sc env' r
+          where
+            env' = bareEnv sc
+    it "adds a caveats line for experimental, deprecated, and forced broken entries" $
+      withScene $ \sc -> do
+        commit <- statesCatalog sc
+        _ <- withClaudeOnly sc
+        rendered sc (forced ["states/wip"]) `shouldReturn` block sc commit "wip" ["  caveats: Flags may change."]
+        rendered sc (req ["states/old"]) `shouldReturn` block sc commit "old" ["  caveats: Use fine."]
+        rendered sc (forced ["states/shaky"]) `shouldReturn` block sc commit "shaky" ["  caveats: Crashes on start."]
+
+    it "has no caveats line for an experimental entry without caveats" $
+      withScene $ \sc -> do
+        commit <- statesCatalog sc
+        _ <- withClaudeOnly sc
+        rendered sc (req ["states/wip-plain"]) `shouldReturn` block sc commit "wip-plain" []
+
+    it "prints ready and needs-work entries as before" $
+      withScene $ \sc -> do
+        commit <- statesCatalog sc
+        _ <- withClaudeOnly sc
+        rendered sc (req ["states/fine"]) `shouldReturn` block sc commit "fine" []
+        rendered sc (req ["states/fine-noted"]) `shouldReturn` block sc commit "fine-noted" []
+        rendered sc (req ["states/rough"]) `shouldReturn` block sc commit "rough" ["  caveats: Slow on big repos."]
+
+    it "renders the status errors" $ do
+      renderInstallProblem (IsBroken "states/shaky" "Crashes on start.")
+        `shouldBe` "error: states/shaky is broken: Crashes on start.; use --force to install it anyway\n"
+      renderInstallProblem (IsBroken "states/shaky" "")
+        `shouldBe` "error: states/shaky is broken; use --force to install it anyway\n"
+      renderInstallProblem (IsRetired "states/gone" (Just "states/fine"))
+        `shouldBe` "error: states/gone is retired; use states/fine instead\n"
+      renderInstallProblem (IsRetired "states/gone-why" Nothing)
+        `shouldBe` "error: states/gone-why is retired\n"
+
+    it "renders the status warnings" $ do
+      renderWarning (IsExperimental "states/wip")
+        `shouldBe` "warning: states/wip is experimental and may change without notice"
+      renderWarning (IsDeprecated "states/old" (Just "states/fine") (Just "Use fine."))
+        `shouldBe` "warning: states/old is deprecated; use states/fine instead"
+      renderWarning (IsDeprecated "states/old-why" Nothing (Just "Nobody uses it."))
+        `shouldBe` "warning: states/old-why is deprecated: Nobody uses it."
+      renderWarning (IsDeprecated "states/odd" Nothing Nothing)
+        `shouldBe` "warning: states/odd is deprecated"
