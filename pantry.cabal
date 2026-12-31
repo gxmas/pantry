@@ -54,10 +54,13 @@ library
     Pantry.Hook
     Pantry.Install
     Pantry.Site
+    Pantry.SelfUpdate
+    Pantry.SelfUpdate.Command
     Pantry.Skill
     Pantry.Spdx
     Pantry.Store
     Pantry.Subscriptions
+    Pantry.UpdateNotice
     Pantry.Upgrade
     Pantry.Validate
     Pantry.Yaml
@@ -72,6 +75,7 @@ library
     , aeson                 >=2.2 && <2.4
     , bytestring            ^>=0.12
     , containers            ^>=0.7
+    , crypton               ^>=2.3
     , cryptohash-sha256     ^>=0.11
     , directory             ^>=1.3
     , filepath              ^>=1.5
@@ -79,7 +83,9 @@ library
     , lucid2                ^>=0.0.20260427
     , optparse-applicative  ^>=0.19
     , process               ^>=1.6
+    , ram                   ^>=0.22
     , text                  ^>=2.1
+    , time                  ^>=1.12
     , toml-parser           ^>=2.0
     , vector                >=0.13 && <0.14
 
@@ -109,6 +115,8 @@ test-suite spec
     Pantry.InstallHookSpec
     Pantry.InstallScriptSpec
     Pantry.InstallSpec
+    Pantry.SelfUpdateCliSpec
+    Pantry.SelfUpdateSpec
     Pantry.DriftSpec
     Pantry.MaintainCliSpec
     Pantry.MaintainFixtures
@@ -117,6 +125,7 @@ test-suite spec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.UpdateNoticeSpec
     Pantry.UpgradeAgentSpec
     Pantry.UpgradeHookSpec
     Pantry.UpgradeSpec
@@ -129,6 +138,7 @@ test-suite spec
   build-depends:
     , bytestring            ^>=0.12
     , containers            ^>=0.7
+    , crypton
     , cryptohash-sha256     ^>=0.11
     , directory             ^>=1.3
     , filepath              ^>=1.5
@@ -137,6 +147,8 @@ test-suite spec
     , optparse-applicative
     , pantry
     , process               ^>=1.6
+    , ram
     , text
+    , time
 
   build-tool-depends: hspec-discover:hspec-discover

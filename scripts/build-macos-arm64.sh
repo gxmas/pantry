@@ -3,8 +3,9 @@
 # --upload adds it to the release.
 #
 #   scripts/build-macos-arm64.sh REF            build and check only
-#   scripts/build-macos-arm64.sh TAG --upload   also upload to the release
-#                                               and update the Homebrew tap
+#   scripts/build-macos-arm64.sh TAG --upload   also upload to the release,
+#                                               then sign it and update the
+#                                               Homebrew tap on GitHub
 #
 # GitHub doesn't start arm64 macOS machines for this repository, so this
 # script stands in for the macos-arm64 job of release.yml. It builds from
@@ -82,9 +83,13 @@ cat "$out/$name.tar.gz.sha256"
 if $upload; then
   echo "== uploading to the release $ref"
   gh release upload "$ref" "$out/$name.tar.gz" "$out/$name.tar.gz.sha256" --clobber
-  echo "== updating the Homebrew tap"
+  # A signature of a file this upload replaced is wrong now. The run below
+  # signs the new file.
+  gh release delete-asset "$ref" "$name.tar.gz.minisig" --yes 2>/dev/null || true
+  echo "== signing and updating the Homebrew tap"
   gh workflow run release.yml -f tag="$ref" -f platform=none
-  echo "Started release.yml for $ref. Its homebrew job updates the formula."
+  echo "Started release.yml for $ref. Its homebrew job signs the file, adds"
+  echo "release.json, and updates the formula."
 else
   echo "To publish, run: scripts/build-macos-arm64.sh v$version --upload"
 fi

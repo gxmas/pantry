@@ -15,6 +15,8 @@ You need:
   GitHub
 - the `HOMEBREW_TAP_TOKEN` secret set in gxmas/pantry, with write access
   to gxmas/homebrew-pantry
+- the `MINISIGN_SECRET_KEY` secret set in gxmas/pantry. See
+  [The release key](#the-release-key).
 
 ## Tag the release
 
@@ -47,8 +49,12 @@ You need:
 
 `release.yml` publishes the release with the Linux binary and
 `install.sh`, with the version written in, within a few minutes. The arm64 macOS binary follows when GitHub starts a machine
-for it, and the Intel macOS binary in about 25 to 60 minutes. When all
-three are there, `release.yml` updates the formula.
+for it, and the Intel macOS binary in about 25 to 60 minutes. After each
+upload, `release.yml` runs `scripts/sign-release.sh`, which adds a
+`.minisig` signature beside each new `.tar.gz`. When all three are
+signed, the script adds `release.json`, and `release.yml` updates the
+formula. `pantry self update` ignores a release until its
+`release.json` exists.
 
 ## Build and upload the arm64 binary
 
@@ -86,20 +92,32 @@ when GitHub starts no machine for it.
 
    The script builds again, adds the file and its `.sha256` to the
    release, and runs `release.yml` with `platform` set to `none`. That run
-   updates the Homebrew formula, because all three binaries are now in the
-   release.
+   signs the file, adds `release.json`, and updates the Homebrew formula,
+   because all three binaries are now in the release. When the upload
+   replaces a file, the script deletes the file's old `.minisig` first, so
+   the run signs the new one.
 
 ## Check the release
 
 1. Open the release on GitHub. It lists three `.tar.gz` files, each with
-   a `.sha256` file, and `install.sh`.
-2. Check the install script in a throwaway folder:
+   a `.sha256` and a `.minisig` file, `install.sh`, and `release.json`.
+   When `release.json` is missing, see
+   [When signing fails](#when-signing-fails).
+2. Check a signature:
+
+   ```sh
+   gh release download v0.2.0 --pattern 'pantry-*-x86_64-linux.tar.gz*' --dir /tmp/pantry-sig
+   minisign -V -p keys/minisign.pub -m /tmp/pantry-sig/pantry-0.2.0-x86_64-linux.tar.gz
+   ```
+
+   minisign prints `Trusted comment: pantry 0.2.0 pantry-0.2.0-x86_64-linux.tar.gz`.
+3. Check the install script in a throwaway folder:
 
    ```sh
    curl --proto '=https' --tlsv1.2 -sSfL https://github.com/gxmas/pantry/releases/latest/download/install.sh | PANTRY_INSTALL_DIR=/tmp/pantry-check sh
    /tmp/pantry-check/pantry --version
    ```
-3. Check the formula:
+4. Check the formula:
 
    ```sh
    brew update
@@ -129,3 +147,93 @@ when GitHub starts no machine for it.
 
 - **The `macos-arm64` job succeeds.** It adds the arm64 binary itself.
   Skip the arm64 steps.
+
+## When signing fails
+
+Each signing step stops the job with a message, and the formula doesn't
+change. The usual causes:
+
+- **`MINISIGN_SECRET_KEY` isn't set.** Set it as in
+  [Set the secret](#set-the-secret), then run `release.yml` by hand with
+  `platform` set to `none`, or sign by hand.
+- **The secret key doesn't match any public key in `keys/`.** The
+  secret holds the wrong key. The script never uploads a signature that
+  no key in `keys/` accepts.
+- **A `.tar.gz` doesn't match its `.sha256`.** The file was damaged or
+  replaced without its checksum. Upload both again, then sign.
+
+## The release key
+
+Pantry checks every file it downloads in `pantry self update` against the
+minisign public keys built into it. The release key is an Ed25519
+minisign key with ID `7E832E7BAE2AAE4F`.
+
+- The public key is [keys/minisign.pub](../keys/minisign.pub).
+  `scripts/sign-release.sh` accepts a signature only when a `.pub` file
+  in `keys/` verifies it.
+- The secret key is the file `~/.config/pantry-release/minisign.key` on
+  the maintainer's Mac, unencrypted. Keep a copy offline. GitHub holds
+  a copy in the `MINISIGN_SECRET_KEY` secret. Anyone with the secret key
+  can sign a release that Pantry accepts.
+
+minisign 2.x makes SLH-DSA keys unless given `-E`. Pantry checks only
+Ed25519 signatures, and the Ubuntu `minisign` package that `release.yml`
+installs only reads Ed25519 keys, so always make release keys with
+`-E`.
+
+### Set the secret
+
+The secret holds the contents of the secret key file:
+
+```sh
+gh secret set MINISIGN_SECRET_KEY --repo gxmas/pantry < ~/.config/pantry-release/minisign.key
+```
+
+`release.yml` passes it only to the signing steps. `sign-release.sh`
+writes it to a file in a temporary folder that only the job can read,
+and deletes the folder when it exits.
+
+### Sign by hand
+
+To sign a release from your Mac, for example when the secret wasn't set
+during a release:
+
+```sh
+MINISIGN_SECRET_KEY_FILE=~/.config/pantry-release/minisign.key scripts/sign-release.sh v0.2.0
+```
+
+The script needs `gh`, signed in to GitHub, and `minisign`
+(`brew install minisign`). For each `.tar.gz` without a `.minisig`, it
+downloads the file, checks it against its `.sha256`, signs it with the
+trusted comment `pantry VERSION FILE`, and uploads the signature. When all
+three files are signed, it uploads `release.json`, holding
+`{"version": "0.2.0"}`. Running it again changes nothing. Afterwards, run
+`release.yml` with `platform` set to `none` to update the formula.
+
+### Rotate the key
+
+A Pantry binary trusts only the keys built into it. Switching the secret
+first would leave every installed Pantry rejecting the next release, so
+rotate in this order:
+
+1. Make a new key pair, Ed25519 and unencrypted:
+
+   ```sh
+   minisign -G -E -W -p minisign-new.pub -s ~/.config/pantry-release/minisign-new.key
+   ```
+
+2. Add the public key to `keys/` beside the old one, for example as
+   `keys/minisign-KEYID.pub`, and to the keys built into Pantry. Keep
+   the old key.
+3. Release. That release still has signatures by the old key, and
+   trusts both keys.
+4. Switch the secret to the new key, as in
+   [Set the secret](#set-the-secret). Later releases have signatures by
+   the new key.
+5. When the old key is retired, remove it from `keys/` and from Pantry
+   in a later release.
+
+A Pantry older than the release in step 3 rejects releases signed with
+the new key. Its users update with `install.sh` or Homebrew instead.
+When the old key leaks, skip waiting: remove it from Pantry in the same
+release that adds the new one, and switch the secret right after.

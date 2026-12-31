@@ -20,6 +20,7 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry drift`](#pantry-drift) | Shows how a catalog's stored copies differ from upstream. |
 | [`pantry watch`](#pantry-watch) | Shows which entries upstream has changed since their commit. |
 | [`pantry site`](#pantry-site) | Builds a browse page for a catalog. |
+| [`pantry self update`](#pantry-self-update) | Replaces `pantry` with the latest release, or the version you name. |
 
 `validate` prints problems on standard output. The other commands print
 errors, warnings, problems, and notes on standard error.
@@ -1282,6 +1283,95 @@ file, byte for byte. The footer names the Pantry version that built it.
 | 0 | The page was written. |
 | 1 | The catalog has problems, or the page couldn't be written. |
 
+## `pantry self update`
+
+```
+pantry self update [--check] [--version X.Y.Z]
+```
+
+Replaces the running `pantry` with the latest complete release, or with
+the version given. It works on a copy that [`install.sh`](install-script.md)
+put in place, or that you unpacked from a release yourself.
+
+| Option | Meaning |
+|---|---|
+| `--check` | Say whether a newer complete release exists, and change nothing. |
+| `--version X.Y.Z` | Install this version, older or newer than this one, instead of the latest. A leading `v` is allowed. |
+
+`--check` and `--version` can't be given together.
+
+A release is complete once its `release.json` file is published, after
+its files for every system are signed. Pantry reads the latest one from
+`https://github.com/gxmas/pantry/releases/latest/download/release.json`.
+
+Pantry doesn't replace a copy that a package manager or a build owns,
+and downloads nothing for it, even with `--check`:
+
+- A copy installed with Homebrew, whose path goes through a `Cellar`
+  folder:
+  `error: pantry was installed with Homebrew. Update it with: brew upgrade gxmas/pantry/pantry`
+- A copy built from source, in a `dist-newstyle` folder or a cabal store:
+  `error: this pantry was built from source. Update it by pulling the new version and rebuilding it`
+
+To replace the binary, Pantry:
+
+1. Creates a temporary folder named `.pantry-update…` in the binary's
+   folder, so the last step is a rename on one file system. When the
+   folder isn't writable, Pantry stops here.
+2. Downloads the release file for this system, its `.sha256`, and its
+   `.minisig` into that folder with `curl`, or `wget` when `curl` is
+   missing.
+3. Checks the file's SHA-256, and its [minisign](https://jedisct1.github.io/minisign/)
+   signature against the public keys built into Pantry. The signature's
+   trusted comment must name this exact file and version.
+4. Unpacks the file, runs the new `pantry --version`, and checks that it
+   prints the expected version.
+5. Renames the new binary over the old one, executable.
+
+When any step fails, the old binary stays as it was, and Pantry removes
+the temporary folder.
+
+Pantry follows links to find the binary, so for a link such as
+`~/.local/bin/pantry`, it replaces the file the link points to.
+
+### Output
+
+On standard output, one line:
+
+| Line | When |
+|---|---|
+| `updated pantry 0.9.0 to 0.9.1` | Pantry replaced the binary. |
+| `pantry 0.9.1 is available (you have 0.9.0)` | With `--check`, a newer complete release exists. |
+| `pantry 0.9.0 is the latest version` | No complete release is newer than this copy. Without `--version`, Pantry never installs an older release. |
+| `pantry 0.9.0 is already installed` | `--version` names this copy's version. |
+
+On an error, one line on standard error, among them:
+
+| Message | When |
+|---|---|
+| `error: pantry VERSION is older than 0.9.0, the first release Pantry can check. Install it with install.sh and PANTRY_VERSION=VERSION; see …` | `--version` names a release from before releases were signed. [Install script](install-script.md) shows how to set `PANTRY_VERSION`. |
+| `error: no pantry release is complete yet; try again later` | `release.json` is missing. |
+| `error: the pantry VERSION release has no file for PLATFORM (URL); the release may not be complete yet, so try again later` | The release file, its `.sha256`, or its `.minisig` is missing, such as for macOS files still building, or a version with no release. |
+| `error: can't write to DIR, the folder of pantry` | Pantry can't create files beside the binary. |
+| `error: the SHA-256 of FILE doesn't match FILE.sha256 (…)` | The file is damaged, or isn't the one the release published. |
+| `error: the signature of FILE was refused: REASON` | The signature is missing a part, is by a key Pantry doesn't know, doesn't match the file, or names another file or version. |
+| `error: the downloaded pantry should print VERSION for --version, but …` | The new binary didn't run or printed another version. |
+| `error: pantry needs curl or wget to download releases` | Neither is installed. |
+| `error: no pantry binary for OS on ARCH. …` and `error: pantry needs macOS 15 or later; …` | Pantry publishes no binary for this system, as for [`install.sh`](install-script.md#errors). |
+
+### Environment variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PANTRY_RELEASES_URL` | `https://github.com/gxmas/pantry/releases` | Where releases are, for a mirror or for testing. Pantry reads `PANTRY_RELEASES_URL/latest/download/release.json` and downloads `PANTRY_RELEASES_URL/download/vVERSION/FILE`. Only `https` and `file://` URLs work. Signatures are still checked against the keys built into Pantry. |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Pantry replaced the binary, `--check` answered, or nothing needed replacing. |
+| 1 | An error above. The binary is as it was. |
+
 ## Catalogs that `list` and `show` skip
 
 `pantry list` and `pantry show` read every catalog in the
@@ -1304,6 +1394,38 @@ reads the rest:
 When the subscriptions file has problems, Pantry prints them and exits
 with 1.
 
+## Update notice
+
+After a command, Pantry prints one line on standard error when a newer
+release exists:
+
+```
+notice: pantry 0.9.1 is available (you have 0.9.0). Update with: pantry self update
+```
+
+A copy installed with Homebrew says `Update with: brew upgrade gxmas/pantry/pantry`
+instead. A copy built from source prints nothing.
+
+Pantry prints the notice only when all of these hold:
+
+- standard error goes to a terminal;
+- `CI` isn't set;
+- `PANTRY_NO_UPDATE_NOTIFIER` is unset or empty. Set it to `1` to turn
+  the notice off;
+- the latest complete release is newer than this copy.
+
+`pantry self update`, `--version`, and `--help` never print it.
+
+Pantry checks for a new release at most once a day. It keeps the time of
+the last check and the version it found in
+`$XDG_CACHE_HOME/pantry/update-check.json`; within 24 hours of that check
+it uses the cached version and contacts nothing. Otherwise it checks
+while the command runs, with a 5 second limit, and waits at most 1
+second more after the command ends. A check that hasn't finished by
+then, or that fails, prints nothing and leaves the cache as it was.
+
+The notice never changes a command's own output or exit code.
+
 ## Files
 
 | Path | Holds | Read by | Changed by |
@@ -1316,6 +1438,7 @@ with 1.
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
 | `$XDG_STATE_HOME/pantry/installed.yaml` and `installed-cli.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
 | `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `store`, `drift`, and `watch` | `install`, `store`, `drift`, and `watch` |
+| `$XDG_CACHE_HOME/pantry/update-check.json` | the time of the last [update check](#update-notice) and the version it found | every command except `self update` | every command except `self update`, at most once a day |
 | Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 | `$XDG_DATA_HOME/pantry/cli/ENTRY/` and `$PANTRY_BIN_DIR/ENTRY` | an installed CLI and its command, as [Installs](installs.md#where-skills-go) describes | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 | `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` add or remove Pantry's groups. |
