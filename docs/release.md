@@ -13,6 +13,7 @@ You need:
 - push access to gxmas/pantry
 - an Apple silicon Mac with GHC 9.10.3, cabal, git, and `gh`, signed in to
   GitHub
+- `minisign`, for `scripts/check-release.sh`
 - the `HOMEBREW_TAP_TOKEN` secret set in gxmas/pantry, with write access
   to gxmas/homebrew-pantry
 - the `MINISIGN_SECRET_KEY` secret set in gxmas/pantry. See
@@ -26,26 +27,56 @@ You need:
    scripts/prepare-release.sh 0.2.0
    ```
 
-   The script sets `version` in `pantry.cabal` and updates the version
-   shown in [cli.md](cli.md) and the [tutorial](getting-started.md). In
-   [CHANGELOG.md](../CHANGELOG.md), it renames `Unreleased` to the version
-   and today's date, such as `0.2.0 - 2026-12-25`, and starts a new empty
-   `Unreleased` section. Then it commits. It stops without changing
-   anything when the version isn't newer than the current one, the
-   worktree has changes, `Unreleased` is empty, or the tag exists. It
-   also stops when a line it updates was reworded, so update the script
-   with the docs.
-2. Push the commit to main, or merge it through a pull request.
-3. Tag the commit on main and push the tag:
+   The script fetches main from origin and creates the branch
+   `release-0.2.0` from `origin/main`, so a stale local main doesn't
+   matter. On that branch, it sets `version` in `pantry.cabal` and
+   updates the version shown in [cli.md](cli.md) and the
+   [tutorial](getting-started.md). In [CHANGELOG.md](../CHANGELOG.md), it
+   renames `Unreleased` to the version and today's date, such as
+   `0.2.0 - 2026-12-25`, and starts a new empty `Unreleased` section.
+   Then it commits. It stops without changing anything when the version
+   isn't newer than the one on `origin/main`, the worktree has changes,
+   `Unreleased` is empty, the branch exists, or the tag exists. It also
+   stops when a line it updates was reworded, so update the script with
+   the docs.
+2. Read the dated section in `CHANGELOG.md`, then push the branch and
+   open the pull request:
+
+   ```sh
+   scripts/prepare-release.sh 0.2.0 --pr
+   ```
+
+   With `--pr`, the script needs the `gh` command, signed in to GitHub.
+   The pull request body is the new CHANGELOG section, under a line that
+   names the commands of step 4 and the check. If the push or `gh` fails,
+   run the same command again. It skips the commit and retries only the
+   push and the pull request. Pass `--pr` in step 1 to do both steps at
+   once.
+3. Merge the pull request.
+4. Tag the commit on main:
+
+   ```sh
+   scripts/tag-release.sh 0.2.0
+   ```
+
+   The script fetches main from origin and checks that `pantry.cabal` on
+   `origin/main` holds the version, that the tag `v0.2.0` doesn't exist
+   yet, and that CI passed on that commit. While CI is still running, it
+   waits. Then it tags `origin/main`, pushes the tag, which starts
+   `release.yml`, and watches that run until every job ends. When the
+   push fails, it deletes the local tag, so you can run it again.
+   Stopping the script with Ctrl-C stops only the watching. Follow the
+   run on GitHub instead, then go on to
+   [Check the release](#check-the-release).
+
+   To tag by hand, the tag must be `v` followed by the version in
+   `pantry.cabal`, or `release.yml` stops:
 
    ```sh
    git fetch origin
    git tag v0.2.0 origin/main
    git push origin v0.2.0
    ```
-
-   The tag must be `v` followed by the version in `pantry.cabal`, or
-   `release.yml` stops.
 
 `release.yml` publishes the release with the Linux binary and
 `install.sh`, with the version written in, within a few minutes. The arm64 macOS binary follows when GitHub starts a machine
@@ -98,6 +129,30 @@ when GitHub starts no machine for it.
    the run signs the new one.
 
 ## Check the release
+
+Run the check script when `release.yml` ends. It needs `gh` and
+`minisign`:
+
+```sh
+scripts/check-release.sh 0.2.0
+```
+
+The script prints one line per check and fails when any check fails:
+
+- The release lists three `.tar.gz` files, each with a `.sha256` and a
+  `.minisig` file, `install.sh`, and `release.json`. When `release.json`
+  is missing, see [When signing fails](#when-signing-fails).
+- Each `.tar.gz` matches its `.sha256`. Its signature verifies with
+  `keys/minisign.pub`, with the trusted comment
+  `pantry 0.2.0 pantry-0.2.0-PLATFORM.tar.gz`.
+- `release.json` holds the version.
+- The release's `install.sh` installs pantry into a temporary folder,
+  and `pantry --version` prints the version.
+
+Add `--brew` to also check the formula. It runs `brew update` and
+installs or upgrades `gxmas/pantry/pantry` on your Mac.
+
+To check by hand:
 
 1. Open the release on GitHub. It lists three `.tar.gz` files, each with
    a `.sha256` and a `.minisig` file, `install.sh`, and `release.json`.
