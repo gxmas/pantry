@@ -28,6 +28,7 @@ import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Status,
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
+import Pantry.UpdateNotice (withUpdateNotice)
 import Pantry.Upgrade
 import Pantry.Site
 import Pantry.Store qualified as S
@@ -77,7 +78,14 @@ main :: IO ()
 main = do
   (when, cmd) <- getArgs >>= handleParseResult . parseInvocation
   out <- Out <$> colorFor when stdout <*> colorFor when stderr
-  run out cmd
+  withUpdateNotice (noticeAllowed cmd) (run out cmd)
+
+-- | Whether the update notice may follow the command. @--version@ and
+-- @--help@ never reach it: the parser prints and exits first. The
+-- @self update@ command (#22) must return False here.
+noticeAllowed :: Command -> Bool
+noticeAllowed = \case
+  _ -> True
 
 -- | Whether standard output and standard error get colors.
 data Out = Out

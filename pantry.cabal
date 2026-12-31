@@ -59,6 +59,7 @@ library
     Pantry.Spdx
     Pantry.Store
     Pantry.Subscriptions
+    Pantry.UpdateNotice
     Pantry.Upgrade
     Pantry.Validate
     Pantry.Yaml
@@ -83,6 +84,7 @@ library
     , process               ^>=1.6
     , ram                   ^>=0.22
     , text                  ^>=2.1
+    , time                  ^>=1.12
     , toml-parser           ^>=2.0
     , vector                >=0.13 && <0.14
 
@@ -121,6 +123,7 @@ test-suite spec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.UpdateNoticeSpec
     Pantry.UpgradeAgentSpec
     Pantry.UpgradeHookSpec
     Pantry.UpgradeSpec
@@ -144,5 +147,6 @@ test-suite spec
     , process               ^>=1.6
     , ram
     , text
+    , time
 
   build-tool-depends: hspec-discover:hspec-discover
