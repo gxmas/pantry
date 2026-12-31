@@ -26,17 +26,32 @@ You need:
    scripts/prepare-release.sh 0.2.0
    ```
 
-   The script sets `version` in `pantry.cabal` and updates the version
-   shown in [cli.md](cli.md) and the [tutorial](getting-started.md). In
-   [CHANGELOG.md](../CHANGELOG.md), it renames `Unreleased` to the version
-   and today's date, such as `0.2.0 - 2026-12-25`, and starts a new empty
-   `Unreleased` section. Then it commits. It stops without changing
-   anything when the version isn't newer than the current one, the
-   worktree has changes, `Unreleased` is empty, or the tag exists. It
-   also stops when a line it updates was reworded, so update the script
-   with the docs.
-2. Push the commit to main, or merge it through a pull request.
-3. Tag the commit on main and push the tag:
+   The script fetches main from origin and creates the branch
+   `release-0.2.0` from `origin/main`, so a stale local main doesn't
+   matter. On that branch, it sets `version` in `pantry.cabal` and
+   updates the version shown in [cli.md](cli.md) and the
+   [tutorial](getting-started.md). In [CHANGELOG.md](../CHANGELOG.md), it
+   renames `Unreleased` to the version and today's date, such as
+   `0.2.0 - 2026-12-25`, and starts a new empty `Unreleased` section.
+   Then it commits. It stops without changing anything when the version
+   isn't newer than the one on `origin/main`, the worktree has changes,
+   `Unreleased` is empty, the branch exists, or the tag exists. It also
+   stops when a line it updates was reworded, so update the script with
+   the docs.
+2. Read the dated section in `CHANGELOG.md`, then push the branch and
+   open the pull request:
+
+   ```sh
+   scripts/prepare-release.sh 0.2.0 --pr
+   ```
+
+   With `--pr`, the script needs the `gh` command, signed in to GitHub.
+   The pull request body is the new CHANGELOG section, under a line that
+   names the tag commands of step 4. If the push or `gh` fails, run the
+   same command again. It skips the commit and retries only the push and
+   the pull request. Pass `--pr` in step 1 to do both steps at once.
+3. Merge the pull request.
+4. Tag the commit on main and push the tag:
 
    ```sh
    git fetch origin
