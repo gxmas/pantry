@@ -160,27 +160,26 @@ spec = do
 
   describe "installMethodFrom" $ do
     it "finds Homebrew from a Cellar folder" $ do
-      installMethodFrom Nothing "/opt/homebrew/Cellar/pantry/0.9.0/bin/pantry" `shouldBe` Homebrew
-      installMethodFrom Nothing "/home/linuxbrew/.linuxbrew/Cellar/pantry/0.9.0/bin/pantry" `shouldBe` Homebrew
-    it "finds Homebrew under HOMEBREW_PREFIX" $
-      installMethodFrom (Just "/opt/homebrew") "/opt/homebrew/opt/pantry/bin/pantry" `shouldBe` Homebrew
-    it "ignores a path that only starts with the same letters as HOMEBREW_PREFIX" $
-      installMethodFrom (Just "/opt/home") "/opt/homebrew2/bin/pantry" `shouldBe` Standalone "/opt/homebrew2/bin"
-    it "ignores an empty HOMEBREW_PREFIX" $
-      installMethodFrom (Just "") "/usr/local/bin/pantry" `shouldBe` Standalone "/usr/local/bin"
+      installMethodFrom "/opt/homebrew/Cellar/pantry/0.9.0/bin/pantry" `shouldBe` Homebrew
+      installMethodFrom "/home/linuxbrew/.linuxbrew/Cellar/pantry/0.9.0/bin/pantry" `shouldBe` Homebrew
+    it "doesn't take a folder under HOMEBREW_PREFIX for Homebrew" $
+      installMethodFrom "/usr/local/bin/pantry" `shouldBe` Standalone "/usr/local/bin"
     it "finds a cabal store" $ do
-      installMethodFrom Nothing "/Users/me/.cabal/store/ghc-9.10.3/pantry-0.9.0-abc/bin/pantry" `shouldBe` FromSource
-      installMethodFrom Nothing "/home/me/.local/state/cabal/store/ghc-9.10.3/pantry-0.9.0-abc/bin/pantry" `shouldBe` FromSource
+      installMethodFrom "/Users/me/.cabal/store/ghc-9.10.3/pantry-0.9.0-abc/bin/pantry" `shouldBe` FromSource
+      installMethodFrom "/home/me/.local/state/cabal/store/ghc-9.10.3/pantry-0.9.0-abc/bin/pantry" `shouldBe` FromSource
     it "finds dist-newstyle" $
-      installMethodFrom Nothing "/src/pantry/dist-newstyle/build/x86_64-linux/ghc-9.10.3/pantry-0.9.0/x/pantry/build/pantry/pantry" `shouldBe` FromSource
+      installMethodFrom "/src/pantry/dist-newstyle/build/x86_64-linux/ghc-9.10.3/pantry-0.9.0/x/pantry/build/pantry/pantry" `shouldBe` FromSource
     it "calls anything else standalone, with its folder" $
-      installMethodFrom (Just "/opt/homebrew") "/home/me/.local/bin/pantry" `shouldBe` Standalone "/home/me/.local/bin"
+      installMethodFrom "/home/me/.local/bin/pantry" `shouldBe` Standalone "/home/me/.local/bin"
     it "doesn't take a store folder outside cabal for a cabal store" $
-      installMethodFrom Nothing "/srv/store/bin/pantry" `shouldBe` Standalone "/srv/store/bin"
+      installMethodFrom "/srv/store/bin/pantry" `shouldBe` Standalone "/srv/store/bin"
 
   describe "public keys" $ do
     it "builds in the release key" $
       map publicKeyId builtInKeys `shouldBe` ["7E832E7BAE2AAE4F"]
+    it "builds in the key in keys/minisign.pub, which signs releases" $ do
+      pub <- readFile "keys/minisign.pub"
+      publicKeyId <$> parsePublicKey (Text.pack pub) `shouldBe` Right "7E832E7BAE2AAE4F"
     it "reads a .pub file minisign wrote" $ do
       pub <- readFile "test/fixtures/self-update/test.pub"
       publicKeyId <$> parsePublicKey (Text.pack pub) `shouldBe` Right "FA779E154FFDABC7"

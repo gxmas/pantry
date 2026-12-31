@@ -77,7 +77,6 @@ import Data.ByteArray.Encoding (Base (..), convertFromBase, convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Char (isDigit, isSpace)
-import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -247,20 +246,15 @@ data InstallMethod
     Standalone FilePath
   deriving stock (Eq, Show)
 
--- | How the binary at this resolved path was installed, given the value of
--- @HOMEBREW_PREFIX@. 'Homebrew' when a part of the path is @Cellar@ or it
--- is under the prefix; 'FromSource' when a part is @dist-newstyle@, or a
--- @store@ folder inside a @.cabal@ or @cabal@ folder; otherwise
--- 'Standalone'.
-installMethodFrom :: Maybe FilePath -> FilePath -> InstallMethod
-installMethodFrom homebrewPrefix path
+-- | How the binary at this resolved path was installed. 'Homebrew' when a
+-- part of the path is @Cellar@, where Homebrew's links resolve to;
+-- 'FromSource' when a part is @dist-newstyle@, or a @store@ folder inside
+-- a @.cabal@ or @cabal@ folder; otherwise 'Standalone'. A folder under
+-- @HOMEBREW_PREFIX@ doesn't count: on Intel Macs that is @/usr/local@,
+-- where @install.sh@ may put Pantry too.
+installMethodFrom :: FilePath -> InstallMethod
+installMethodFrom path
   | "Cellar" `elem` parts = Homebrew
-  | Just prefix <- homebrewPrefix
-  , let prefixParts = splitDirectories prefix
-  , not (null prefix)
-  , prefixParts `isPrefixOf` parts
-  , length parts > length prefixParts =
-      Homebrew
   | "dist-newstyle" `elem` parts = FromSource
   | inCabalStore parts = FromSource
   | otherwise = Standalone (takeDirectory path)
@@ -272,13 +266,11 @@ installMethodFrom homebrewPrefix path
         | p `elem` [".cabal", "cabal"] -> "store" `elem` rest || inCabalStore rest
         | otherwise -> inCabalStore rest
 
--- | How the binary at this path was installed, after following links,
--- with @HOMEBREW_PREFIX@ from the environment.
+-- | How the binary at this path was installed, after following links.
 detectInstallMethod :: FilePath -> IO InstallMethod
 detectInstallMethod path = do
   resolved <- either (\(_ :: IOException) -> path) id <$> try (canonicalizePath path)
-  prefix <- lookupEnv "HOMEBREW_PREFIX"
-  pure (installMethodFrom prefix resolved)
+  pure (installMethodFrom resolved)
 
 -- ---------------------------------------------------------------------
 -- Keys and signatures
