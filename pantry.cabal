@@ -55,6 +55,7 @@ library
     Pantry.Install
     Pantry.Site
     Pantry.SelfUpdate
+    Pantry.SelfUpdate.Command
     Pantry.Skill
     Pantry.Spdx
     Pantry.Store
@@ -114,6 +115,7 @@ test-suite spec
     Pantry.InstallHookSpec
     Pantry.InstallScriptSpec
     Pantry.InstallSpec
+    Pantry.SelfUpdateCliSpec
     Pantry.SelfUpdateSpec
     Pantry.DriftSpec
     Pantry.MaintainCliSpec
