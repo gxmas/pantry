@@ -399,7 +399,7 @@ statusSpec = describe "pantry status for a CLI" $ do
       statusUpdate st `shouldBe` UpToDate
       statusChanges st `shouldBe` []
       ss <- statusOk sc
-      map Text.words (Text.lines (renderStatus ss)) `shouldBe` [["ENTRY", "TOOL", "STATE"], ["official/standup", "-", "up", "to", "date"]]
+      map Text.words (Text.lines (renderStatus ss)) `shouldBe` [["ENTRY", "TOOL", "VERSION", "STATE"], ["official/standup", "-", "-", "up", "to", "date"]]
 
   it "is changed when the command was edited" $
     withScene $ \sc -> do
