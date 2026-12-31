@@ -7,6 +7,8 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-31
+
 ### Added
 
 - `pantry self update` replaces a copy of Pantry that `install.sh` put
