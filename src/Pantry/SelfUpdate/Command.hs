@@ -173,14 +173,19 @@ makeWorkFolder folder = do
     pure path
   pure (either (\(_ :: IOException) -> Nothing) Just r)
 
--- Runs the binary with @--version@, for at most 30 seconds. The version it
--- printed, or what it printed when that isn't a version.
+-- How long the new binary may take to print its version.
+versionCheckSeconds :: Int
+versionCheckSeconds = 30
+
+-- Runs the binary with @--version@, for at most 'versionCheckSeconds'.
+-- Returns the version it printed, or what it printed when that isn't a
+-- version.
 reportedVersion :: FilePath -> IO (Either Text Version)
 reportedVersion path = do
-  r <- try (timeout (30 * 1000000) (readProcessWithExitCode path ["--version"] ""))
-  pure $ case r of
+  outcome <- try (timeout (versionCheckSeconds * 1000000) (readProcessWithExitCode path ["--version"] ""))
+  pure $ case outcome of
     Left (e :: IOException) -> Left ("it didn't run: " <> Text.pack (show e))
-    Right Nothing -> Left "it didn't finish within 30 seconds"
+    Right Nothing -> Left ("it didn't finish within " <> Text.pack (show versionCheckSeconds) <> " seconds")
     Right (Just (ExitSuccess, out, _)) ->
       let printed = Text.strip (Text.pack out)
        in maybe (Left (quoted printed)) Right (parseVersion printed)
