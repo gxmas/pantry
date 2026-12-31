@@ -5,6 +5,11 @@ name: Release
 # macOS binary is added when its build finishes, so a macOS machine that
 # never starts doesn't hold up the release.
 #
+# After each upload, scripts/sign-release.sh signs the new .tar.gz files
+# with the minisign key in the MINISIGN_SECRET_KEY secret. When all three
+# are signed, it adds release.json, which tells `pantry self update` the
+# release is complete. The Homebrew tap moves only after that.
+#
 # When the macos-arm64 job fails because GitHub starts no machine for it,
 # scripts/build-macos-arm64.sh builds that binary on a Mac instead,
 # uploads it, and runs this workflow by hand with platform "none" to
@@ -134,8 +139,13 @@ jobs:
           - \`pantry-$VERSION-x86_64-macos.tar.gz\`: macOS 15 or later on
             Intel.
 
-          Each file has a \`.sha256\` file beside it. The macOS files appear
-          when their builds finish.
+          Each file has a \`.sha256\` file beside it, and a \`.minisig\`
+          file that holds its minisign signature. To check a file by hand,
+          get [keys/minisign.pub](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/keys/minisign.pub)
+          and run \`minisign -V -p minisign.pub -m FILE\`. The macOS files
+          appear when their builds finish. \`release.json\` appears when
+          every file is signed, and tells \`pantry self update\` the release
+          is complete.
 
           ## GMP
 
@@ -150,6 +160,20 @@ jobs:
             --notes-file notes.md \
             --generate-notes
 
+      # A failure here must not mark publish failed, which would skip the
+      # macOS uploads. The homebrew job signs again and fails visibly.
+      - name: Sign the Linux binary
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          source/scripts/sign-release.sh "$TAG"
+
   upload-macos-arm64:
     name: add the arm64 macOS binary
     needs: [check, publish, macos-arm64]
@@ -158,13 +182,33 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
       - uses: actions/download-artifact@v4
         with:
           name: pantry-macos-arm64
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.check.outputs.tag }}" pantry-*-macos.tar.gz* --repo "$GITHUB_REPOSITORY" --clobber
+          TAG: ${{ needs.check.outputs.tag }}
+        # A replaced file makes its old signature wrong, so the signature
+        # goes and the next step signs the new file.
+        run: |
+          gh release upload "$TAG" pantry-*-macos.tar.gz* --repo "$GITHUB_REPOSITORY" --clobber
+          for file in pantry-*-macos.tar.gz; do
+            gh release delete-asset "$TAG" "$file.minisig" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          done
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          source/scripts/sign-release.sh "$TAG"
 
   upload-macos-x86_64:
     name: add the x86_64 macOS binary
@@ -174,36 +218,80 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          path: source
       - uses: actions/download-artifact@v4
         with:
           name: pantry-macos-x86_64
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.check.outputs.tag }}" pantry-*-macos.tar.gz* --repo "$GITHUB_REPOSITORY" --clobber
+          TAG: ${{ needs.check.outputs.tag }}
+        # A replaced file makes its old signature wrong, so the signature
+        # goes and the next step signs the new file.
+        run: |
+          gh release upload "$TAG" pantry-*-macos.tar.gz* --repo "$GITHUB_REPOSITORY" --clobber
+          for file in pantry-*-macos.tar.gz; do
+            gh release delete-asset "$TAG" "$file.minisig" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          done
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          source/scripts/sign-release.sh "$TAG"
 
   homebrew:
     name: update the Homebrew tap
     needs: [check, publish, upload-macos-arm64, upload-macos-x86_64]
     if: ${{ !cancelled() && needs.check.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Check that every binary is in the release
+      - uses: actions/checkout@v7
+        with:
+          path: source
+
+      # The upload jobs sign too, but two of them running at once can each
+      # miss the other's signature and leave release.json out. A run with
+      # platform "none" has no upload job at all.
+      - name: Sign what is left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          source/scripts/sign-release.sh "$TAG"
+
+      - name: Check that every binary is in the release and signed
         id: assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           missing=""
           for platform in x86_64-linux arm64-macos x86_64-macos; do
             file="pantry-$VERSION-$platform.tar.gz.sha256"
             if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file"; then
               echo "$platform=$(cut -d' ' -f1 "$file")" >> "$GITHUB_OUTPUT"
             else
-              missing="$missing $platform"
+              missing="$missing $file"
             fi
+            grep -qxF "pantry-$VERSION-$platform.tar.gz.minisig" <<<"$assets" \
+              || missing="$missing pantry-$VERSION-$platform.tar.gz.minisig"
           done
+          grep -qxF release.json <<<"$assets" || missing="$missing release.json"
           if [ -n "$missing" ]; then
             echo "::warning::not updating the tap; missing:$missing. See docs/release.md."
             echo "ready=false" >> "$GITHUB_OUTPUT"
