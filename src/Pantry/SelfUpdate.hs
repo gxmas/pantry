@@ -246,8 +246,8 @@ data InstallMethod
     Standalone FilePath
   deriving stock (Eq, Show)
 
--- | How the binary at this resolved path was installed. 'Homebrew' when a
--- part of the path is @Cellar@, where Homebrew's links resolve to;
+-- | Returns how the binary at this resolved path was installed: 'Homebrew'
+-- when a part of the path is @Cellar@, where Homebrew's links resolve to;
 -- 'FromSource' when a part is @dist-newstyle@, or a @store@ folder inside
 -- a @.cabal@ or @cabal@ folder; otherwise 'Standalone'. A folder under
 -- @HOMEBREW_PREFIX@ doesn't count: on Intel Macs that is @/usr/local@,
@@ -266,7 +266,8 @@ installMethodFrom path
         | p `elem` [".cabal", "cabal"] -> "store" `elem` rest || inCabalStore rest
         | otherwise -> inCabalStore rest
 
--- | How the binary at this path was installed, after following links.
+-- | Returns how the binary at this path was installed, after following
+-- links. A path that can't be resolved is judged as given.
 detectInstallMethod :: FilePath -> IO InstallMethod
 detectInstallMethod path = do
   resolved <- either (\(_ :: IOException) -> path) id <$> try (canonicalizePath path)
