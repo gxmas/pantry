@@ -7,6 +7,8 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-30
+
 ### Added
 
 - `pantry validate` can report warnings as well as errors, as

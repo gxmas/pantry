@@ -28,7 +28,7 @@ You need git, curl, and Claude Code.
    You see the version:
 
    ```
-   0.7.0
+   0.8.0
    ```
 
 ## Write a catalog
