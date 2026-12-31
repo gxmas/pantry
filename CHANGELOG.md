@@ -9,6 +9,22 @@ version can change the catalog format or a command.
 
 ### Added
 
+- `pantry self update` replaces a copy of Pantry that `install.sh` put
+  in place with the latest release, or with the version `--version`
+  names. It checks the file's SHA-256 and its minisign signature against
+  keys built into Pantry, and runs the new binary before swapping it in.
+  Any failure leaves the old binary as it was. `--check` only says
+  whether a newer release exists. Copies installed with Homebrew are
+  pointed to `brew upgrade gxmas/pantry/pantry`, and copies built from
+  source to a rebuild. It refuses versions older than 0.9.0, the first
+  signed release. `PANTRY_RELEASES_URL` points it at a mirror.
+- After a command, Pantry prints one line on standard error when a newer
+  release exists, pointing to `pantry self update`, or to `brew upgrade`
+  for Homebrew copies. It checks at most once a day and keeps the result
+  in `$XDG_CACHE_HOME/pantry/update-check.json`. It prints nothing when
+  standard error isn't a terminal, `CI` is set,
+  `PANTRY_NO_UPDATE_NOTIFIER` is set, or the copy was built from source.
+  The command's output and exit code never change.
 - Each release file now has a minisign signature beside it, such as
   `pantry-0.9.0-x86_64-linux.tar.gz.minisig`, made with the key in
   `keys/minisign.pub`. Each release also gets `release.json`, holding
