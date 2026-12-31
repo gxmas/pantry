@@ -80,7 +80,7 @@ main = do
   out <- Out <$> colorFor when stdout <*> colorFor when stderr
   withUpdateNotice (noticeAllowed cmd) (run out cmd)
 
--- | Whether the update notice may follow the command. @--version@ and
+-- | Returns whether the update notice may follow the command. @--version@ and
 -- @--help@ never reach it: the parser prints and exits first. The
 -- @self update@ command (#22) must return False here.
 noticeAllowed :: Command -> Bool

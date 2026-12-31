@@ -109,22 +109,22 @@ cacheMaxAge = nominalDay
 -- old, and starts a check when it is older, missing, or dated in the
 -- future (the clock went back).
 decide :: Facts -> Decision
-decide f
-  | not (factsCommandAllowed f) = Skip
-  | factsInstallMethod f == FromSource = Skip
-  | Just _ <- factsCi f = Skip
-  | Just v <- factsNoNotifier f, not (null v) = Skip
-  | not (factsStderrTerminal f) = Skip
-  | Just c <- factsCache f
-  , age <- diffUTCTime (factsNow f) (cacheCheckedAt c)
+decide facts
+  | not (factsCommandAllowed facts) = Skip
+  | factsInstallMethod facts == FromSource = Skip
+  | Just _ <- factsCi facts = Skip
+  | Just value <- factsNoNotifier facts, not (null value) = Skip
+  | not (factsStderrTerminal facts) = Skip
+  | Just cache <- factsCache facts
+  , age <- diffUTCTime (factsNow facts) (cacheCheckedAt cache)
   , age >= 0 && age < cacheMaxAge =
-      UseCached (cacheVersion c)
+      UseCached (cacheVersion cache)
   | otherwise = Check
 
 -- ---------------------------------------------------------------------
 -- The notice
 
--- | The notice for a copy of this version, installed this way, when the
+-- | Returns the notice for a copy of this version, installed this way, when the
 -- latest complete release is the other version. 'Nothing' when that
 -- release isn't newer, or the copy was built from source.
 noticeText :: InstallMethod -> Version -> Version -> Maybe Text
@@ -151,10 +151,10 @@ data Cache = Cache
   deriving stock (Eq, Show)
 
 instance Aeson.ToJSON Cache where
-  toJSON c =
+  toJSON cache =
     Aeson.object
-      [ "checked_at" .= cacheCheckedAt c
-      , "version" .= fmap renderVersion (cacheVersion c)
+      [ "checked_at" .= cacheCheckedAt cache
+      , "version" .= fmap renderVersion (cacheVersion cache)
       ]
 
 instance Aeson.FromJSON Cache where
@@ -166,16 +166,16 @@ instance Aeson.FromJSON Cache where
       Just t -> maybe (fail ("not a version: " <> Text.unpack t)) (pure . Just) (parseVersion t)
     pure Cache {cacheCheckedAt = at, cacheVersion = version}
 
--- | @$XDG_CACHE_HOME\/pantry\/update-check.json@.
+-- | Returns the cache path, @$XDG_CACHE_HOME\/pantry\/update-check.json@.
 defaultCachePath :: IO FilePath
 defaultCachePath = (</> "update-check.json") <$> getXdgDirectory XdgCache "pantry"
 
--- | The cache at this path. 'Nothing' when it is missing or can't be
+-- | Returns the cache at this path, or 'Nothing' when it is missing or can't be
 -- read, which makes Pantry check again.
 readCache :: FilePath -> IO (Maybe Cache)
 readCache path = do
-  r <- try (ByteString.readFile path)
-  pure $ case r of
+  contents <- try (ByteString.readFile path)
+  pure $ case contents of
     Left (_ :: SomeException) -> Nothing
     Right bytes -> Aeson.decodeStrict bytes
 
@@ -183,12 +183,12 @@ readCache path = do
 -- beside it and renames it over the old one, so a reader never sees half
 -- a file. Failures are ignored: the next run checks again.
 writeCache :: FilePath -> Cache -> IO ()
-writeCache path c = ignoring $ do
+writeCache path cache = ignoring $ do
   let dir = takeDirectory path
   createDirectoryIfMissing True dir
-  (tmp, h) <- openBinaryTempFile dir "update-check.json"
-  (LazyByteString.hPut h (Aeson.encode c) >> hClose h >> renameFile tmp path)
-    `catch` \(e :: SomeException) -> hClose h >> ignoring (removeFile tmp) >> throwIO e
+  (tempPath, h) <- openBinaryTempFile dir "update-check.json"
+  (LazyByteString.hPut h (Aeson.encode cache) >> hClose h >> renameFile tempPath path)
+    `catch` \(e :: SomeException) -> hClose h >> ignoring (removeFile tempPath) >> throwIO e
 
 -- ---------------------------------------------------------------------
 -- Running a command with the notice
@@ -209,11 +209,11 @@ data Inputs = Inputs
   -- ^ How many microseconds to wait for the check after the command.
   }
 
--- | The inputs for this copy of Pantry: its install method from the path
+-- | Returns the inputs for this copy of Pantry: its install method from the path
 -- of the running binary, the environment, whether standard error is a
 -- terminal, the default cache path, and the settings from the
--- environment with a 5 second time limit. Waits 1 second after the
--- command.
+-- environment with a 'checkTimeLimit' time limit. Waits
+-- 'noticeWait' after the command.
 gatherInputs :: Bool -> IO Inputs
 gatherInputs allowed = do
   method <- detectInstallMethod =<< getExecutablePath
@@ -230,10 +230,19 @@ gatherInputs allowed = do
       , inputsNoNotifier = noNotifier
       , inputsStderrTerminal = terminal
       , inputsCachePath = cachePath
-      , inputsSettings = settings {settingsTimeLimit = Just 5}
+      , inputsSettings = settings {settingsTimeLimit = Just checkTimeLimit}
       , inputsCurrentVersion = currentVersion
-      , inputsWait = 1000000
+      , inputsWait = noticeWait
       }
+
+-- | How many seconds the check may take: 5.
+checkTimeLimit :: Int
+checkTimeLimit = 5
+
+-- | How many microseconds Pantry waits for the check after the command:
+-- one second.
+noticeWait :: Int
+noticeWait = 1000000
 
 -- | Runs the command, and around it what 'decide' says, printing any
 -- notice with the given function after the command. The command's result
@@ -253,9 +262,9 @@ runWithNotice inputs printNotice command = do
     Right Check -> do
       result <- newEmptyMVar
       checker <- forkIO $ do
-        r <- try (latestVersion (inputsSettings inputs))
+        outcome <- try (latestVersion (inputsSettings inputs))
         now <- getCurrentTime
-        putMVar result (either (\(_ :: SomeException) -> Nothing) (either (const Nothing) (Just . (,) now)) r)
+        putMVar result (either (\(_ :: SomeException) -> Nothing) (either (const Nothing) (Just . (,) now)) outcome)
       afterCommand command $ \finished -> do
         found <- if finished then timeout (inputsWait inputs) (takeMVar result) else pure Nothing
         void (forkIO (killThread checker))
@@ -284,8 +293,8 @@ runWithNotice inputs printNotice command = do
 -- action's own failures are ignored.
 afterCommand :: IO a -> (Bool -> IO ()) -> IO a
 afterCommand command action = do
-  r <- try command
-  case r of
+  outcome <- try command
+  case outcome of
     Right a -> ignoring (action True) >> pure a
     Left (e :: SomeException)
       | Just (_ :: ExitCode) <- fromException e -> ignoring (action True) >> throwIO e
@@ -298,7 +307,7 @@ withUpdateNotice allowed command = do
   inputs <- try (gatherInputs allowed)
   case inputs of
     Left (_ :: SomeException) -> command
-    Right i -> runWithNotice i (Text.hPutStrLn stderr) command
+    Right ready -> runWithNotice ready (Text.hPutStrLn stderr) command
 
 -- Runs the action and ignores its synchronous exceptions.
 ignoring :: IO () -> IO ()
