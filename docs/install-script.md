@@ -14,6 +14,13 @@ own copy. Without it, `sh` gets an empty script and does nothing.
 Run it as yourself, not as root. It needs a POSIX `sh`, `curl` or `wget`,
 `tar`, and `sha256sum` or `shasum`.
 
+To update a copy that `install.sh` put in place, run
+[`pantry self update`](cli.md#pantry-self-update), from release 0.9.0
+on. It downloads the new release into the same folder and checks its
+signature as well as its SHA-256. Running `install.sh` again also works,
+and is the way to install a version older than 0.9.0, with
+`PANTRY_VERSION`.
+
 ## What it does
 
 1. Picks the binary for your system:

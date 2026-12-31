@@ -51,6 +51,7 @@ Pantry is early. Today it can:
   on your PATH, with `pantry install`, keep them current with `pantry status` and
   `pantry upgrade`, and remove them with `pantry uninstall`
 - build a browse page for a catalog with `pantry site`
+- update itself with `pantry self update`, when `install.sh` installed it
 
 It doesn't install scripts or libraries yet. See the [roadmap](#roadmap).
 

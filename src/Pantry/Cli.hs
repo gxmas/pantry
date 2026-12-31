@@ -28,6 +28,8 @@ import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Status,
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
+import Pantry.SelfUpdate (Version, currentVersion, detectInstallMethod, detectPlatform, parseVersion, settingsFromEnvironment)
+import Pantry.SelfUpdate.Command (UpdateEnv (..), UpdateRequest (..), renderOutcome, renderProblem, selfUpdate)
 import Pantry.Upgrade
 import Pantry.Site
 import Pantry.Store qualified as S
@@ -35,7 +37,7 @@ import Pantry.Diagnostic (Diagnostic, isError, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
 import Paths_pantry (version)
-import System.Environment (getArgs, lookupEnv)
+import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import System.Exit (exitFailure)
 import System.FilePath (dropTrailingPathSeparator, splitSearchPath, takeDirectory, takeFileName, (</>))
 import System.IO (hFlush, hIsEOF, hIsTerminalDevice, stderr, stdin, stdout)
@@ -71,6 +73,8 @@ data Command
     Drift (Maybe Text) FilePath
   | -- | Check entries for upstream changes: entry or all, @--dir@.
     Watch (Maybe Text) FilePath
+  | -- | Replace this binary with a newer release: @--check@, @--version@.
+    SelfUpdate Bool (Maybe Version)
   deriving stock (Eq, Show)
 
 main :: IO ()
@@ -233,6 +237,17 @@ run out = \case
             ([], Nothing) -> (putLine out) "no upstream changes"
             _ -> pure ()
           else exitFailure
+  SelfUpdate True (Just _) -> failText "use --check or --version, not both"
+  SelfUpdate check wanted -> do
+    let request = if check then CheckOnly else UpdateTo wanted
+    settings <- settingsFromEnvironment
+    binary <- getExecutablePath
+    method <- detectInstallMethod binary
+    platform <- detectPlatform
+    let env = UpdateEnv {envSettings = settings, envBinary = binary, envCurrent = currentVersion, envPlatform = platform, envInstallMethod = method}
+    selfUpdate env request >>= \case
+      Left problem -> failText (renderProblem problem)
+      Right outcome -> (putLine out) (renderOutcome outcome)
   where
     head' = \case
       x : _ -> x
@@ -651,12 +666,37 @@ commands =
               (progDesc "Show which entries upstream has changed since their commit.")
           )
         <> command
+          "self"
+          ( info
+              ( hsubparser
+                  ( command
+                      "update"
+                      ( info
+                          selfUpdateRequest
+                          (progDesc "Replace this pantry with the latest release, or the version given.")
+                      )
+                  )
+              )
+              (progDesc "Manage this copy of pantry.")
+          )
+        <> command
         "validate"
         ( info
             (Validate <$> strArgument (metavar "DIR" <> value "." <> showDefault <> help "Catalog directory"))
             (progDesc "Check a catalog against the catalog format.")
         )
     )
+
+-- | The options of @pantry self update@: @--check@ and @--version X.Y.Z@.
+-- Both are parsed so that @--version@ after @--check@ isn't taken for
+-- @pantry --version@; 'run' refuses the pair.
+selfUpdateRequest :: Parser Command
+selfUpdateRequest =
+  SelfUpdate
+    <$> switch (long "check" <> help "Say whether a newer release exists, and change nothing")
+    <*> optional (option versionReader (long "version" <> metavar "X.Y.Z" <> help "Install this version, older or newer, instead of the latest"))
+  where
+    versionReader = eitherReader (maybe (Left "expected a version such as 0.9.1") Right . parseVersion . Text.pack)
 
 -- | The format of @pantry list@: @-l@ or @--long@, @--names@, or
 -- @--plain@. Only one can be given. Without any, 'Grouped'.

@@ -10,6 +10,7 @@ import Pantry.Catalog (Status (..))
 import Pantry.Catalogs (Dirs (..))
 import Pantry.Cli (Command (..), parseArgs, parseInvocation, printable, versionString)
 import Pantry.Color (ColorWhen (..), renderSpans, spansText)
+import Pantry.SelfUpdate (Version (..))
 import Pantry.Entries (Entry, Filter (..), ListFormat (..), Screen (..), loadEntries, matches, noFilter, renderListSpans)
 import System.Directory (canonicalizePath, createDirectory, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.Exit (ExitCode (..))
@@ -84,6 +85,30 @@ spec = do
 
     it "rejects an unknown option" $
       parsed ["upgrade", "--tool", "codex"] `shouldBe` Nothing
+
+  describe "self update" $ do
+    it "parses with no options as an update to the latest release" $
+      parsed ["self", "update"] `shouldBe` Just (SelfUpdate False Nothing)
+
+    it "takes --check" $
+      parsed ["self", "update", "--check"] `shouldBe` Just (SelfUpdate True Nothing)
+
+    it "takes --version X.Y.Z, with or without a v" $ do
+      parsed ["self", "update", "--version", "0.9.1"] `shouldBe` Just (SelfUpdate False (Just (Version 0 9 1)))
+      parsed ["self", "update", "--version", "v0.10.0"] `shouldBe` Just (SelfUpdate False (Just (Version 0 10 0)))
+
+    it "parses --check and --version together, for run to refuse" $
+      parsed ["self", "update", "--check", "--version", "0.9.1"] `shouldBe` Just (SelfUpdate True (Just (Version 0 9 1)))
+
+    it "rejects a --version that isn't X.Y.Z" $ do
+      parsed ["self", "update", "--version", "0.9"] `shouldBe` Nothing
+      fmap (("expected a version such as 0.9.1" `isInfixOf`) . fst) (rendered ["self", "update", "--version", "soon"]) `shouldBe` Just True
+
+    it "rejects an argument" $
+      parsed ["self", "update", "0.9.1"] `shouldBe` Nothing
+
+    it "needs the update subcommand" $
+      parsed ["self"] `shouldBe` Nothing
 
   describe "printable" $ do
     it "turns ESC into \\x1b" $
