@@ -18,16 +18,27 @@ You need:
 
 ## Tag the release
 
-1. Set `version` in `pantry.cabal`, such as `0.2.0`, and update the
-   version shown in [cli.md](cli.md) and the
-   [tutorial](getting-started.md). In [CHANGELOG.md](../CHANGELOG.md),
-   rename `Unreleased` to the version and the date, such as
-   `0.2.0 - 2026-12-25`, and start a new empty `Unreleased` section.
-   Commit and push.
-2. Tag the commit and push the tag:
+1. Commit the new version, on a clean worktree:
 
    ```sh
-   git tag v0.2.0
+   scripts/prepare-release.sh 0.2.0
+   ```
+
+   The script sets `version` in `pantry.cabal` and updates the version
+   shown in [cli.md](cli.md) and the [tutorial](getting-started.md). In
+   [CHANGELOG.md](../CHANGELOG.md), it renames `Unreleased` to the version
+   and today's date, such as `0.2.0 - 2026-12-25`, and starts a new empty
+   `Unreleased` section. Then it commits. It stops without changing
+   anything when the version isn't newer than the current one, the
+   worktree has changes, `Unreleased` is empty, or the tag exists. It
+   also stops when a line it updates was reworded, so update the script
+   with the docs.
+2. Push the commit to main, or merge it through a pull request.
+3. Tag the commit on main and push the tag:
+
+   ```sh
+   git fetch origin
+   git tag v0.2.0 origin/main
    git push origin v0.2.0
    ```
 
