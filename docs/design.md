@@ -476,11 +476,20 @@ A tag such as `v0.1.0` runs `release.yml`, which must match `version` in
   machine never starts, run `release.yml` by hand with the tag to rebuild
   that binary.
 - **The tap moves last.** The Homebrew formula in `gxmas/homebrew-pantry`
-  changes only when all three binaries are in the release, so it never
-  points at a missing file. The workflow pushes it with the
-  `HOMEBREW_TAP_TOKEN` secret. A manual run with `platform` set to
-  `none` only updates the formula, which the arm64 script uses after its
-  upload.
+  changes only when all three binaries are in the release and signed,
+  and `release.json` exists, so it never points at a missing file. The
+  workflow pushes it with the `HOMEBREW_TAP_TOKEN` secret. A manual run
+  with `platform` set to `none` only signs what is unsigned and updates
+  the formula, which the arm64 script uses after its upload.
+- **Signed files, and a marker for a complete release.** Each
+  `.tar.gz` gets a minisign Ed25519 signature (`.minisig`), so
+  `pantry self update` can check a download against keys built into
+  Pantry, not only a checksum from the same place. `scripts/sign-release.sh`
+  runs after each upload and adds `release.json` once all three files
+  are signed. A release without it counts as incomplete, so nothing
+  offers a version whose macOS files haven't arrived. The secret key is
+  the `MINISIGN_SECRET_KEY` secret, and `install.sh` still checks only
+  the SHA-256.
 - **An install script beside the binaries.** `release.yml` writes the
   version into `scripts/install.sh` and attaches it to the release, so
   `releases/latest/download/install.sh` always matches the newest

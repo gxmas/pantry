@@ -7,6 +7,14 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+### Added
+
+- Each release file now has a minisign signature beside it, such as
+  `pantry-0.9.0-x86_64-linux.tar.gz.minisig`, made with the key in
+  `keys/minisign.pub`. Each release also gets `release.json`, holding
+  `{"version": "VERSION"}`, once all three files are signed. Check a
+  file with `minisign -V -p minisign.pub -m FILE`.
+
 ## 0.8.0 - 2026-12-30
 
 ### Added
