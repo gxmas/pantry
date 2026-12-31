@@ -7,6 +7,7 @@ categories:
 components:
   - name: alpha
     type: skill
+    version: 1.4.0
     category: workflow
     tags: [explanation, extras]
     path: components/alpha
@@ -14,6 +15,7 @@ components:
     works_with: [claude-code, codex, cursor]
     invocation: auto
     description: Does alpha things, with ünïcödé.
+    summary: Alpha, in short.
     use_when: ["do alpha", "run alpha"]
     requires: [beta, gamma]
     includes:
@@ -74,3 +76,18 @@ components:
     works_with: [claude-code]
     invocation: manual
     description: Planned CLI with no source.
+
+  - name: eta
+    type: skill
+    category: workflow
+    status: deprecated
+    works_with: [claude-code]
+    invocation: manual
+    description: Deprecated in favor of beta, and hidden.
+    replaced_by: beta
+    hidden: true
+    source:
+      license: MIT
+      repo: https://github.com/example/plugins
+      path: skills/eta
+      commit: ce649c03ac3b75b6ae80cbd15b7e2c536caedb5a

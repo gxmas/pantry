@@ -165,10 +165,10 @@ rows = map Text.stripEnd . Text.lines
 
 inst :: Text -> Text -> Tool -> Installed
 inst entry catalog tool =
-  Installed entry catalog Nothing (Just tool) ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill Nothing Nothing
+  Installed entry catalog Nothing (Just tool) ("/h/" <> Text.unpack entry <> "/" <> show tool) Map.empty Nothing Skill Nothing Nothing Nothing
 
 st :: Text -> Text -> Tool -> Update -> [FileChange] -> InstallStatus
-st entry catalog tool = InstallStatus (inst entry catalog tool)
+st entry catalog tool u cs = InstallStatus (inst entry catalog tool) u cs Nothing Nothing
 
 -- ---------------------------------------------------------------------
 
@@ -185,6 +185,11 @@ spec = do
   planChecksSpec
   runSpec'
   renderPlanSpec
+  noticeRenderSpec
+  noticeStatusSpec
+  noticeUpgradeSpec
+  versionRenderSpec
+  versionStatusSpec
 
 -- ---------------------------------------------------------------------
 
@@ -239,7 +244,7 @@ recordSpec = describe "the install record" $ do
           , "      SKILL.md: " <> hash
           ]
       readInstalls (scDirs sc)
-        `shouldReturn` [ Installed "tidy" "official" (Just commit) (Just Codex) "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill Nothing Nothing
+        `shouldReturn` [ Installed "tidy" "official" (Just commit) (Just Codex) "/home/you/.agents/skills/tidy" (Map.fromList [("SKILL.md", hash)]) (Just commit) Skill Nothing Nothing Nothing
                        ]
 
 -- ---------------------------------------------------------------------
@@ -629,17 +634,17 @@ renderStatusSpec = describe "renderStatus" $ do
           , st "restate" "official" Codex UpToDate []
           ]
       )
-      `shouldBe` [ "ENTRY             TOOL         STATE"
-                 , "mine/sharpen      claude-code  changed"
-                 , "official/restate  claude-code  update available"
-                 , "official/restate  codex        up to date"
+      `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                 , "mine/sharpen      claude-code  -        changed"
+                 , "official/restate  claude-code  -        update available"
+                 , "official/restate  codex        -        up to date"
                  ]
 
   it "widens the columns to the longest value" $
     rows (renderStatus [st "a" "b" Codex UpToDate [], st "much-longer-entry" "catalog-name" ClaudeCode UpToDate []])
-      `shouldBe` [ Text.justifyLeft 32 ' ' "ENTRY" <> "TOOL         STATE"
-                 , Text.justifyLeft 32 ' ' "b/a" <> "codex        up to date"
-                 , "catalog-name/much-longer-entry  claude-code  up to date"
+      `shouldBe` [ Text.justifyLeft 32 ' ' "ENTRY" <> "TOOL         VERSION  STATE"
+                 , Text.justifyLeft 32 ' ' "b/a" <> "codex        -        up to date"
+                 , "catalog-name/much-longer-entry  claude-code  -        up to date"
                  ]
 
   it "prints nothing installed for an empty record" $
@@ -704,7 +709,7 @@ renderStatusSpansSpec = describe "renderStatusSpans" $ do
   -- SPEC GAP: the header may be one bold span or one per word.
   it "makes the header words bold" $
     concatMap (Text.words . snd) (filter ((== Bold) . fst) (styled (renderStatusSpans [st "a" "c" Codex UpToDate []])))
-      `shouldBe` ["ENTRY", "TOOL", "STATE"]
+      `shouldBe` ["ENTRY", "TOOL", "VERSION", "STATE"]
 
   it "colors up to date green" $
     one UpToDate [] `shouldBe` [(Green, "up to date")]
@@ -1518,3 +1523,390 @@ renderPlanSpec = describe "renderUpgradePlan" $ do
           wasPart = Text.takeWhileEnd (/= ',') . (!! 1) . Text.lines . renderUpgradePlan . pure . item
       wasPart (Text.replicate 40 "a") `shouldBe` " was aaaaaaa"
       wasPart "abc" `shouldBe` " was abc"
+
+-- ---------------------------------------------------------------------
+-- Statuses: broken, deprecated, and retired installs (issue #10)
+
+-- | @restate@ with a status, caveats, and @replaced_by@, beside
+-- @claude-only@, which it can be replaced by.
+withStatus :: Text -> Maybe Text -> Maybe Text -> Text
+withStatus s caveats replacedBy =
+  addReplacedBy (catalogYaml [(stored "restate") {eStatus = Just s, eCaveats = caveats}, (stored "claude-only") {eTools = ["claude-code"]}])
+  where
+    -- The fixture has no replaced_by, so it goes right after the name.
+    addReplacedBy = case replacedBy of
+      Nothing -> id
+      Just r -> Text.replace "  - name: restate\n" ("  - name: restate\n    replaced_by: " <> r <> "\n")
+
+-- | Gives @restate@ that status in a new catalog commit, and a new
+-- SKILL.md too when the 'Bool' is 'True'.
+setStatus :: Sc -> Bool -> Text -> Maybe Text -> Maybe Text -> IO ()
+setStatus sc newVersion s caveats replacedBy =
+  void . bump sc "official" $
+    ("catalog.yaml", withStatus s caveats replacedBy)
+      : [("components/restate/SKILL.md", newRestateSkill) | newVersion]
+
+-- | The catalog @official@ with @restate@ installed for Claude Code.
+installedRestate :: Sc -> IO ()
+installedRestate sc = do
+  _ <- simple sc
+  env <- withClaudeOnly sc
+  void (installOk sc env (req ["official/restate"]))
+
+noticeOf :: Sc -> IO (Maybe Notice)
+noticeOf sc =
+  statuses sc >>= \case
+    [s] -> pure (statusNotice s)
+    ss -> fail ("expected one status, got " <> show ss)
+
+noticeRenderSpec :: Spec
+noticeRenderSpec = describe "renderStatus with a notice" $ do
+  let withNotice n u cs = (st "a" "c" Codex u cs) {statusNotice = Just n}
+      stateColumn s = case rows (renderStatus [s]) of
+        [header, row] -> Text.strip (Text.drop (Text.length (fst (Text.breakOn "STATE" header))) row)
+        other -> error ("expected a header and one row: " <> show other)
+      stateParts s = [(c, t) | Span (Just c) t <- renderStatusSpans [s], c /= Bold]
+      notices =
+        [ (NowBroken, "broken", Red)
+        , (NowDeprecated Nothing, "deprecated", Yellow)
+        , (NowDeprecated (Just "plain"), "deprecated, use plain", Yellow)
+        , (NowRetired Nothing, "retired", Red)
+        , (NowRetired (Just "plain"), "retired, use plain", Red)
+        ]
+      updates =
+        [ (UpToDate, [], "up to date")
+        , (UpdateAvailable, [], "update available")
+        , (UpdateUnknown, [], "unknown")
+        , (Unavailable EntryRemoved, [], "entry removed")
+        , (Unavailable (NoLongerWorksWith Codex), [], "no longer works with codex")
+        , (UpToDate, [FileChanged "x"], "changed")
+        , (UpdateAvailable, [FileChanged "x"], "update available, changed")
+        ]
+
+  it "appends each notice after each update state" $
+    forM_ notices $ \(n, nt, _) -> forM_ updates $ \(u, cs, ut) ->
+      stateColumn (withNotice n u cs) `shouldBe` ut <> ", " <> nt
+
+  it "writes update available, deprecated, use plain" $
+    stateColumn (withNotice (NowDeprecated (Just "plain")) UpdateAvailable []) `shouldBe` "update available, deprecated, use plain"
+
+  it "renders the notice text with noticeText" $
+    forM_ notices $ \(n, nt, _) -> noticeText n `shouldBe` nt
+
+  it "colors broken and retired red and deprecated yellow, as one span after the update state" $
+    forM_ notices $ \(n, nt, c) -> do
+      stateParts (withNotice n UpdateAvailable []) `shouldBe` [(Yellow, "update available"), (c, nt)]
+      stateParts (withNotice n UpToDate [FileChanged "x"]) `shouldBe` [(Yellow, "changed"), (c, nt)]
+
+  it "has the text of renderStatus" $
+    forM_ notices $ \(n, _, _) -> forM_ updates $ \(u, cs, _) ->
+      spansText (renderStatusSpans [withNotice n u cs]) `shouldBe` renderStatus [withNotice n u cs]
+
+noticeStatusSpec :: Spec
+noticeStatusSpec = describe "installStatus and the entry's status" $ do
+  it "has no notice for a ready entry" $
+    withScene $ \sc -> do
+      installedRestate sc
+      noticeOf sc `shouldReturn` Nothing
+
+  it "has no notice for needs-work and experimental entries" $
+    withScene $ \sc -> do
+      installedRestate sc
+      setStatus sc False "needs-work" (Just "Slow.") Nothing
+      noticeOf sc `shouldReturn` Nothing
+      setStatus sc False "experimental" Nothing Nothing
+      noticeOf sc `shouldReturn` Nothing
+
+  it "says NowBroken for a broken entry, with the update state as before" $
+    withScene $ \sc -> do
+      installedRestate sc
+      setStatus sc True "broken" (Just "Fails on Linux.") Nothing
+      noticeOf sc `shouldReturn` Just NowBroken
+      updateOf sc "official/restate" ClaudeCode `shouldReturn` UpdateAvailable
+
+  it "says NowDeprecated with replaced_by, or without" $
+    withScene $ \sc -> do
+      installedRestate sc
+      setStatus sc False "deprecated" Nothing (Just "claude-only")
+      noticeOf sc `shouldReturn` Just (NowDeprecated (Just "claude-only"))
+      updateOf sc "official/restate" ClaudeCode `shouldReturn` UpToDate
+      setStatus sc False "deprecated" (Just "Old.") Nothing
+      noticeOf sc `shouldReturn` Just (NowDeprecated Nothing)
+
+  it "says NowRetired with replaced_by, or without" $
+    withScene $ \sc -> do
+      installedRestate sc
+      setStatus sc False "retired" Nothing (Just "claude-only")
+      noticeOf sc `shouldReturn` Just (NowRetired (Just "claude-only"))
+      setStatus sc False "retired" (Just "Gone.") Nothing
+      noticeOf sc `shouldReturn` Just (NowRetired Nothing)
+
+  it "keeps the notice when the entry no longer works with the tool" $
+    withScene $ \sc -> do
+      installedRestate sc
+      let yaml = Text.replace "works_with: [claude-code, codex]\n    invocation: manual\n    description: About restate." "works_with: [codex]\n    invocation: manual\n    description: About restate." (withStatus "retired" Nothing (Just "claude-only"))
+      _ <- bump sc "official" [("catalog.yaml", yaml)]
+      noticeOf sc `shouldReturn` Just (NowRetired (Just "claude-only"))
+      updateOf sc "official/restate" ClaudeCode `shouldReturn` Unavailable (NoLongerWorksWith ClaudeCode)
+
+  it "shows the notice in the rendered table" $
+    withScene $ \sc -> do
+      installedRestate sc
+      setStatus sc True "deprecated" Nothing (Just "claude-only")
+      ss <- statuses sc
+      rows (renderStatus ss)
+        `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                   , "official/restate  claude-code  -        update available, deprecated, use claude-only"
+                   ]
+
+noticeUpgradeSpec :: Spec
+noticeUpgradeSpec = describe "planUpgrade and the entry's status" $ do
+  describe "a broken entry" $ do
+    it "is skipped with SkippedBroken without names and without --force" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "broken" (Just "Fails on Linux.") Nothing
+        planUp sc (upReq []) `shouldReturn` ([SkippedBroken "official/restate"], [])
+
+    it "is upgraded with --force and no names" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "broken" (Just "Fails on Linux.") Nothing
+        (notes, items) <- upgradeOk sc (upForce [])
+        notes `shouldBe` []
+        map installedEntry items `shouldBe` ["restate"]
+        readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` newRestateSkill
+
+    it "gives UpgradeBroken when named, without --force" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "broken" (Just "Fails on Linux.") Nothing
+        planUpProblems sc (upReq ["restate"]) `shouldReturn` [UpgradeBroken "official/restate"]
+
+    it "is upgraded when named with --force" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "broken" (Just "Fails on Linux.") Nothing
+        (_, items) <- planUp sc (upForce ["restate"])
+        map upgradeName items `shouldBe` ["restate"]
+
+    it "is not mentioned without an update" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc False "broken" (Just "Fails on Linux.") Nothing
+        planUp sc (upReq []) `shouldReturn` ([], [])
+        planUp sc (upReq ["restate"]) `shouldReturn` ([AlreadyUpToDate "official/restate"], [])
+
+  describe "a retired entry" $ do
+    it "is never upgraded without names, even with --force, and is noted with its replacement" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "retired" Nothing (Just "claude-only")
+        planUp sc (upReq []) `shouldReturn` ([SkippedRetired "official/restate" (Just "official/claude-only")], [])
+        planUp sc (upForce []) `shouldReturn` ([SkippedRetired "official/restate" (Just "official/claude-only")], [])
+
+    it "is noted without names even when up to date, and without replaced_by" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc False "retired" (Just "Gone.") Nothing
+        planUp sc (upReq []) `shouldReturn` ([SkippedRetired "official/restate" Nothing], [])
+
+    it "gives UpgradeRetired when named, even with --force" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "retired" Nothing (Just "claude-only")
+        planUpProblems sc (upReq ["restate"]) `shouldReturn` [UpgradeRetired "official/restate" (Just "official/claude-only")]
+        planUpProblems sc (upForce ["official/restate"]) `shouldReturn` [UpgradeRetired "official/restate" (Just "official/claude-only")]
+
+    it "leaves the folder and the record alone" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "retired" Nothing (Just "claude-only")
+        beforeRecs <- readInstalls (scDirs sc)
+        (_, items) <- planUp sc (upForce [])
+        runUpgrade (scDirs sc) items >>= either (fail . show) (const (pure ()))
+        readInstalls (scDirs sc) `shouldReturn` beforeRecs
+        readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` skillMd "restate"
+
+  describe "a deprecated entry" $ do
+    it "is upgraded without names, with an UpgradingDeprecated note naming replaced_by" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "deprecated" Nothing (Just "claude-only")
+        (notes, items) <- upgradeOk sc (upReq [])
+        notes `shouldBe` [UpgradingDeprecated "official/restate" (Just "official/claude-only") Nothing]
+        map installedEntry items `shouldBe` ["restate"]
+        readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` newRestateSkill
+
+    it "is upgraded when named, with the note carrying the caveats when replaced_by isn't set" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc True "deprecated" (Just "Use something else.") Nothing
+        (notes, items) <- planUp sc (upReq ["restate"])
+        notes `shouldBe` [UpgradingDeprecated "official/restate" Nothing (Just "Use something else.")]
+        map upgradeName items `shouldBe` ["restate"]
+
+    it "gives one note for an entry installed for two tools" $
+      withScene $ \sc -> do
+        _ <- simple sc
+        env <- withTools sc
+        _ <- installOk sc env (req ["official/restate"])
+        setStatus sc True "deprecated" Nothing (Just "claude-only")
+        (notes, items) <- planUp sc (upReq [])
+        notes `shouldBe` [UpgradingDeprecated "official/restate" (Just "official/claude-only") Nothing]
+        map (planTools . upgradePlan) items `shouldBe` [[ClaudeCode, Codex]]
+
+    it "is not mentioned without an update" $
+      withScene $ \sc -> do
+        installedRestate sc
+        setStatus sc False "deprecated" Nothing (Just "claude-only")
+        planUp sc (upReq []) `shouldReturn` ([], [])
+
+-- ---------------------------------------------------------------------
+
+-- | The catalog YAML with @restate@ at this version, if any.
+withVersion :: Maybe Text -> Text -> Text
+withVersion v = case v of
+  Nothing -> id
+  Just x -> Text.replace "  - name: restate\n" ("  - name: restate\n    version: " <> x <> "\n")
+
+-- | The catalog @official@ with @restate@ at version 0.1.0, installed for
+-- Claude Code.
+installedVersioned :: Sc -> IO ()
+installedVersioned sc = do
+  _ <- simple sc
+  _ <- bump sc "official" [("catalog.yaml", withVersion (Just "0.1.0") (catalogYaml simpleEntries))]
+  env <- withClaudeOnly sc
+  void (installOk sc env (req ["official/restate"]))
+
+-- | A new catalog commit with @restate@ at this version, and a new
+-- SKILL.md too when the 'Bool' is 'True'.
+setVersion :: Sc -> Bool -> Maybe Text -> IO ()
+setVersion sc newFiles v =
+  void . bump sc "official" $
+    ("catalog.yaml", withVersion v (catalogYaml simpleEntries))
+      : [("components/restate/SKILL.md", newRestateSkill) | newFiles]
+
+versionRenderSpec :: Spec
+versionRenderSpec = describe "renderStatus with versions" $ do
+  let versioned old new u cs =
+        (st "a" "c" Codex u cs)
+          { statusInstall = (statusInstall (st "a" "c" Codex u cs)) {installedVersion = old}
+          , statusNewVersion = new
+          }
+      stateColumn s = case rows (renderStatus [s]) of
+        [header, row] -> Text.strip (Text.drop (Text.length (fst (Text.breakOn "STATE" header))) row)
+        other -> error ("expected a header and one row: " <> show other)
+      versionColumn s = case rows (renderStatus [s]) of
+        [header, row] -> Text.takeWhile (/= ' ') (Text.drop (Text.length (fst (Text.breakOn "VERSION" header))) row)
+        other -> error ("expected a header and one row: " <> show other)
+      stateParts s = [(c, t) | Span (Just c) t <- renderStatusSpans [s], c /= Bold]
+
+  it "shows the installed version, or - without one" $ do
+    versionColumn (versioned (Just "1.2.0") Nothing UpToDate []) `shouldBe` "1.2.0"
+    versionColumn (versioned Nothing (Just "1.2.0") UpToDate []) `shouldBe` "-"
+
+  it "names the new version with an update" $ do
+    stateColumn (versioned (Just "0.1.0") (Just "0.2.0") UpdateAvailable []) `shouldBe` "update available (0.2.0)"
+    stateColumn (versioned Nothing (Just "0.2.0") UpdateAvailable [FileChanged "x"]) `shouldBe` "update available (0.2.0), changed"
+
+  it "says just update available when the catalog's entry has no version" $
+    stateColumn (versioned (Just "0.1.0") Nothing UpdateAvailable []) `shouldBe` "update available"
+
+  it "names no version in any other state" $
+    forM_ [UpToDate, UpdateUnknown, Unavailable EntryRemoved] $ \u ->
+      stateColumn (versioned (Just "0.1.0") (Just "0.2.0") u []) `shouldSatisfy` (not . Text.isInfixOf "0.2.0")
+
+  it "puts the new version before changed and each notice" $ do
+    let s = (versioned Nothing (Just "0.2.0") UpdateAvailable []) {statusNotice = Just (NowDeprecated (Just "plain"))}
+    stateColumn s `shouldBe` "update available (0.2.0), deprecated, use plain"
+    stateColumn s {statusChanges = [FileChanged "x"], statusNotice = Just NowBroken}
+      `shouldBe` "update available (0.2.0), changed, broken"
+
+  it "colors the update and its version as one yellow span" $
+    stateParts (versioned Nothing (Just "0.2.0") UpdateAvailable [])
+      `shouldBe` [(Yellow, "update available (0.2.0)")]
+
+  it "leaves the version uncolored, and has the text of renderStatus" $ do
+    let s = versioned (Just "0.1.0") (Just "0.2.0") UpdateAvailable []
+    [t | Span Nothing t <- renderStatusSpans [s], Text.strip t == "0.1.0"] `shouldNotBe` []
+    spansText (renderStatusSpans [s]) `shouldBe` renderStatus [s]
+
+versionStatusSpec :: Spec
+versionStatusSpec = describe "installStatus and the entry's version" $ do
+  it "records the version at install time and shows it in VERSION" $
+    withScene $ \sc -> do
+      installedVersioned sc
+      record <- readUtf8 (installRecordFile (scDirs sc))
+      Text.lines record `shouldContain` ["    version: \"0.1.0\""]
+      map installedVersion <$> readInstalls (scDirs sc) `shouldReturn` [Just "0.1.0"]
+      ss <- statuses sc
+      rows (renderStatus ss)
+        `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                   , "official/restate  claude-code  0.1.0    up to date"
+                   ]
+
+  it "writes no version line and shows - for an entry without a version" $
+    withScene $ \sc -> do
+      installedRestate sc
+      record <- readUtf8 (installRecordFile (scDirs sc))
+      record `shouldSatisfy` (not . Text.isInfixOf "version")
+      ss <- statuses sc
+      rows (renderStatus ss)
+        `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                   , "official/restate  claude-code  -        up to date"
+                   ]
+
+  it "shows - for an install recorded before versions, though the entry has one now" $
+    withScene $ \sc -> do
+      installedRestate sc
+      setVersion sc True (Just "0.2.0")
+      ss <- statuses sc
+      rows (renderStatus ss)
+        `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                   , "official/restate  claude-code  -        update available (0.2.0)"
+                   ]
+
+  it "names the new version with an update, and keeps the installed one" $
+    withScene $ \sc -> do
+      installedVersioned sc
+      setVersion sc True (Just "0.2.0")
+      ss <- statuses sc
+      map statusNewVersion ss `shouldBe` [Just "0.2.0"]
+      rows (renderStatus ss)
+        `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                   , "official/restate  claude-code  0.1.0    update available (0.2.0)"
+                   ]
+
+  it "says just update available when the new entry has no version" $
+    withScene $ \sc -> do
+      installedVersioned sc
+      setVersion sc True Nothing
+      ss <- statuses sc
+      map (last . Text.splitOn "  " . Text.stripEnd) (drop 1 (Text.lines (renderStatus ss))) `shouldBe` ["update available"]
+
+  it "doesn't count a new version without new files as an update" $
+    withScene $ \sc -> do
+      installedVersioned sc
+      setVersion sc False (Just "0.2.0")
+      updateOf sc "official/restate" ClaudeCode `shouldReturn` UpToDate
+
+  it "puts the new version before the notice" $
+    withScene $ \sc -> do
+      installedVersioned sc
+      void . bump sc "official" $
+        [ ("catalog.yaml", withVersion (Just "0.2.0") (withStatus "deprecated" Nothing (Just "claude-only")))
+        , ("components/restate/SKILL.md", newRestateSkill)
+        ]
+      ss <- statuses sc
+      rows (renderStatus ss)
+        `shouldBe` [ "ENTRY             TOOL         VERSION  STATE"
+                   , "official/restate  claude-code  0.1.0    update available (0.2.0), deprecated, use claude-only"
+                   ]
+
+  it "records the new version after an upgrade" $
+    withScene $ \sc -> do
+      installedVersioned sc
+      setVersion sc True (Just "0.2.0")
+      _ <- upgradeOk sc (upReq [])
+      map installedVersion <$> readInstalls (scDirs sc) `shouldReturn` [Just "0.2.0"]

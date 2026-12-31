@@ -8,12 +8,15 @@
 -- what it assumes.
 module Pantry.ColorSpec (spec) where
 
+import Control.Exception (bracket)
 import Control.Monad (forM_)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Color
-import System.IO (stderr, stdout)
+import System.Directory (getTemporaryDirectory, removeFile)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
+import System.IO (Handle, hClose, openTempFile, stderr, stdout)
 import Test.Hspec
 
 -- | The styled spans of the result, as style and text, in order.
@@ -30,6 +33,8 @@ spec = do
   colorWhenSpec
   colorEnabledSpec
   colorForSpec
+  terminalWidthSpec
+  widthForSpec
   spanSpec
   renderSpansSpec
   printableSpec
@@ -100,6 +105,60 @@ colorForSpec = describe "colorFor" $ do
   it "gives False for never" $ do
     colorFor ColorNever stdout >>= (`shouldBe` False)
     colorFor ColorNever stderr >>= (`shouldBe` False)
+
+terminalWidthSpec :: Spec
+terminalWidthSpec = describe "terminalWidth" $ do
+  it "uses COLUMNS when it's a positive number, over the terminal's width" $ do
+    terminalWidth (Just "120") (Just 100) `shouldBe` 120
+    terminalWidth (Just "40") Nothing `shouldBe` 40
+    terminalWidth (Just "1") (Just 100) `shouldBe` 1
+
+  it "uses the terminal's width when COLUMNS is unset" $
+    terminalWidth Nothing (Just 100) `shouldBe` 100
+
+  it "uses the terminal's width when COLUMNS isn't a positive number" $
+    forM_ ["", "0", "-5", "wide", "80x", "12.5"] $ \c ->
+      terminalWidth (Just c) (Just 100) `shouldBe` 100
+
+  it "gives 80 when the stream isn't a terminal and COLUMNS is unset" $
+    terminalWidth Nothing Nothing `shouldBe` 80
+
+  it "gives 80 when the stream isn't a terminal and COLUMNS is invalid" $
+    forM_ ["", "0", "-5", "wide"] $ \c ->
+      terminalWidth (Just c) Nothing `shouldBe` 80
+
+  it "gives 80 when the terminal reports no width" $ do
+    terminalWidth Nothing (Just 0) `shouldBe` 80
+    terminalWidth Nothing (Just (-1)) `shouldBe` 80
+
+widthForSpec :: Spec
+widthForSpec = describe "widthFor" $ do
+  it "gives 80 for a file with COLUMNS unset" $
+    withColumns Nothing (withFile' widthFor) >>= (`shouldBe` 80)
+
+  it "gives 80 for a file with COLUMNS invalid" $
+    withColumns (Just "wide") (withFile' widthFor) >>= (`shouldBe` 80)
+
+  it "uses COLUMNS for a file" $
+    withColumns (Just "132") (withFile' widthFor) >>= (`shouldBe` 132)
+
+-- | Runs the action with @COLUMNS@ set to the value, or unset, and puts
+-- the old value back afterwards.
+withColumns :: Maybe String -> IO a -> IO a
+withColumns value action =
+  bracket (lookupEnv "COLUMNS") restore (\_ -> set value >> action)
+  where
+    set = maybe (unsetEnv "COLUMNS") (setEnv "COLUMNS")
+    restore = set
+
+-- | Runs the action on a handle to a scratch file, which isn't a terminal.
+withFile' :: (Handle -> IO a) -> IO a
+withFile' action = do
+  tmp <- getTemporaryDirectory
+  bracket
+    (openTempFile tmp "pantry-color")
+    (\(file, handle) -> hClose handle >> removeFile file)
+    (action . snd)
 
 spanSpec :: Spec
 spanSpec = describe "Span" $ do

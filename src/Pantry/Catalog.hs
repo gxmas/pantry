@@ -35,7 +35,7 @@ import Data.Char (isAsciiLower, isDigit, isHexDigit)
 import Data.Foldable (sequenceA_)
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (isNothing, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.YAML qualified as Y
@@ -60,17 +60,26 @@ data Category = Category
 data Component = Component
   { componentName :: Located Text
   , componentType :: ComponentType
+  , componentVersion :: Maybe Text
+  -- ^ The entry's own version, as the catalog writes it. Pantry shows it
+  -- and never compares it.
   , componentCategory :: Located Text
   , componentTags :: [Text]
   , componentAvailability :: Availability
   , componentWorksWith :: [Tool]
   , componentInvocation :: Invocation
   , componentDescription :: Text
+  , componentSummary :: Maybe (Located Text)
+  -- ^ A short label for listings. Falls back to the description.
   , componentUseWhen :: [Text]
   , componentRequires :: [Located Text]
   , componentIncludes :: [Include]
   , componentCaveats :: Maybe Text
   , componentSource :: Maybe Source
+  , componentReplacedBy :: Maybe (Located Text)
+  -- ^ The entry to use instead. Only on deprecated and retired entries.
+  , componentHidden :: Bool
+  -- ^ Left out of listings unless asked for.
   }
   deriving stock (Eq, Show)
 
@@ -83,7 +92,7 @@ data Tool = ClaudeCode | Codex | Cursor
 data Invocation = Manual | Auto
   deriving stock (Eq, Show, Enum, Bounded)
 
-data Status = Ready | NeedsWork
+data Status = Experimental | Ready | NeedsWork | Broken | Deprecated | Retired
   deriving stock (Eq, Show, Enum, Bounded)
 
 -- | How an entry installs. Comes from @path@ and @source.commit@, so a
@@ -155,6 +164,13 @@ data EntryOutline = EntryOutline
   , entryType :: Maybe Text
   , entryWorksWith :: Maybe [Text]
   -- ^ 'Nothing' when @works_with@ is missing or isn't a list of text.
+  , entryStatus :: Maybe (Located Status)
+  , entryCaveats :: Maybe Text
+  -- ^ 'Nothing' when @caveats@ is missing or empty.
+  , entryReplacedBy :: Maybe (Located Text)
+  , entrySummary :: Maybe (Located Text)
+  , entryPlanned :: Bool
+  -- ^ Has neither @path@ nor @source.commit@.
   }
   deriving stock (Eq, Show)
 
@@ -179,6 +195,11 @@ outlineCatalog bytes = case decodeDocument "catalog.yaml" bytes of
         , entryPath = get "path" (located (\k n -> Text.unpack <$> text k n))
         , entryType = get "type" text
         , entryWorksWith = get "works_with" (list (const (text "works_with")))
+        , entryStatus = get "status" (located (oneOf statuses))
+        , entryCaveats = get "caveats" text
+        , entryReplacedBy = get "replaced_by" (located text)
+        , entrySummary = get "summary" (located text)
+        , entryPlanned = isNothing (field "path" node) && isNothing (field "source" node >>= field "commit")
         }
       where
         get key decode = field key node >>= succeeded . decode key
@@ -225,20 +246,24 @@ component node =
     ( build
       <$> required "name" (located safeName) fs
       <*> required "type" (oneOf componentTypes) fs
+      <*> optional "version" text fs
       <*> required "category" (located text) fs
       <*> optionalList "tags" text fs
       <*> (((,) <$> availability fs <*> required "works_with" (located (list (oneOf tools))) fs) `andThen` toolsFor)
       <*> required "invocation" (oneOf invocations) fs
       <*> required "description" text fs
+      <*> optional "summary" (located text) fs
       <*> optionalList "use_when" text fs
       <*> optionalList "requires" (located text) fs
       <*> optionalList "includes" (const include) fs
       <*> optional "caveats" text fs
+      <*> optional "replaced_by" (located text) fs
+      <*> optional "hidden" (oneOf booleans) fs
     )
       `andThen` singleFileTools fs
   where
-    build name ty category tags ((avail, src), works) invocation description useWhen requires includes caveats =
-      Component name ty category tags avail works invocation description useWhen requires includes caveats src
+    build name ty version category tags ((avail, src), works) invocation description summary useWhen requires includes caveats replacedBy hidden =
+      Component name ty version category tags avail works invocation description summary useWhen requires includes caveats src replacedBy (hidden == Just True)
 
 -- | A referenced agent whose @source.path@ names one file installs into
 -- the one tool that file is for, so @works_with@ must name exactly it.
@@ -271,8 +296,9 @@ toolsFor (avail, Located pos works) = case (fst avail, works) of
 
 componentFields :: [Text]
 componentFields =
-  [ "name", "type", "category", "tags", "path", "status", "works_with", "invocation"
-  , "description", "use_when", "requires", "includes", "caveats", "source"
+  [ "name", "type", "version", "category", "tags", "path", "status", "works_with", "invocation"
+  , "description", "summary", "use_when", "requires", "includes", "caveats", "source"
+  , "replaced_by", "hidden"
   ]
 
 -- | Work out how the entry installs from @path@ and @source.commit@, and
@@ -358,4 +384,14 @@ invocations :: [(Text, Invocation)]
 invocations = [("manual", Manual), ("auto", Auto)]
 
 statuses :: [(Text, Status)]
-statuses = [("ready", Ready), ("needs-work", NeedsWork)]
+statuses =
+  [ ("experimental", Experimental)
+  , ("ready", Ready)
+  , ("needs-work", NeedsWork)
+  , ("broken", Broken)
+  , ("deprecated", Deprecated)
+  , ("retired", Retired)
+  ]
+
+booleans :: [(Text, Bool)]
+booleans = [("true", True), ("false", False)]

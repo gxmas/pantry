@@ -38,7 +38,9 @@ Pantry colors a few words that carry a meaning:
 | `warning:` at the start of a line | yellow |
 | `note:` at the start of a line | cyan |
 | Table headers of `pantry list` and `pantry status`, such as `NAME` and `STATE` | bold |
-| `STATUS` in `pantry list` | `ready` green, `needs-work` yellow, `planned` dim |
+| `STATUS` in `pantry list --plain` | `ready` green, `needs-work` yellow, `planned` dim |
+| Catalog headings of `pantry list` | bold |
+| Markers of `pantry list` and its legend | `!` yellow, `~` dim |
 | `STATE` in `pantry status` | `up to date` green. `update available`, `unknown`, and `changed` yellow. Every other state red. |
 | The diff of `pantry drift ENTRY` | file headers, a `--- ` line and the `+++ ` line after it, bold. Other added lines green, other removed lines red, `@@` lines cyan. |
 
@@ -97,31 +99,39 @@ Reads `DIR/catalog.yaml` and, for each stored entry, the folder its
 
 ### Output
 
-When the catalog is valid, one line on standard output:
+One line per problem on standard output, sorted by position:
+
+```
+FILE:LINE:COLUMN: error: MESSAGE
+FILE: error: MESSAGE
+FILE:LINE:COLUMN: warning: MESSAGE
+FILE: warning: MESSAGE
+```
+
+- A problem is an error or a warning. An error makes the catalog invalid.
+  A warning points at something to fix but leaves the catalog valid, and
+  doesn't stop `pantry catalog add`, `pantry catalog update`,
+  `pantry store`, `pantry site`, or any other command that checks a
+  catalog. Those commands don't print warnings; run `pantry validate` to
+  see them.
+- `LINE` and `COLUMN` start at 1. `COLUMN` counts characters, not bytes.
+- The forms without a position are for a problem with no position in the
+  file, such as a missing `catalog.yaml`.
+- Pantry reports every problem in one run. When `format` holds a value
+  other than `1`, Pantry reports only that problem.
+
+When the catalog is valid, after any warnings, one more line:
 
 ```
 DIR/catalog.yaml: valid
 ```
 
-Otherwise, one line per problem on standard output, sorted by position:
-
-```
-FILE:LINE:COLUMN: error: MESSAGE
-FILE: error: MESSAGE
-```
-
-- `LINE` and `COLUMN` start at 1. `COLUMN` counts characters, not bytes.
-- The second form is for a problem with no position in the file, such as
-  a missing `catalog.yaml`.
-- Pantry reports every problem in one run. When `format` holds a value
-  other than `1`, Pantry reports only that problem.
-
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | The catalog is valid. |
-| 1 | At least one problem was found. |
+| 0 | The catalog is valid. It may have warnings. |
+| 1 | At least one error was found. |
 
 ## `pantry catalog list`
 
@@ -272,10 +282,12 @@ are the first 7 characters of a commit.
 ## `pantry list`
 
 ```
-pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready]
+pantry list [--catalog NAME] [--type TYPE] [--tool TOOL] [--category NAME] [--ready] [--status STATUS]... [--all] [-l | --long | --names | --plain]
 ```
 
-Lists the entries in your catalogs, planned entries included. Pantry
+Lists the entries in your catalogs, planned entries included. Hidden
+entries (`hidden: true`) and `retired` entries are left out unless you
+give `--all`, in every format. Pantry
 skips a catalog it can't read, as
 [Catalogs that `list` and `show` skip](#catalogs-that-list-and-show-skip)
 describes.
@@ -287,18 +299,124 @@ describes.
 | `--tool TOOL` | list this tool in `works_with`: `claude-code`, `codex`, or `cursor`. |
 | `--category NAME` | have this `category`. |
 | `--ready` | have status `ready`. |
+| `--status STATUS` | have this status: `experimental`, `ready`, `needs-work`, `broken`, `deprecated`, `retired`, or `planned`. Give it more than once to keep entries with any of the statuses. |
+| `--all` | are hidden or `retired`, as well as every other entry. |
 
-An entry must match every option given. When `--catalog` names a catalog
+An entry must match every option given. `--status retired` lists nothing
+without `--all`. An unknown `--status` value is an error that lists the
+accepted values. When `--catalog` names a catalog
 you don't follow, Pantry prints
 `error: no catalog named "NAME"; see pantry catalog list` and exits with
 1.
 
+These options choose the format. Give at most one:
+
+| Option | Format |
+|---|---|
+| none | Entries grouped by catalog, as Output below describes. |
+| `-l`, `--long` | One card per entry, as [`--long` output](#--long-output) describes. |
+| `--names` | Entry names only, as [`--names` output](#--names-output) describes. |
+| `--plain` | One table row per entry, as [`--plain` output](#--plain-output) describes. |
+
+The default format is for people and may change. Scripts that parse the
+output should pass `--plain` or `--names`.
+
 ### Output
+
+On standard output: a summary line, then a block for each catalog, then
+a legend. Catalogs are sorted by name, and entries by name within a
+catalog. When no entry matches, Pantry prints nothing on standard
+output.
+
+```
+6 entries, 1 needs work, 1 planned
+
+mine
+  sharpen       claude-code         Rewrites your prompt to ask for a deeper ve…
+! shipit   cli  claude-code, codex  Tags a release, writes the notes from the c…
+
+staples                                                   for claude-code, codex
+  brief-skill  Turns a skill idea, or a change to an existing skill, into a rea…
+  plain        Rewords your last answer, or a file, link, or pasted text, so it…
+  tldr         Shortens your last answer, or a file, link, or pasted text, keep…
+~ write-skill  Writes, revises, and reviews skills for Claude Code and Codex.
+
+! needs work   ~ planned
+```
+
+- The summary line gives the number of entries, then the number with
+  each status other than `ready`, each only when it's above zero, in the
+  order of the markers below, such as `18 entries, 2 need work, 1 broken`.
+- Each catalog starts with a blank line and a heading with the catalog
+  name. Rows show the entry name without the catalog.
+- When every entry of a catalog has the same `works_with` tools, the
+  heading ends with `for` and the tools joined by `, `, and rows don't
+  show them. Otherwise each row shows its own tools, or `-` when it has
+  none. When no entry of the catalog has tools, the heading shows none.
+- A row shows its `type` only when it differs from the most common type
+  in its catalog. On a tie, the most common type is the first in the
+  order `skill`, `agent`, `hook`, `script`, `library`, `cli`.
+- Each row starts with a marker, and a space for `ready`:
+
+  | Marker | Status | Color |
+  |---|---|---|
+  | `?` | `experimental` | cyan |
+  | `!` | `needs-work` | yellow |
+  | `x` | `broken` | red |
+  | `v` | `deprecated` | yellow |
+  | `-` | `retired` | dim |
+  | `~` | planned | dim |
+
+  The legend at the end lists only the markers that appear, in this
+  order. With no markers, there is no legend.
+- With `--all`, the name of a hidden entry is dim.
+- Each catalog's columns are padded on their own. The heading tools of
+  every catalog end at the same column: the end of the longest row, or
+  the screen width when that's smaller.
+- The last column is the entry's `summary` when it has one, otherwise
+  its `description`.
+- When standard output is a terminal, each description is cut so its
+  row fits the screen width, and ends with `…`. The width is `COLUMNS`
+  when it's set, otherwise the width the terminal reports, otherwise 80.
+  A row can still be wider when the columns before the description don't
+  fit. When standard output isn't a terminal, nothing is cut.
+
+### `--long` output
+
+On standard output: one card per entry, with a blank line between
+cards. Entries are sorted by catalog name and then by entry name. When
+no entry matches, Pantry prints nothing on standard output.
+
+```
+mine/shipit                        cli · 1.4.0 · needs work · claude-code, codex
+    Tags a release, writes the notes from the commits since the last tag, and
+    pushes both to the remote, so a release takes one command.
+
+staples/write-skill                                              skill · planned
+    Writes, revises, and reviews skills for Claude Code and Codex.
+```
+
+- The first line has the full name, then the `type`, the `version` when
+  the entry has one, the status, and the `works_with` tools joined by
+  `, `, separated by ` · ` and right-aligned to the screen width. The
+  status is colored as in the `--plain` table, and reads `needs work`
+  for `needs-work`. An entry with no tools leaves them out, and one with
+  no `version` leaves it out. When the line doesn't fit, two spaces
+  separate the name from the rest.
+- The full `description` follows, indented 4 spaces and wrapped at
+  spaces to the screen width. A word longer than the line stays whole
+  on a line of its own.
+- The width is `COLUMNS` when it's set, otherwise the width the terminal
+  reports, otherwise 80. Unlike the default format, `--long` wraps to
+  this width whether or not standard output is a terminal.
+
+### `--plain` output
 
 A header line, then one line per entry on standard output, sorted by
 catalog name and then by entry name. Each column is padded to its
 longest value. When no entry matches, Pantry prints nothing on standard
-output.
+output. This was the default output before 0.8.0, and it stays the same
+byte for byte.
 
 ```
 NAME                 TYPE   STATUS  TOOLS              DESCRIPTION
@@ -310,10 +428,55 @@ staples/write-skill  skill  ready   claude-code,codex  Writes, revises, and revi
 ```
 
 - `NAME` is `CATALOG/ENTRY`.
-- `STATUS` is `ready`, `needs-work`, or `planned`.
+- `STATUS` is `experimental`, `ready`, `needs-work`, `broken`,
+  `deprecated`, `retired`, or `planned`.
 - `TOOLS` is the `works_with` list joined by `,` with no space, or `-`
   when it's empty.
 - `DESCRIPTION` isn't padded or cut.
+
+### `--names` output
+
+When standard output isn't a terminal, one `CATALOG/ENTRY` per line,
+sorted by catalog name and then by entry name, with nothing else: no
+headings, markers, legend, or escape codes, whatever `--color` says. Use
+it in scripts and shell completion.
+
+```
+mine/sharpen
+mine/shipit
+staples/brief-skill
+staples/plain
+staples/tldr
+staples/write-skill
+```
+
+When standard output is a terminal:
+
+```
+mine
+  sharpen  shipit!
+
+staples
+  brief-skill  plain  tldr  write-skill~
+
+! needs work   ~ planned
+Run `pantry list -l` for descriptions.
+```
+
+- Each catalog has a heading with its name, and catalogs are separated
+  by blank lines.
+- Names appear without the catalog, indented two spaces and laid out in
+  columns like `ls`: down the first column, then the next, using as
+  many columns as fit the screen width. The width is found as for the
+  default format. When even one column doesn't fit, each name gets its
+  own line.
+- An entry that isn't `ready` ends with its marker from the default
+  format, such as `!` for `needs-work` and `~` for planned.
+- After a blank line, the legend lists only the markers that appear,
+  with no legend when there are none. The last line is always the hint
+  to run `pantry list -l` for descriptions.
+
+When no entry matches, Pantry prints nothing on standard output.
 
 ### Exit codes
 
@@ -350,6 +513,7 @@ on standard output:
 staples/plain
   description:     Rewords your last answer, or a file, link, or pasted text, so it reads clearly without cutting anything.
   type:            skill
+  version:         1.2.0
   category:        reading
   status:          ready
   works with:      claude-code, codex
@@ -366,10 +530,14 @@ The fields appear in this order:
 | Field | Value |
 |---|---|
 | `description` | `description`. |
+| `summary` | `summary`. |
 | `type` | `type`. |
+| `version` | `version`, as the catalog writes it. |
 | `category` | `category`. |
 | `tags` | `tags`, joined by `, `. |
-| `status` | `ready`, `needs-work`, or `planned`. |
+| `status` | `experimental`, `ready`, `needs-work`, `broken`, `deprecated`, `retired`, or `planned`. |
+| `replaced by` | `replaced_by`. |
+| `hidden` | `yes` when `hidden` is `true`. Left out otherwise. |
 | `works with` | `works_with`, joined by `, `. |
 | `invocation` | `manual` or `auto`. |
 | `use when` | `use_when`, one item per line. |
@@ -420,7 +588,7 @@ and the checks it runs first.
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY`, as for `pantry show`. |
 | `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. Not for a CLI. |
-| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. |
+| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. Also install an entry with status `broken`. The two apply together: `--force` on a broken entry also replaces its folder. A `retired` entry can't be installed, even with `--force`. |
 | `--yes` | Install without asking. |
 
 For a referenced entry, Pantry fetches upstream with `git`, unless the
@@ -447,7 +615,19 @@ install staples/tldr
 - For a referenced agent whose `source.name` differs from the entry's
   name, an `agent name:` line follows, such as `agent name: review-bot`.
   The agent shows up in the tool under that name.
-- For an entry with status `needs-work`, a `caveats:` line follows.
+- For an entry with status `needs-work`, a `caveats:` line follows,
+  reading `none listed` when the entry has no `caveats`. For an entry
+  with status `experimental`, `deprecated`, or `broken` (installed with
+  `--force`), the line follows only when the entry has `caveats`.
+
+Before the plan, Pantry prints a warning on standard error for each
+entry with one of these statuses, and goes on:
+
+- `warning: NAME is experimental and may change without notice`
+- `warning: NAME is deprecated; use REPLACEMENT instead`, where
+  `REPLACEMENT` is the entry's `replaced_by` as `CATALOG/ENTRY`, or
+  `warning: NAME is deprecated: CAVEATS` when the entry has no
+  `replaced_by`.
 
 Then Pantry asks `Install? [y/N] ` and reads one line. Only `y` or `yes`
 installs. The end of input, such as Ctrl-D, counts as no. With `--yes`, Pantry doesn't ask. When standard input isn't a
@@ -484,6 +664,12 @@ When a check fails, Pantry installs nothing, for any entry, and prints
 one line per problem on standard error:
 
 - `error: NAME is planned, so it can't be installed yet`
+- `error: NAME is broken: CAVEATS; use --force to install it anyway`.
+  Not with `--force`.
+- `error: NAME is retired; use REPLACEMENT instead`, where `REPLACEMENT`
+  is the entry's `replaced_by` as `CATALOG/ENTRY`, or
+  `error: NAME is retired` when the entry has no `replaced_by`. Even
+  with `--force`.
 - `error: NAME is a TYPE; Pantry installs only skills, agents, hooks, and CLIs for now`
 - `error: NAME doesn't work with TOOL`
 - `error: NAME is a cli, which doesn't install into a tool; leave out --tool`
@@ -639,12 +825,19 @@ One line per install on standard output, sorted by catalog, entry, then
 tool:
 
 ```
-ENTRY          TOOL         STATE
-staples/plain  claude-code  changed
-staples/tldr   claude-code  update available
+ENTRY          TOOL         VERSION  STATE
+staples/plain  claude-code  1.2.0    changed
+staples/tldr   claude-code  -        update available (0.3.0)
 ```
 
 A CLI shows `-` in the TOOL column.
+
+VERSION is the entry's `version` when Pantry installed it, as the
+catalog wrote it. It shows `-` when the entry had no `version`, and for
+installs that Pantry 0.7.0 and earlier recorded. When there's an update
+and the catalog's entry has a `version`, the state names it, such as
+`update available (0.3.0)`. Pantry doesn't compare versions: whether
+there's an update depends only on the entry's files and commits.
 
 | State | Meaning |
 |---|---|
@@ -652,6 +845,7 @@ A CLI shows `-` in the TOOL column.
 | `update available` | The catalog has a newer version. `pantry upgrade` installs it. |
 | `changed` | Files in the folder changed, were added, or were deleted since Pantry installed it. For a CLI, also: its command changed or is gone, or `bin/ENTRY` lost its executable bit. |
 | `update available, changed` | Both. `pantry upgrade` needs `--force`. |
+| `update available (NEW)` | As `update available`, where `NEW` is the catalog entry's `version`. Also with `, changed`. |
 | `unknown` | Pantry can't tell whether the catalog has a newer version. The install predates `source_commit`, and the upstream copy at the catalog's commit isn't in Pantry's cache, usually because the catalog moved to a commit Pantry hasn't fetched. `pantry upgrade` installs the catalog's version. |
 | `unknown, changed` | Both. `pantry upgrade` needs `--force`. |
 | `catalog removed` | You no longer follow the entry's catalog. |
@@ -664,6 +858,21 @@ A CLI shows `-` in the TOOL column.
 
 A state about the catalog or the entry comes with `, changed` when the
 files changed too, such as `entry removed, changed`.
+
+When the catalog's entry has the status `broken`, `deprecated`, or
+`retired`, a notice follows the state:
+
+| Notice | Color | Meaning |
+|---|---|---|
+| `broken` | red | The entry is known not to work right now. `pantry upgrade` skips it unless `--force` is given. |
+| `deprecated, use NAME` | yellow | The entry is being phased out, and the catalog names `NAME` to use instead. `pantry upgrade` still upgrades it. |
+| `retired, use NAME` | red | The entry is no longer offered. `pantry upgrade` never upgrades it. |
+
+Without `replaced_by`, the notice is just `deprecated` or `retired`. For
+example: `update available, deprecated, use plain`, or
+`up to date, retired`. The notice comes last, after the new version and
+`changed`: `update available (0.2.0), deprecated, use plain`, or
+`update available, changed, broken`.
 
 When nothing is installed, Pantry prints `nothing installed`.
 
@@ -686,10 +895,16 @@ they're installed for. Pantry finds `NAME` in the
 upgrades every install whose state is `update available` or `unknown`.
 [Installs](installs.md#upgrading) gives the rules.
 
+The entry's status in the catalog also counts:
+
+- `broken`: skipped unless `--force` is given.
+- `retired`: never upgraded, even with `--force`.
+- `deprecated`: upgraded, with a warning.
+
 | Argument or option | Meaning |
 |---|---|
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
-| `--force` | Replace a folder whose files changed. |
+| `--force` | Replace a folder whose files changed, and upgrade a `broken` entry. |
 | `--yes` | Upgrade without asking. |
 
 `upgrade` doesn't fetch catalogs. Run `pantry catalog update` first. For
@@ -740,6 +955,19 @@ These notes go to standard error and don't stop the upgrade:
   Only without `NAME`. A named entry with changed files is an error.
 - `note: skipped NAME: STATE`, for an install whose state is about its
   catalog or entry, such as `entry removed`. Only without `NAME`.
+- `note: NAME is broken; use --force to upgrade it anyway`, for a
+  `broken` entry with an update. Only without `NAME` and `--force`.
+- `note: NAME is retired; use REPLACEMENT instead`, where `REPLACEMENT`
+  is the entry's `replaced_by` as `CATALOG/ENTRY`, or
+  `note: NAME is retired` when the entry has no `replaced_by`, for every
+  installed `retired` entry, with or without an update. Only without
+  `NAME`.
+
+Before the plan, Pantry warns on standard error about each `deprecated`
+entry it upgrades, as `pantry install` does:
+`warning: NAME is deprecated; use REPLACEMENT instead`, or
+`warning: NAME is deprecated: CAVEATS` when the entry has no
+`replaced_by`.
 
 When a check fails, Pantry upgrades nothing, for any entry, and prints
 one line per problem on standard error:
@@ -751,6 +979,11 @@ one line per problem on standard error:
   named entry that works with none of the tools it's installed for gets
   one line per tool, with `no longer works with TOOL`.
 - `error: FOLDER changed since Pantry installed it; use --force to replace it`
+- `error: NAME is broken; use --force to upgrade it anyway`, for a named
+  `broken` entry with an update.
+- `error: NAME is retired; use REPLACEMENT instead`, or
+  `error: NAME is retired`, for a named `retired` entry, even with
+  `--force`.
 - The errors of [`pantry install`](#pantry-install) for the checks it
   runs on the new version, such as a missing `SKILL.md` or agent file, a missing
   license, a symlink, or `requires`.
@@ -976,8 +1209,9 @@ other entries, and exits with 1.
 pantry site [DIR] [--out OUT] [--repo-url URL] [--ref REF]
 ```
 
-Builds one HTML page that lists every entry of the catalog in `DIR`, for
-a catalog's maintainers to publish.
+Builds one HTML page that lists the entries of the catalog in `DIR`, for
+a catalog's maintainers to publish. The page leaves out hidden and
+`retired` entries.
 
 | Argument or option | Default | Meaning |
 |---|---|---|
@@ -999,13 +1233,15 @@ in `OUT` alone. It doesn't use the network.
 
 The page shows, in this order:
 
-1. The catalog's name and its number of entries. The name is the
-   catalog's `name`, or the name of `DIR` when the catalog sets none.
+1. The catalog's name and its number of entries, not counting hidden
+   and `retired` ones. The name is the catalog's `name`, or the name of
+   `DIR` when the catalog sets none.
 2. With `--repo-url`, the command to follow the catalog:
    `pantry catalog add URL`.
-3. Filters by type, tool, category, and status, and a text search. They
+3. Filters by type, tool, category, and status, and a text search. Each
+   filter offers only the values of the entries on the page. The filters
    need JavaScript. Without it, Pantry hides them, and the page lists
-   every entry.
+   every entry it shows.
 4. One section per category that has entries, in the order of
    `categories`, with the category's meaning. Inside it, the entries,
    sorted by name.
@@ -1014,10 +1250,12 @@ Each entry shows:
 
 - its name, which is also the anchor `#ENTRY`, so `index.html#tldr`
   links to it
-- its type, status (`ready`, `needs-work`, or `planned`), tools, and
-  invocation
+- its type, status (`experimental`, `ready`, `needs-work`, `broken`,
+  `deprecated`, or `planned`), tools, and invocation. The status stamp
+  uses the colors of `pantry list`.
 - its `description`, `use_when`, `tags`, and `caveats`
-- `requires`, each a link to that entry's anchor
+- `requires`, each a link to that entry's anchor. A hidden or `retired`
+  entry has no anchor, so its name appears without a link.
 - `includes`, as `TYPE NAME`
 - where it comes from:
   - stored, with `--repo-url`: a link to `URL/tree/REF/PATH`

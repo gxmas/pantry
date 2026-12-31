@@ -22,11 +22,12 @@ import Pantry.Catalog
   ( Catalog (..)
   , Component (..)
   , ComponentType (..)
+  , Status (..)
   , Tool (..)
   , parseCatalog
   )
 import Pantry.Catalogs
-import Pantry.Color (Span (..), Style (..), spansText)
+import Pantry.Color (Span (..), Style (..), renderSpans, spansText)
 import Pantry.Entries
 import Pantry.Yaml (Located (..))
 import System.Directory
@@ -256,6 +257,12 @@ spec = do
   renderEntriesSpec
   renderEntriesSpansSpec
   renderEntrySpec
+  statusesSpec
+  groupedSpec
+  longSpec
+  summarySpec
+  namesSpec
+  versionSpec
 
 loadSpec :: Spec
 loadSpec = describe "loadEntries" $ do
@@ -447,13 +454,46 @@ matchesSpec = describe "matches" $ do
       `shouldBe` [("official", "restate"), ("mine", "helper"), ("mine", "guard")]
 
   it "requires every set field to match" $ do
-    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") False)
+    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") False [] False)
       `shouldBe` [("official", "restate"), ("official", "rough")]
-    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") True)
+    keep (Filter (Just "official") (Just Skill) (Just ClaudeCode) (Just "explanation") True [] False)
       `shouldBe` [("official", "restate")]
-    keep (Filter (Just "mine") (Just Skill) Nothing Nothing False) `shouldBe` []
-    keep (Filter (Just "mine") Nothing (Just Codex) Nothing False) `shouldBe` []
-    keep (Filter Nothing (Just Hook) Nothing (Just "workflow") True) `shouldBe` [("mine", "guard")]
+    keep (Filter (Just "mine") (Just Skill) Nothing Nothing False [] False) `shouldBe` []
+    keep (Filter (Just "mine") Nothing (Just Codex) Nothing False [] False) `shouldBe` []
+    keep (Filter Nothing (Just Hook) Nothing (Just "workflow") True [] False) `shouldBe` [("mine", "guard")]
+
+  describe "hidden and retired entries" $ do
+    let hidden = withExtras "secret" "ready" ["    hidden: true"]
+        retired = withExtras "gone" "retired" ["    caveats: Gone."]
+        unlisted = [skillEntry, hidden, retired, plannedCli]
+        keepU f = map entryName (filter (matches f) unlisted)
+
+    it "leaves them out by default" $
+      keepU noFilter `shouldBe` [("official", "restate"), ("official", "tool")]
+
+    it "keeps them with --all" $
+      keepU noFilter {filterAll = True} `shouldBe` map entryName unlisted
+
+    it "leaves out a retired entry asked for with --status but not --all" $ do
+      keepU noFilter {filterStatuses = [Just Retired]} `shouldBe` []
+      keepU noFilter {filterStatuses = [Just Retired], filterAll = True} `shouldBe` [("official", "gone")]
+
+  describe "--status" $ do
+    let byStatus = [entryIn "c" (refEntry st "skill" "workflow" st "codex") | st <- ["experimental", "ready", "needs-work", "broken", "deprecated", "retired"]] <> [entryIn "c" (plannedEntry "planned" "skill" "workflow" "codex")]
+        names f = map snd (map entryName (filter (matches f) byStatus))
+
+    it "keeps any status when not given" $
+      names noFilter {filterAll = True} `shouldBe` ["experimental", "ready", "needs-work", "broken", "deprecated", "retired", "planned"]
+
+    it "keeps exactly the statuses given" $
+      names noFilter {filterStatuses = [Just Broken, Just Deprecated]} `shouldBe` ["broken", "deprecated"]
+
+    it "keeps planned entries for planned" $
+      names noFilter {filterStatuses = [Nothing]} `shouldBe` ["planned"]
+
+    it "works with --ready" $ do
+      names noFilter {filterStatuses = [Just Ready, Just Broken], filterReady = True} `shouldBe` ["ready"]
+      names noFilter {filterStatuses = [Just Broken], filterReady = True} `shouldBe` []
 
 -- ---------------------------------------------------------------------
 
@@ -739,3 +779,527 @@ renderEntrySpec = describe "renderEntry" $ do
     lbls `shouldNotContain` ["upstream name"]
     lbls `shouldNotContain` ["license"]
     lbls `shouldNotContain` ["note"]
+
+-- ---------------------------------------------------------------------
+
+-- | A referenced entry with the given status and extra lines.
+withExtras :: Text -> Text -> [Text] -> Entry
+withExtras name st extras = entryIn "official" (refEntry name "skill" "explanation" st "claude-code" <> Text.unlines extras)
+
+statusesSpec :: Spec
+statusesSpec = describe "the statuses beyond ready and needs-work" $ do
+  let newStatuses = ["experimental", "broken", "deprecated", "retired"]
+
+  it "parses each new status and shows it in pantry show" $
+    forM_ newStatuses $ \st ->
+      renderEntry (withExtras "x" st []) `shouldSatisfy` Text.isInfixOf (fld "status" st <> "\n")
+
+  it "shows each new status in pantry list" $
+    forM_ newStatuses $ \st ->
+      renderEntries [withExtras "x" st []] `shouldSatisfy` Text.isInfixOf st
+
+  it "colors experimental cyan, broken red, deprecated yellow, and retired dim" $
+    [ (st, Text.strip t)
+    | Span (Just st) t <- renderEntriesSpans (map (\st' -> withExtras st' st' []) newStatuses)
+    , st /= Bold
+    ]
+      `shouldBe` [(Cyan, "experimental"), (Red, "broken"), (Yellow, "deprecated"), (Dim, "retired")]
+
+  it "shows replaced by right after status, and hidden after that" $ do
+    let e = withExtras "old" "deprecated" ["    replaced_by: new", "    hidden: true"]
+        out = Text.lines (renderEntry e)
+    take 3 (dropWhile (not . ("  status:" `Text.isPrefixOf`)) out)
+      `shouldBe` [fld "status" "deprecated", fld "replaced by" "new", fld "hidden" "yes"]
+
+  it "leaves out replaced by and hidden when they aren't set" $ do
+    let out = renderEntry (withExtras "x" "ready" ["    hidden: false"])
+    out `shouldNotSatisfy` Text.isInfixOf "replaced by:"
+    out `shouldNotSatisfy` Text.isInfixOf "hidden:"
+
+  describe "isListed" $ do
+    it "is False for a hidden entry" $
+      isListed (entryComponent (withExtras "x" "ready" ["    hidden: true"])) `shouldBe` False
+    it "is False for a retired entry" $
+      isListed (entryComponent (withExtras "x" "retired" ["    caveats: Gone."])) `shouldBe` False
+    it "is True for a ready entry" $
+      isListed (entryComponent skillEntry) `shouldBe` True
+    it "is True for an entry with hidden: false" $
+      isListed (entryComponent (withExtras "x" "ready" ["    hidden: false"])) `shouldBe` True
+    it "is True for a planned, broken, deprecated, or experimental entry" $ do
+      isListed (entryComponent plannedCli) `shouldBe` True
+      forM_ ["broken", "deprecated", "experimental"] $ \st ->
+        isListed (entryComponent (withExtras "x" st ["    caveats: Note."])) `shouldBe` True
+
+  it "pantry show prints replaced_by and hidden from the all-fields fixture" $ do
+    bytes <- BL.readFile ("test" </> "fixtures" </> "all-fields" </> "catalog.yaml")
+    catalog <- either (\ps -> fail ("all-fields does not parse: " <> show ps)) pure (parseCatalog bytes)
+    case [c | c <- catalogComponents catalog, locValue (componentName c) == "eta"] of
+      [c] -> do
+        let out = renderEntry (Entry (CatalogRef "full" Nothing "/cat") c)
+        out `shouldSatisfy` Text.isInfixOf (fld "replaced by" "beta" <> "\n")
+        out `shouldSatisfy` Text.isInfixOf (fld "hidden" "yes" <> "\n")
+      _ -> expectationFailure "all-fields has no entry named eta"
+
+-- ---------------------------------------------------------------------
+
+-- | A referenced entry in a catalog, with this description.
+described :: Text -> Text -> Text -> Text -> Text -> Text -> Entry
+described catalog name ty st tools desc =
+  entryIn catalog (Text.replace ("About " <> name <> ".") desc (refEntry name ty "explanation" st tools))
+
+-- | A planned entry in a catalog.
+plannedIn :: Text -> Text -> Text -> Text -> Entry
+plannedIn catalog name ty tools = entryIn catalog (plannedEntry name ty "workflow" tools)
+
+offScreen, terminal80 :: Screen
+offScreen = Screen False 80
+terminal80 = Screen True 80
+
+groupedText :: Screen -> [Entry] -> Text
+groupedText screen = spansText . renderGroupedSpans screen
+
+groupedSpec :: Spec
+groupedSpec = describe "renderGroupedSpans" $ do
+  let styled spans = [(st, t) | Span (Just st) t <- spans]
+      shared =
+        [ described "staples" "brief" "skill" "ready" "claude-code, codex" "Turns a skill idea into an authoring prompt."
+        , described "staples" "plain" "skill" "ready" "claude-code, codex" "Rewords text so it reads clearly."
+        ]
+
+  it "is what renderListSpans prints for the grouped format" $
+    forM_ [offScreen, terminal80, Screen True 30] $ \screen ->
+      renderListSpans Grouped screen shared `shouldBe` renderGroupedSpans screen shared
+
+  it "prints nothing for no entries" $ do
+    renderGroupedSpans offScreen [] `shouldBe` []
+    renderGroupedSpans terminal80 [] `shouldBe` []
+
+  it "puts shared tools on the heading, right-aligned to the widest row" $
+    groupedText offScreen shared
+      `shouldBe` Text.unlines
+        [ "2 entries"
+        , ""
+        , "staples" <> Text.replicate 24 " " <> "for claude-code, codex"
+        , "  brief  Turns a skill idea into an authoring prompt."
+        , "  plain  Rewords text so it reads clearly."
+        ]
+
+  it "treats the same tools in another order as shared" $
+    groupedText offScreen [described "c" "a" "skill" "ready" "codex, claude-code" "A.", described "c" "b" "skill" "ready" "claude-code, codex" "B."]
+      `shouldSatisfy` Text.isInfixOf "c  for claude-code, codex\n  a  A.\n  b  B.\n"
+
+  it "leaves the tools off the heading when every entry has none" $
+    groupedText offScreen [plannedIn "c" "idea" "skill" ""]
+      `shouldBe` Text.unlines ["1 entry, 1 planned", "", "c", "~ idea  Planned idea.", "", "~ planned"]
+
+  it "shows tools on each row when they differ, with - for none" $
+    groupedText offScreen
+      [ described "mix" "one" "skill" "ready" "claude-code" "One."
+      , described "mix" "two" "skill" "ready" "claude-code, codex" "Two."
+      , plannedIn "mix" "zed" "skill" ""
+      ]
+      `shouldBe` Text.unlines
+        [ "3 entries, 1 planned"
+        , ""
+        , "mix"
+        , "  one  claude-code         One."
+        , "  two  claude-code, codex  Two."
+        , "~ zed  -                   Planned zed."
+        , ""
+        , "~ planned"
+        ]
+
+  it "shows a type only when it differs from the most common type of the catalog" $
+    groupedText offScreen
+      [ described "c" "a" "skill" "ready" "codex" "A."
+      , described "c" "b" "cli" "ready" "codex" "B."
+      , described "c" "c" "skill" "ready" "codex" "C."
+      , described "d" "x" "agent" "ready" "codex" "X."
+      , described "d" "y" "agent" "ready" "codex" "Y."
+      ]
+      `shouldBe` Text.unlines
+        [ "5 entries"
+        , ""
+        , "c  for codex"
+        , "  a       A."
+        , "  b  cli  B."
+        , "  c       C."
+        , ""
+        , "d  for codex"
+        , "  x  X."
+        , "  y  Y."
+        ]
+
+  -- SPEC GAP: #4 doesn't say which type is the most common on a tie.
+  -- Pantry takes the first in the order of the catalog format's list.
+  it "takes the first type in the catalog format's order on a tie" $
+    groupedText offScreen [described "c" "a" "hook" "ready" "codex" "A.", described "c" "b" "agent" "ready" "codex" "B."]
+      `shouldSatisfy` Text.isInfixOf "  a  hook  A.\n  b        B.\n"
+
+  it "shows names without the catalog and one heading per catalog" $ do
+    let out = groupedText offScreen [skillEntry, agentEntry, hookReady]
+    out `shouldNotSatisfy` Text.isInfixOf "official/"
+    out `shouldNotSatisfy` Text.isInfixOf "mine/"
+    filter (`elem` ["mine", "official"]) (map (Text.takeWhile (/= ' ')) (Text.lines out)) `shouldBe` ["mine", "official"]
+
+  it "puts a blank line between the summary and each catalog, and ends every heading's tools at the same column" $
+    Text.lines (groupedText offScreen [skillEntry, agentEntry])
+      `shouldBe` ["2 entries", "", "mine" <> Text.replicate 11 " " <> "for cursor", "  helper  About helper.", "", "official  for claude-code, codex", "  restate  About restate."]
+
+  it "makes the catalog name bold" $
+    filter ((== Bold) . fst) (styled (renderGroupedSpans offScreen [skillEntry, agentEntry]))
+      `shouldBe` [(Bold, "mine"), (Bold, "official")]
+
+  describe "markers" $ do
+    it "marks needs-work with a yellow ! and lists it in the legend" $ do
+      let spans = renderGroupedSpans offScreen [needsWork, skillEntry]
+      spansText spans `shouldSatisfy` Text.isInfixOf "\n! rough"
+      spansText spans `shouldSatisfy` Text.isSuffixOf "\n\n! needs work\n"
+      filter ((/= Bold) . fst) (styled spans) `shouldBe` [(Yellow, "!"), (Yellow, "!")]
+
+    it "marks planned with a dim ~ and lists it in the legend" $ do
+      let spans = renderGroupedSpans offScreen [plannedCli, skillEntry]
+      spansText spans `shouldSatisfy` Text.isInfixOf "\n~ tool"
+      spansText spans `shouldSatisfy` Text.isSuffixOf "\n\n~ planned\n"
+      filter ((/= Bold) . fst) (styled spans) `shouldBe` [(Dim, "~"), (Dim, "~")]
+
+    it "lists both markers in one legend line, needs work first" $
+      Text.lines (groupedText offScreen [plannedCli, needsWork, skillEntry])
+        `shouldEndWith` ["", "! needs work   ~ planned"]
+
+    it "has no legend and blank markers when every entry is ready" $ do
+      let out = groupedText offScreen [skillEntry, agentEntry, hookReady]
+      Text.lines out `shouldSatisfy` all (\l -> not ("!" `Text.isPrefixOf` l || "~" `Text.isPrefixOf` l))
+      fmap fst (Text.unsnoc out) `shouldSatisfy` maybe False (not . Text.isSuffixOf "\n")
+      styled (renderGroupedSpans offScreen [skillEntry]) `shouldBe` [(Bold, "official")]
+
+    it "gives every status but ready a marker, in the order of the legend" $
+      [(s, markerChar m, markerStyle m, markerLegend m) | (s, m) <- markers]
+        `shouldBe` [ (Just Experimental, '?', Cyan, "experimental")
+                   , (Just NeedsWork, '!', Yellow, "needs work")
+                   , (Just Broken, 'x', Red, "broken")
+                   , (Just Deprecated, 'v', Yellow, "deprecated")
+                   , (Just Retired, '-', Dim, "retired")
+                   , (Nothing, '~', Dim, "planned")
+                   ]
+
+    it "marks each new status in its style and lists only it in the legend" $
+      forM_ [("experimental", "?", Cyan), ("broken", "x", Red), ("deprecated", "v", Yellow), ("retired", "-", Dim)] $ \(st, mark, style) -> do
+        let spans = renderGroupedSpans offScreen [withExtras "e" st ["    caveats: Note."], skillEntry]
+        spansText spans `shouldSatisfy` Text.isInfixOf ("\n" <> mark <> " e ")
+        spansText spans `shouldSatisfy` Text.isSuffixOf ("\n\n" <> mark <> " " <> st <> "\n")
+        filter ((/= Bold) . fst) (styled spans) `shouldBe` [(style, mark), (style, mark)]
+
+    it "lists every marker that appears in one legend line, in order" $
+      Text.lines (groupedText offScreen [plannedCli, withExtras "r" "retired" ["    caveats: Gone."], withExtras "b" "broken" ["    caveats: Bad."], withExtras "x" "experimental" [], needsWork, withExtras "d" "deprecated" ["    caveats: Old."]])
+        `shouldEndWith` ["", "? experimental   ! needs work   x broken   v deprecated   - retired   ~ planned"]
+
+    it "makes the name of a hidden entry dim" $ do
+      let spans = renderGroupedSpans offScreen [withExtras "secret" "ready" ["    hidden: true"], skillEntry]
+      filter ((/= Bold) . fst) (styled spans) `shouldBe` [(Dim, "secret")]
+
+  describe "summary line" $ do
+    it "counts entries, and needs-work and planned entries when there are any" $ do
+      summaryText [Just Ready] `shouldBe` "1 entry"
+      summaryText [Just Ready, Just Ready] `shouldBe` "2 entries"
+      summaryText [Just NeedsWork] `shouldBe` "1 entry, 1 needs work"
+      summaryText [Just NeedsWork, Just NeedsWork, Nothing, Just Ready] `shouldBe` "4 entries, 2 need work, 1 planned"
+      summaryText [Nothing, Nothing] `shouldBe` "2 entries, 2 planned"
+
+    it "counts each new status that appears" $ do
+      summaryText [Just Ready, Just Broken] `shouldBe` "2 entries, 1 broken"
+      summaryText [Just Experimental, Just Experimental, Just NeedsWork, Just NeedsWork, Just Broken, Just Deprecated, Just Retired, Just Retired, Nothing]
+        `shouldBe` "9 entries, 2 experimental, 2 need work, 1 broken, 1 deprecated, 2 retired, 1 planned"
+
+    it "is the first line" $
+      take 1 (Text.lines (groupedText offScreen [needsWork, plannedCli])) `shouldBe` ["2 entries, 1 needs work, 1 planned"]
+
+  describe "cutting descriptions" $ do
+    let long = Text.unwords (replicate 30 "word")
+        entries = [described "c" "a" "skill" "ready" "codex" long, described "c" "bb" "skill" "needs-work" "codex" "Short."]
+
+    it "cuts each row to 80 columns with … in a terminal" $ do
+      let out = groupedText terminal80 entries
+      Text.lines out `shouldSatisfy` all ((<= 80) . Text.length)
+      Text.lines out `shouldContain` ["  a   " <> Text.stripEnd (Text.take 73 long) <> "…"]
+      out `shouldSatisfy` Text.isInfixOf "! bb  Short.\n"
+
+    it "right-aligns the shared tools to the screen width in a terminal" $
+      Text.lines (groupedText terminal80 entries) !! 2 `shouldBe` "c" <> Text.replicate 70 " " <> "for codex"
+
+    it "cuts to the screen width it's given" $
+      Text.lines (groupedText (Screen True 40) entries) `shouldSatisfy` all ((<= 40) . Text.length)
+
+    it "never cuts when not in a terminal, whatever the width" $
+      forM_ [Screen False 80, Screen False 20] $ \screen -> do
+        let out = groupedText screen entries
+        out `shouldSatisfy` Text.isInfixOf ("  a   " <> long <> "\n")
+        out `shouldNotSatisfy` Text.isInfixOf "…"
+
+    it "doesn't cut a row that fits" $
+      groupedText terminal80 shared `shouldNotSatisfy` Text.isInfixOf "…"
+
+  describe "cutToWidth" $ do
+    it "keeps text that fits" $ do
+      cutToWidth 5 "abcde" `shouldBe` "abcde"
+      cutToWidth 10 "abc" `shouldBe` "abc"
+
+    it "ends cut text with … within the width" $
+      cutToWidth 5 "abcdefgh" `shouldBe` "abcd…"
+
+    it "drops spaces before the …" $ do
+      cutToWidth 6 "abc defgh" `shouldBe` "abc d…"
+      cutToWidth 5 "abc defgh" `shouldBe` "abc…"
+
+    it "gives … alone when there's no room" $ do
+      cutToWidth 1 "abc" `shouldBe` "…"
+      cutToWidth 0 "abc" `shouldBe` "…"
+
+-- ---------------------------------------------------------------------
+
+longText :: Screen -> [Entry] -> Text
+longText screen = spansText . renderLongSpans screen
+
+longSpec :: Spec
+longSpec = describe "renderLongSpans" $ do
+  let draft =
+        described "emsxapi" "draft-drqs" "skill" "needs-work" "claude-code" $
+          "Drafts plain-text DRQS notes (updates, replies, linking, transfers) that "
+            <> "paste cleanly into the DRQS UI, with per-example Humio queries and links."
+
+  it "is what renderListSpans prints for the long format" $
+    forM_ [offScreen, terminal80, Screen True 30] $ \screen ->
+      renderListSpans Long screen [draft, skillEntry] `shouldBe` renderLongSpans screen [draft, skillEntry]
+
+  it "prints nothing for no entries" $ do
+    renderLongSpans offScreen [] `shouldBe` []
+    renderLongSpans terminal80 [] `shouldBe` []
+
+  it "prints the card of #4, wrapped to 80 columns" $
+    longText offScreen [draft]
+      `shouldBe` Text.unlines
+        [ "emsxapi/draft-drqs" <> Text.replicate 30 " " <> "skill · needs work · claude-code"
+        , "    Drafts plain-text DRQS notes (updates, replies, linking, transfers) that"
+        , "    paste cleanly into the DRQS UI, with per-example Humio queries and links."
+        ]
+
+  it "right-aligns type, status, and tools to the screen width" $
+    forM_ [60, 80, 120] $ \w ->
+      case Text.lines (longText (Screen True w) [skillEntry]) of
+        first : _ -> do
+          Text.length first `shouldBe` w
+          first `shouldSatisfy` Text.isPrefixOf "official/restate  "
+          first `shouldSatisfy` Text.isSuffixOf "  skill · ready · claude-code, codex"
+        [] -> expectationFailure "no output"
+
+  it "keeps two spaces after the name when the line doesn't fit" $
+    take 1 (Text.lines (longText (Screen True 20) [skillEntry]))
+      `shouldBe` ["official/restate  skill · ready · claude-code, codex"]
+
+  it "leaves out the tools of an entry with none, and shows planned" $
+    take 1 (Text.lines (longText offScreen [plannedIn "c" "idea" "skill" ""]))
+      `shouldBe` ["c/idea" <> Text.replicate 59 " " <> "skill · planned"]
+
+  it "colors only the status, in its --plain style" $ do
+    [(st, t) | Span (Just st) t <- renderLongSpans offScreen [draft, skillEntry, plannedCli]]
+      `shouldBe` [(Yellow, "needs work"), (Green, "ready"), (Dim, "planned")]
+
+  it "puts a blank line between cards and none after the last" $
+    longText offScreen [skillEntry, agentEntry]
+      `shouldBe` Text.unlines
+        [ "official/restate" <> Text.replicate 30 " " <> "skill · ready · claude-code, codex"
+        , "    About restate."
+        , ""
+        , "mine/helper" <> Text.replicate 47 " " <> "agent · ready · cursor"
+        , "    About helper."
+        ]
+
+  it "wraps the full description at the width it's given, in a terminal or not" $ do
+    let long = Text.unwords (replicate 30 "word")
+        e = described "c" "a" "skill" "ready" "codex" long
+    forM_ [Screen True 40, Screen False 40] $ \screen -> do
+      let body = drop 1 (Text.lines (longText screen [e]))
+      body `shouldSatisfy` all ((<= 40) . Text.length)
+      body `shouldSatisfy` all ("    word" `Text.isPrefixOf`)
+      Text.unwords (map Text.strip body) `shouldBe` long
+    longText (Screen True 40) [e] `shouldNotSatisfy` Text.isInfixOf "…"
+
+  it "keeps a word longer than the width whole, on its own line" $ do
+    let word = Text.replicate 50 "x"
+        e = described "c" "a" "skill" "ready" "codex" ("Short " <> word <> " end.")
+    drop 1 (Text.lines (longText (Screen True 30) [e]))
+      `shouldBe` ["    Short", "    " <> word, "    end."]
+
+  describe "wrapToWidth" $ do
+    it "fills each line with as many words as fit" $
+      wrapToWidth 10 "aa bb cc dd ee" `shouldBe` ["aa bb cc", "dd ee"]
+
+    it "fits a line of exactly the width" $
+      wrapToWidth 5 "ab cd ef" `shouldBe` ["ab cd", "ef"]
+
+    it "treats newlines and runs of spaces as one space" $
+      wrapToWidth 80 "one\ntwo   three" `shouldBe` ["one two three"]
+
+    it "gives a long word a line of its own" $
+      wrapToWidth 3 "a abcdef b" `shouldBe` ["a", "abcdef", "b"]
+
+    it "gives no lines for blank text" $ do
+      wrapToWidth 10 "" `shouldBe` []
+      wrapToWidth 10 "   " `shouldBe` []
+
+-- | A referenced entry with a summary.
+summarized :: Text -> Text -> Entry
+summarized name summary = entryIn "c" (refEntry name "skill" "explanation" "ready" "codex" <> "    summary: " <> summary <> "\n")
+
+summarySpec :: Spec
+summarySpec = describe "the summary field" $ do
+  it "parses an entry without a summary as Nothing" $
+    componentSummary (entryComponent skillEntry) `shouldBe` Nothing
+
+  it "shows the summary in the grouped format when it is set" $
+    groupedText offScreen [summarized "a" "Short a.", described "c" "b" "skill" "ready" "codex" "Long b."]
+      `shouldSatisfy` Text.isInfixOf "\n  a  Short a.\n  b  Long b.\n"
+
+  it "cuts the summary, not the description, to the terminal width" $
+    groupedText (Screen True 20) [summarized "a" "A summary that runs long."]
+      `shouldSatisfy` Text.isInfixOf "  a  A summary that\8230\n"
+
+  it "shows the description with --long" $ do
+    let out = spansText (renderListSpans Long offScreen [summarized "a" "Short a."])
+    out `shouldSatisfy` Text.isInfixOf "About a."
+    out `shouldNotSatisfy` Text.isInfixOf "Short a."
+
+  it "shows the description with --plain" $ do
+    let out = spansText (renderListSpans Plain offScreen [summarized "a" "Short a."])
+    out `shouldSatisfy` Text.isInfixOf "About a."
+    out `shouldNotSatisfy` Text.isInfixOf "Short a."
+
+  it "shows summary right after description in pantry show" $ do
+    let ls = Text.lines (renderEntry (summarized "a" "Short a."))
+    take 3 ls `shouldBe` ["c/a", fld "description" "About a.", fld "summary" "Short a."]
+
+  it "leaves summary out of pantry show when it isn't set" $
+    renderEntry skillEntry `shouldNotSatisfy` Text.isInfixOf "  summary:"
+
+  it "pantry show prints the summary from the all-fields fixture" $ do
+    bytes <- BL.readFile ("test" </> "fixtures" </> "all-fields" </> "catalog.yaml")
+    catalog <- either (\ps -> fail ("all-fields does not parse: " <> show ps)) pure (parseCatalog bytes)
+    case [c | c <- catalogComponents catalog, locValue (componentName c) == "alpha"] of
+      [c] -> renderEntry (Entry (CatalogRef "full" Nothing "/cat") c) `shouldSatisfy` Text.isInfixOf (fld "summary" "Alpha, in short." <> "\n")
+      _ -> expectationFailure "all-fields has no entry named alpha"
+
+namesText :: Screen -> [Entry] -> Text
+namesText screen = spansText . renderNamesSpans screen
+
+namesSpec :: Spec
+namesSpec = describe "renderNamesSpans" $ do
+  let ready catalog name = described catalog name "skill" "ready" "codex" "D."
+      short = map (ready "c") ["aa", "bb", "cc", "dd", "ee"]
+      hint = "Run `pantry list -l` for descriptions."
+      rowsAt w = takeWhile (not . Text.null) (drop 1 (Text.lines (namesText (Screen True w) short)))
+      mixed = [ready "a" "x", described "a" "y" "skill" "needs-work" "codex" "D.", plannedIn "b" "z" "skill" ""]
+
+  it "is what renderListSpans prints for Names" $
+    forM_ [offScreen, terminal80, Screen True 10] $ \screen ->
+      renderListSpans Names screen mixed `shouldBe` renderNamesSpans screen mixed
+
+  it "prints nothing when the list is empty" $ do
+    renderNamesSpans offScreen [] `shouldBe` []
+    renderNamesSpans terminal80 [] `shouldBe` []
+
+  describe "not in a terminal" $ do
+    it "prints exactly one CATALOG/ENTRY per line, whatever the width" $
+      forM_ [Screen False 80, Screen False 5] $ \screen ->
+        namesText screen mixed `shouldBe` "a/x\na/y\nb/z\n"
+
+    it "has no styles, so no escape codes whatever --color says" $ do
+      [t | Span (Just _) t <- renderNamesSpans offScreen mixed] `shouldBe` []
+      renderSpans True (renderNamesSpans offScreen mixed) `shouldNotSatisfy` Text.isInfixOf "\ESC"
+
+  describe "in a terminal" $ do
+    it "groups names by catalog under a bold heading, then the legend and a hint" $ do
+      namesText terminal80 mixed
+        `shouldBe` Text.unlines ["a", "  x  y!", "", "b", "  z~", "", "! needs work   ~ planned", hint]
+      [(st, t) | Span (Just st) t <- renderNamesSpans terminal80 mixed]
+        `shouldBe` [(Bold, "a"), (Yellow, "!"), (Bold, "b"), (Dim, "~"), (Yellow, "!"), (Dim, "~")]
+
+    it "has no suffixes and no legend when every entry is ready" $
+      namesText terminal80 (take 2 short) `shouldBe` Text.unlines ["c", "  aa  bb", "", hint]
+
+    it "shows only the markers that appear" $
+      namesText terminal80 [ready "c" "a", plannedIn "c" "b" "skill" ""]
+        `shouldBe` Text.unlines ["c", "  a  b~", "", "~ planned", hint]
+
+    it "lays names out in as many columns as fit, down then across" $ do
+      rowsAt 80 `shouldBe` ["  aa  bb  cc  dd  ee"]
+      rowsAt 20 `shouldBe` ["  aa  bb  cc  dd  ee"]
+      rowsAt 19 `shouldBe` ["  aa  cc  ee", "  bb  dd"]
+      rowsAt 12 `shouldBe` ["  aa  cc  ee", "  bb  dd"]
+      rowsAt 8 `shouldBe` ["  aa  dd", "  bb  ee", "  cc"]
+      rowsAt 4 `shouldBe` ["  aa", "  bb", "  cc", "  dd", "  ee"]
+
+    it "uses one column when even one name doesn't fit" $
+      rowsAt 3 `shouldBe` ["  aa", "  bb", "  cc", "  dd", "  ee"]
+
+    it "pads each column to its widest name, suffix included" $ do
+      let entries = [ready "c" "a", described "c" "bbbb" "skill" "needs-work" "codex" "D.", ready "c" "cc"]
+      take 3 (Text.lines (namesText (Screen True 11) entries)) `shouldBe` ["c", "  a      cc", "  bbbb!"]
+
+    it "keeps every row of names within the screen width when names fit" $
+      forM_ [20, 30, 40] $ \w -> do
+        let rows = takeWhile (not . Text.null) (drop 1 (Text.lines (namesText (Screen True w) (map (ready "c") ["alpha", "beta", "delta", "epsilon", "eta", "gamma", "zeta"]))))
+        rows `shouldSatisfy` all ((<= w) . Text.length)
+        length rows `shouldSatisfy` (< 7)
+
+-- ---------------------------------------------------------------------
+
+-- | An entry with this version.
+versioned :: Text -> Text -> Entry
+versioned name v = entryIn "c" (refEntry name "skill" "explanation" "ready" "codex" <> "    version: " <> v <> "\n")
+
+versionSpec :: Spec
+versionSpec = describe "the version field" $ do
+  it "parses an entry without a version as Nothing" $
+    componentVersion (entryComponent skillEntry) `shouldBe` Nothing
+
+  it "parses the version as the catalog writes it" $ do
+    componentVersion (entryComponent (versioned "a" "1.2.0")) `shouldBe` Just "1.2.0"
+    componentVersion (entryComponent (versioned "a" "\"2024-06 beta\"")) `shouldBe` Just "2024-06 beta"
+
+  it "puts the version after the type on the first line of --long, right-aligned" $
+    forM_ [offScreen, Screen True 60] $ \screen ->
+      case Text.lines (longText screen [versioned "a" "1.2.0"]) of
+        first : _ -> do
+          Text.length first `shouldBe` screenWidth screen
+          first `shouldSatisfy` Text.isSuffixOf "  skill · 1.2.0 · ready · codex"
+        [] -> expectationFailure "no output"
+
+  it "keeps two spaces after the name in --long when the line doesn't fit" $
+    take 1 (Text.lines (longText (Screen True 20) [versioned "a" "1.2.0"]))
+      `shouldBe` ["c/a  skill · 1.2.0 · ready · codex"]
+
+  it "colors only the status in --long" $
+    [(st, t) | Span (Just st) t <- renderLongSpans offScreen [versioned "a" "1.2.0"]] `shouldBe` [(Green, "ready")]
+
+  it "adds nothing to --long without a version" $
+    take 1 (Text.lines (longText offScreen [skillEntry]))
+      `shouldBe` ["official/restate" <> Text.replicate 30 " " <> "skill · ready · claude-code, codex"]
+
+  it "shows version right after type in pantry show" $ do
+    let ls = Text.lines (renderEntry (versioned "a" "1.2.0"))
+    take 2 (drop 2 ls) `shouldBe` [fld "type" "skill", fld "version" "1.2.0"]
+
+  it "leaves version out of pantry show when it isn't set" $
+    renderEntry skillEntry `shouldNotSatisfy` Text.isInfixOf "  version:"
+
+  it "leaves the version out of --plain, the grouped format, and --names" $
+    forM_ [Plain, Grouped, Names] $ \fmt ->
+      forM_ [offScreen, terminal80] $ \screen ->
+        spansText (renderListSpans fmt screen [versioned "a" "1.2.0"]) `shouldNotSatisfy` Text.isInfixOf "1.2.0"
+
+  it "pantry show prints the version from the all-fields fixture" $ do
+    bytes <- BL.readFile ("test" </> "fixtures" </> "all-fields" </> "catalog.yaml")
+    catalog <- either (\ps -> fail ("all-fields does not parse: " <> show ps)) pure (parseCatalog bytes)
+    case [c | c <- catalogComponents catalog, locValue (componentName c) == "alpha"] of
+      [c] -> renderEntry (Entry (CatalogRef "full" Nothing "/cat") c) `shouldSatisfy` Text.isInfixOf (fld "version" "1.4.0" <> "\n")
+      _ -> expectationFailure "all-fields has no entry named alpha"

@@ -7,6 +7,9 @@ module Pantry.Cli
   , versionString
   , printable
   , pathNotes
+  , validateReport
+  , renderInstallProblem
+  , renderWarning
   ) where
 
 import Control.Monad (forM_, unless)
@@ -20,15 +23,15 @@ import Data.Version (showVersion)
 import Options.Applicative
 import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
-import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans)
-import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Tool (..))
+import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans, widthFor)
+import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Status, Tool (..))
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
 import Pantry.Upgrade
 import Pantry.Site
 import Pantry.Store qualified as S
-import Pantry.Diagnostic (Diagnostic, renderDiagnostic)
+import Pantry.Diagnostic (Diagnostic, isError, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Validate (validateDir)
 import Paths_pantry (version)
@@ -48,8 +51,8 @@ data Command
     CatalogRemove Text
   | -- | Fetch the latest commit of these catalogs, or of all of them.
     CatalogUpdate [Text]
-  | -- | List the entries of every catalog that match.
-    List Filter
+  | -- | List the entries of every catalog that match, in the format.
+    List Filter ListFormat
   | -- | Show one entry.
     Show Text
   | -- | Install entries: names, @--tool@, @--force@, @--yes@.
@@ -85,12 +88,9 @@ data Out = Out
 run :: Out -> Command -> IO ()
 run out = \case
   Validate dir -> do
-    diagnostics <- validateDir dir
-    if null diagnostics
-      then (putLine out) (Text.pack $ dir </> "catalog.yaml" <> ": valid")
-      else do
-        mapM_ ((putLine out) . renderDiagnostic) diagnostics
-        exitFailure
+    (outputLines, valid) <- validateReport dir <$> validateDir dir
+    mapM_ (putLine out) outputLines
+    unless valid exitFailure
   CatalogList -> do
     dirs <- defaultDirs
     readSubscriptions (dirsSubscriptions dirs) >>= \case
@@ -117,13 +117,14 @@ run out = \case
       Right results -> do
         mapM_ ((putText out) . renderUpdate) results
         unless (all succeeded results) exitFailure
-  List f -> do
+  List f format -> do
     dirs <- defaultDirs
     (entries, skipped, names) <- load dirs
     case filterCatalog f of
       Just c | c `notElem` names -> (failWith out) (UnknownCatalog c)
       _ -> pure ()
-    putSpans out (renderEntriesSpans (filter (matches f) entries))
+    screen <- Screen <$> hIsTerminalDevice stdout <*> widthFor stdout
+    putSpans out (renderListSpans format screen (filter (matches f) entries))
     unless (all isNote skipped) exitFailure
   Show arg -> do
     dirs <- defaultDirs
@@ -189,6 +190,10 @@ run out = \case
         SkippedChanged n t f ->
           (errLine out) ("note: skipped " <> n <> maybe "" ((" for " <>) . toolText) t <> ": " <> Text.pack f <> " changed since Pantry installed it; name it with --force to replace it")
         SkippedUnavailable n why -> (errLine out) ("note: skipped " <> n <> ": " <> unavailableText why)
+        SkippedBroken n -> (errLine out) ("note: " <> n <> " is broken; use --force to upgrade it anyway")
+        SkippedRetired n r -> (errLine out) ("note: " <> retiredText n r)
+        UpgradingDeprecated n r caveats ->
+          (errLine out) ("warning: " <> n <> " is deprecated" <> maybe (maybe "" (": " <>) caveats) (\x -> "; use " <> x <> " instead") r)
   Uninstall names tool force -> do
     dirs <- defaultDirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
@@ -278,9 +283,27 @@ renderError = \case
 renderDiagnostics :: [Diagnostic] -> Text
 renderDiagnostics = Text.unlines . map renderDiagnostic
 
+-- | What @pantry validate@ prints for the catalog in this directory and
+-- the problems found in it, and whether the catalog is valid. Problems
+-- come in the order given. The catalog is valid when none is an error,
+-- and then the last line says so.
+validateReport :: FilePath -> [Diagnostic] -> ([Text], Bool)
+validateReport dir diagnostics
+  | valid = (problemLines <> [Text.pack (dir </> "catalog.yaml") <> ": valid"], True)
+  | otherwise = (problemLines, False)
+  where
+    problemLines = map renderDiagnostic diagnostics
+    valid = not (any isError diagnostics)
+
 renderWarning :: Warning -> Text
 renderWarning = \case
   ClaudeXdgOnly -> "warning: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it"
+  IsExperimental n -> "warning: " <> n <> " is experimental and may change without notice"
+  IsDeprecated n replacement caveats ->
+    "warning: " <> n <> " is deprecated" <> case (replacement, caveats) of
+      (Just r, _) -> "; use " <> r <> " instead"
+      (Nothing, Just c) -> ": " <> c
+      (Nothing, Nothing) -> ""
 
 -- | The lines Pantry prints for a problem of @store@, @drift@, or
 -- @watch@.
@@ -314,6 +337,8 @@ renderInstallProblem = \case
     | "/" `Text.isInfixOf` arg -> Text.concat (map (asError . renderSkipped) skipped)
     | otherwise -> line ("no entry named \"" <> arg <> "\"; see pantry list") <> Text.concat (map renderSkipped skipped)
   IsPlanned n -> line (n <> " is planned, so it can't be installed yet")
+  IsBroken n caveats -> line (n <> " is broken" <> (if Text.null caveats then "" else ": " <> caveats) <> "; use --force to install it anyway")
+  IsRetired n replacement -> line (n <> " is retired" <> maybe "" (\r -> "; use " <> r <> " instead") replacement)
   NotInstallable n t -> line (n <> " is a " <> typeText t <> "; Pantry installs only skills, agents, hooks, and CLIs for now")
   CliWithTool n -> line (n <> " is a cli, which doesn't install into a tool; leave out --tool")
   NoCliProgram n -> line (n <> " has no bin/" <> snd (Text.breakOnEnd "/" n))
@@ -346,8 +371,15 @@ renderUpgradeProblem = \case
   UpgradeAmbiguous n names -> "error: \"" <> n <> "\" is installed from more than one catalog; name one of: " <> Text.intercalate ", " names <> "\n"
   CantUpgrade n why -> "error: " <> n <> " can't be upgraded: " <> unavailableText why <> "\n"
   UpgradeFolderChanged f -> "error: " <> Text.pack f <> " changed since Pantry installed it; use --force to replace it\n"
+  UpgradeBroken n -> "error: " <> n <> " is broken; use --force to upgrade it anyway\n"
+  UpgradeRetired n r -> "error: " <> retiredText n r <> "\n"
   UpgradeCheckFailed p -> renderInstallProblem p
   UpgradeLoadFailed err -> renderError err
+
+-- | Says a retired entry isn't upgraded: @NAME is retired; use REPLACEMENT
+-- instead@, or @NAME is retired@ without @replaced_by@.
+retiredText :: Text -> Maybe Text -> Text
+retiredText n r = n <> " is retired" <> maybe "" (\x -> "; use " <> x <> " instead") r
 
 -- | Asks whether to go ahead with the verb, as install and upgrade do.
 -- Returns 'True' without asking when @yes@ is set. Otherwise exits with an
@@ -530,13 +562,17 @@ commands =
         <> command
           "list"
           ( info
-              ( fmap List $
-                  Filter
-                    <$> optional (strOption (long "catalog" <> metavar "NAME" <> help "Only entries in this catalog"))
-                    <*> optional (option (enumReader (Text.unpack . typeText)) (long "type" <> metavar "TYPE" <> help "Only entries of this type: skill, agent, hook, script, library, or cli"))
-                    <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Only entries that work with this tool: claude-code, codex, or cursor"))
-                    <*> optional (strOption (long "category" <> metavar "NAME" <> help "Only entries in this category"))
-                    <*> switch (long "ready" <> help "Only entries with status ready")
+              ( List
+                  <$> ( Filter
+                          <$> optional (strOption (long "catalog" <> metavar "NAME" <> help "Only entries in this catalog"))
+                          <*> optional (option (enumReader (Text.unpack . typeText)) (long "type" <> metavar "TYPE" <> help "Only entries of this type: skill, agent, hook, script, library, or cli"))
+                          <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Only entries that work with this tool: claude-code, codex, or cursor"))
+                          <*> optional (strOption (long "category" <> metavar "NAME" <> help "Only entries in this category"))
+                          <*> switch (long "ready" <> help "Only entries with status ready")
+                          <*> many (option statusReader (long "status" <> metavar "STATUS" <> help "Only entries with this status; repeat for any of several: experimental, ready, needs-work, broken, deprecated, retired, or planned"))
+                          <*> switch (long "all" <> help "Also list hidden and retired entries")
+                      )
+                  <*> listFormatOption
               )
               (progDesc "List the entries in your catalogs.")
           )
@@ -622,6 +658,15 @@ commands =
         )
     )
 
+-- | The format of @pantry list@: @-l@ or @--long@, @--names@, or
+-- @--plain@. Only one can be given. Without any, 'Grouped'.
+listFormatOption :: Parser ListFormat
+listFormatOption =
+  flag' Long (short 'l' <> long "long" <> help "One card per entry, with the full description")
+    <|> flag' Names (long "names" <> help "Entry names only: in columns in a terminal, one per line otherwise")
+    <|> flag' Plain (long "plain" <> help "One table row per entry, for scripts")
+    <|> pure Grouped
+
 -- | @--dir DIR@, the catalog directory, defaulting to the current one.
 dirOption :: Parser FilePath
 dirOption = strOption (long "dir" <> metavar "DIR" <> value "." <> showDefault <> help "Catalog directory")
@@ -632,6 +677,17 @@ enumReader name = eitherReader $ \s' ->
   case [x | x <- [minBound .. maxBound], name x == s'] of
     x : _ -> Right x
     [] -> Left ("expected one of: " <> unwords (map name [minBound .. maxBound]))
+
+-- | Read a status for @pantry list --status@: a catalog status, or
+-- @planned@ for 'Nothing'.
+statusReader :: ReadM (Maybe Status)
+statusReader = eitherReader $ \s' ->
+  case [x | x <- values, name x == s'] of
+    x : _ -> Right x
+    [] -> Left ("expected one of: " <> unwords (map name values))
+  where
+    values = map Just [minBound .. maxBound] <> [Nothing]
+    name = Text.unpack . statusText
 
 -- | The version @pantry --version@ prints.
 versionString :: String

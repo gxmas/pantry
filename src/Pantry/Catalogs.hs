@@ -34,7 +34,7 @@ import Data.Text.Encoding qualified as Text
 import Data.Text.IO qualified as Text
 import Data.YAML qualified as Y
 import Pantry.Catalog (Catalog (..), parseCatalog)
-import Pantry.Diagnostic (Diagnostic (..))
+import Pantry.Diagnostic (Diagnostic (..), errorsOnly)
 import Pantry.Git qualified as Git
 import Pantry.Subscriptions
 import Pantry.Validate (validateDir)
@@ -75,7 +75,8 @@ data AddRequest = AddRequest
 data CatalogError
   = -- | The subscriptions file has problems, so nothing was changed.
     SubscriptionsProblems [Diagnostic]
-  | -- | The catalog being added fails 'Pantry.Validate.validateDir'.
+  | -- | 'Pantry.Validate.validateDir' finds errors in the catalog being
+    -- added. Holds the errors only; warnings don't stop it.
     CatalogProblems [Diagnostic]
   | -- | Another catalog already has this name.
     NameTaken Text
@@ -384,7 +385,7 @@ checkName taken name
 
 checkCatalog :: FilePath -> E ()
 checkCatalog dir = do
-  problems <- liftIO_ (validateDir dir)
+  problems <- liftIO_ (errorsOnly <$> validateDir dir)
   unless (null problems) (E (pure (Left (CatalogProblems problems))))
 
 -- | Check a clone, reporting problems against the URL it came from, since
@@ -394,8 +395,10 @@ checkCatalogAs url dir = do
   problems <- liftIO_ (validateAs url dir)
   unless (null problems) (E (pure (Left (CatalogProblems problems))))
 
+-- | The errors of a clone, against the URL it came from. Warnings are
+-- dropped, since they don't stop a catalog being added or updated.
 validateAs :: Text -> FilePath -> IO [Diagnostic]
-validateAs url dir = map relabel <$> validateDir dir
+validateAs url dir = map relabel . errorsOnly <$> validateDir dir
   where
     relabel d = case stripPrefix (addTrailingPathSeparator dir) (diagnosticFile d) of
       Just rest -> d {diagnosticFile = Text.unpack (Text.dropWhileEnd (== '/') url) </> rest}

@@ -54,6 +54,14 @@ optional are required for every entry, whatever its `type`.
   - `cli`: a program you install on your PATH and run by name.
   - `script`: a file that runs inside a project or component and isn't
     installed on its own, often called by something else.
+- `version`: optional. The entry's own version, as a string, such as
+  `1.2.0`. Pantry records it at install time and shows it in
+  `pantry status`, `pantry list --long`, and `pantry show`. Pantry never
+  compares versions: it still decides whether an update exists from the
+  entry's files and commits, so changing `version` without changing the
+  files is not an update. Pantry 0.8.0 is the first version that reads
+  `version`, and older versions reject a catalog that uses it, so say in
+  your catalog's notes which version it needs before you add one.
 - `category`: one key from `categories`.
 - `tags`: optional. A list of extra labels for themes that cut across
   categories.
@@ -72,9 +80,22 @@ optional are required for every entry, whatever its `type`.
   - referenced: no `path`, has `source.commit`. Install fetches upstream
     at that commit, unchanged.
   - planned: neither. Listed but not installable yet.
-- `status`: `ready` (installs and works) | `needs-work` (installs, but has
-  known problems, described in `caveats`). Required for stored and referenced
-  entries, omitted for planned ones.
+- `status`: required for stored and referenced entries, omitted for
+  planned ones. One of:
+  - `experimental`: works, but its behavior or interface may change
+    without notice.
+  - `ready`: installs and works.
+  - `needs-work`: installs, but has known problems, described in
+    `caveats`.
+  - `broken`: known not to work right now. Needs `caveats` saying what's
+    broken. `pantry validate` warns when an entry that isn't broken
+    `requires` a broken one.
+  - `deprecated`: still works, but is being phased out. Needs
+    `replaced_by`, or `caveats` saying why.
+  - `retired`: no longer offered, and kept so that people who have it
+    installed hear about it. Needs `replaced_by`, or `caveats` saying why.
+    Other entries can't `requires` a retired entry, unless they're
+    retired too.
 - `works_with`: a list of the tools it runs in today: `claude-code`,
   `codex`, `cursor`. For planned entries, the tools upstream runs in.
   Stored and referenced entries must name at least one tool. Planned
@@ -82,6 +103,12 @@ optional are required for every entry, whatever its `type`.
 - `invocation`: `manual` (you start it, such as with `/tldr`) | `auto` (the
   model starts it when the request matches).
 - `description`: what you get, in one line.
+- `summary`: optional. A short label for `pantry list`, which shows it
+  instead of `description` when it's set. Keep it to 60 characters or
+  less: `pantry validate` warns about a longer one, but the catalog stays
+  valid. Pantry 0.8.0 is the first version that reads `summary`, and older
+  versions reject a catalog that uses it, so say in your catalog's notes
+  which version it needs before you add one.
 - `use_when`: optional. A list of requests or situations it's meant
   for.
 - `requires`: optional. Other entries in the same catalog it needs
@@ -91,6 +118,12 @@ optional are required for every entry, whatever its `type`.
   aren't installed on their own, as `{type, name}` pairs, where `type` is
   `hook` or `script`.
 - `caveats`: optional. What a reader should know before installing.
+- `replaced_by`: optional. The name of an entry in the same catalog to use
+  instead, as `requires` names entries. Allowed only on `deprecated` and
+  `retired` entries, and can't name the entry itself.
+- `hidden`: optional. `true` or `false`, default `false`. Marks an entry
+  to leave out of listings, such as a helper that other entries
+  `requires`. Other entries can still `requires` a hidden entry.
 - `source`: optional. Omit for entries written in the catalog itself,
   which use the catalog's license.
   - `license`: the license the upstream item is under, as an

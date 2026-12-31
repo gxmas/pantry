@@ -7,6 +7,109 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+### Added
+
+- `pantry validate` can report warnings as well as errors, as
+  `FILE:LINE:COLUMN: warning: MESSAGE`. Only errors make a catalog
+  invalid: with warnings alone, `pantry validate` prints them, then
+  `DIR/catalog.yaml: valid`, and exits with 0. Other commands that check
+  a catalog, such as `pantry catalog add`, `pantry store`, and
+  `pantry site`, stop only on errors and don't print warnings.
+- Catalog entries can have the statuses `experimental`, `broken`,
+  `deprecated`, and `retired`, and the optional fields `replaced_by` and
+  `hidden`. `pantry show` prints `replaced by` and `hidden`, and
+  `pantry list` colors the new statuses. Pantry 0.7.0 and earlier
+  reject a catalog that uses them.
+- `pantry validate` requires `caveats` on a `broken` entry, and
+  `replaced_by` or `caveats` on a `deprecated` or `retired` one. It
+  rejects `replaced_by` on any other entry, a `replaced_by` that names
+  the entry itself or an entry not in the catalog, and a `requires`
+  that names a `retired` entry from an entry that isn't retired. It
+  warns about a `requires` that names a `broken` entry from an entry
+  that isn't broken.
+- `pantry list --plain` prints the table `pantry list` prints now. Scripts
+  that parse `pantry list` can pass it and keep the same output when the
+  default changes.
+- `pantry site` shows a stamp and a status filter option for
+  `experimental`, `broken`, and `deprecated` entries.
+- `pantry status` adds a notice to STATE when the catalog marks an
+  installed entry `broken` (red), `deprecated` (yellow), or `retired`
+  (red), naming `replaced_by` when set, for example
+  `update available, deprecated, use plain`.
+- `pantry list -l`/`--long` prints one card per entry. The first line
+  has the full name, with the type, status, and tools right-aligned. The
+  full description follows, wrapped to the terminal width (80 when
+  output isn't a terminal) and indented 4 spaces.
+- `pantry list --names` prints entry names only. In a terminal, names
+  are grouped by catalog and laid out in columns like `ls`, with a `!`
+  or `~` suffix on entries that aren't ready, the legend, and a hint to
+  run `pantry list -l` for descriptions. When piped, it prints one
+  `catalog/name` per line with no markers, headings, or escape codes,
+  whatever `--color` says.
+- Catalog entries can set an optional `summary`, a short label of 60
+  characters or less. The default `pantry list` shows it in place of
+  `description`, and `pantry show` prints it after `description`.
+  `pantry list --long` and `--plain` keep showing `description`.
+  `pantry validate` warns about a summary longer than 60 characters, but
+  the catalog stays valid. Older versions of Pantry reject unknown
+  fields, so catalogs need this release before they use `summary`.
+- `pantry list --status STATUS` keeps entries with that status. Give it
+  more than once to match any of the statuses. It accepts
+  `experimental`, `ready`, `needs-work`, `broken`, `deprecated`,
+  `retired`, and `planned`.
+- `pantry list --all` lists hidden and `retired` entries. The grouped
+  layout shows hidden names dim.
+- The grouped `pantry list` marks `experimental` `?`, `broken` `x`,
+  `deprecated` `v`, and `retired` `-`, in color. The summary line and
+  the legend count and list each one that appears, and `--names` uses
+  the same markers as suffixes.
+- Catalog entries can set an optional `version` string. `pantry status`
+  has a new VERSION column, with `-` for entries without one and for
+  installs recorded before this release. An update names the new
+  version, such as `update available (0.2.0)`, before `changed` and any
+  notice. `pantry list --long` shows the version after the type, and
+  `pantry show` prints a `version:` line. Pantry never compares
+  versions: updates are still decided from files and commits. Pantry
+  0.7.0 and earlier reject catalogs that use `version`.
+
+### Changed
+
+- `pantry site` leaves out hidden and `retired` entries. The entry count
+  and the filters cover only the entries shown, and a `requires` naming
+  a left-out entry shows as text without a link.
+- **Breaking:** `pantry list` prints entries grouped by catalog by
+  default: a summary line, a bold heading per catalog (with its tools
+  when every entry shares them), names without the catalog prefix, and
+  a type only when it differs from the catalog's most common type. A
+  marker column flags entries that aren't ready (`!` needs work, `~`
+  planned), and a legend at the bottom lists the markers that appear. In
+  a terminal, descriptions are cut to the screen width with `…`. Scripts
+  that parse `pantry list` should switch to `pantry list --plain`, which
+  prints the old table byte for byte, or to `pantry list --names`.
+- `pantry upgrade` skips `broken` entries unless `--force` is given, and
+  never upgrades `retired` entries: it prints
+  `NAME is retired; use REPLACEMENT instead`. It still upgrades
+  `deprecated` entries, with the same warning as `pantry install`.
+- `pantry install` refuses an entry with status `broken` unless
+  `--force` is given, and refuses a `retired` entry even with `--force`,
+  naming its `replaced_by`. `--force` now has two meanings, and they
+  apply together: it replaces a target folder, and it installs a broken
+  entry.
+- `pantry install` warns before the plan when an entry is
+  `experimental` or `deprecated`. The deprecated warning names its
+  `replaced_by` as `CATALOG/ENTRY` when it has one, or its caveats. The
+  plan's `caveats:` line also appears for experimental, deprecated, and
+  broken entries that have caveats.
+- `pantry list` leaves out hidden and `retired` entries in every
+  format, `--plain` included, unless `--all` is given.
+- Pantry records an entry's `version` in `installed.yaml` and
+  `installed-cli.yaml` when the entry has one. Pantry 0.7.0 and earlier
+  can't read a record that contains it: they treat the file as empty,
+  and their next `pantry install` rewrites it without your other
+  installs. After this release installs or upgrades a versioned entry,
+  don't go back to an older Pantry. Records with no versioned installs
+  stay readable by older versions.
+
 ## 0.7.0 - 2026-12-27
 
 ### Added
