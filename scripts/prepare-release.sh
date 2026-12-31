@@ -61,12 +61,11 @@ push_and_open_pr() {
   ' CHANGELOG.md)
   [ -n "$section" ] || fail "CHANGELOG.md has no section for $new"
   gh pr create --base main --head "$branch" --title "$subject" --body-file - <<EOF
-Sets the version to $new. After merging, tag the merge commit, which starts release.yml:
+Sets the version to $new. After merging, tag the merge commit, which starts release.yml, then check the release:
 
 \`\`\`sh
-git fetch origin
-git tag $tag origin/main
-git push origin $tag
+scripts/tag-release.sh $new
+scripts/check-release.sh $new
 \`\`\`
 
 $section
@@ -182,10 +181,12 @@ Next steps:
 
 $next
 
-2. When it's merged, tag the commit on main and push the tag. Pushing
-   the tag starts release.yml.
+2. When it's merged, tag the commit on main, which starts release.yml,
+   and watch the run:
 
-     git fetch origin
-     git tag $tag origin/main
-     git push origin $tag
+     scripts/tag-release.sh $new
+
+3. When release.yml ends, check the release:
+
+     scripts/check-release.sh $new
 EOF
