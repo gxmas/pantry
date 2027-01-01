@@ -1,0 +1,4 @@
+format: 1
+catalogs:
+  mine: [https://example.com/mine]
+components: []

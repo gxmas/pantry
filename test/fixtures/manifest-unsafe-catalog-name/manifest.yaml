@@ -1,0 +1,5 @@
+format: 1
+catalogs:
+  My_Catalog: https://example.com/staples
+components:
+  - My_Catalog/tldr

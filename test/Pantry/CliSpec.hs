@@ -1,18 +1,27 @@
 module Pantry.CliSpec (spec) where
 
-import Control.Exception (bracket)
-import Control.Monad (forM_)
+import Control.Exception (bracket, bracket_)
+import Control.Monad (forM_, void)
+import Data.ByteString qualified as ByteString
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Options.Applicative
 import Pantry.Catalog (Status (..))
-import Pantry.Catalogs (Dirs (..))
-import Pantry.Cli (Command (..), noticeAllowed, parseArgs, parseInvocation, printable, versionString)
+import Pantry.Catalogs (Dirs (..), readState, updateCatalogs)
+import Pantry.Cli (Command (..), SyncTerminal (..), noticeAllowed, parseArgs, parseInvocation, printable, syncCommand, versionString)
 import Pantry.Color (ColorWhen (..), renderSpans, spansText)
 import Pantry.SelfUpdate (Version (..))
 import Pantry.Entries (Entry, Filter (..), ListFormat (..), Screen (..), loadEntries, matches, noFilter, renderListSpans)
-import System.Directory (canonicalizePath, createDirectory, getTemporaryDirectory, removeFile, removePathForcibly)
+import Pantry.HookFixtures (codexHooksJson, cmdGroup, editGroups, guardCatalog)
+import Pantry.Install (Env, hexHash, installedCatalog, installedEntry, readInstalls)
+import Pantry.InstallFixtures
+import Pantry.ManifestState (Managed (..), readManaged)
+import Pantry.Sync (SyncRequest (..))
+import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, doesPathExist, getModificationTime, getTemporaryDirectory, removeFile, removePathForcibly, renameDirectory)
+import System.Environment (setEnv, unsetEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
@@ -42,6 +51,8 @@ spec :: Spec
 spec = do
   parseInvocationSpec
   listSpec
+  syncArgsSpec
+  syncSpec
   describe "--version" $
     it "prints the package version and exits successfully" $
       rendered ["--version"] `shouldBe` Just (versionString, ExitSuccess)
@@ -225,6 +236,407 @@ parseInvocationSpec = describe "parseInvocation" $ do
     case parseInvocation [] of
       Failure _ -> pure ()
       _ -> expectationFailure "expected the help text"
+
+syncArgsSpec :: Spec
+syncArgsSpec = describe "sync arguments" $ do
+  it "parses with no options" $
+    parsed ["sync"] `shouldBe` Just (Sync Nothing False False False)
+
+  it "takes each option, and all together" $ do
+    parsed ["sync", "--file", "team.yaml"] `shouldBe` Just (Sync (Just "team.yaml") False False False)
+    parsed ["sync", "--yes"] `shouldBe` Just (Sync Nothing True False False)
+    parsed ["sync", "--force"] `shouldBe` Just (Sync Nothing False True False)
+    parsed ["sync", "--update"] `shouldBe` Just (Sync Nothing False False True)
+    parsed ["sync", "--update", "--force", "--yes", "--file", "m.yaml"] `shouldBe` Just (Sync (Just "m.yaml") True True True)
+
+  it "rejects an argument, and --file without a path" $ do
+    parsed ["sync", "official/restate"] `shouldBe` Nothing
+    parsed ["sync", "--file"] `shouldBe` Nothing
+
+  it "may be followed by the update notice" $
+    noticeAllowed <$> parsed ["sync"] `shouldBe` Just True
+
+-- | What a run of @pantry sync@ returned and printed, and what it asked.
+data Ran = Ran
+  { ranCode :: ExitCode
+  , ranOut :: Text
+  , ranErr :: Text
+  , ranAsked :: [Text]
+  }
+  deriving stock (Eq, Show)
+
+-- | Runs @pantry sync@ with the scene's manifest, giving these answers in
+-- turn. A question without an answer fails the test.
+syncWith :: [Bool] -> Sc -> Env -> SyncRequest -> Bool -> IO Ran
+syncWith answers sc env request update = do
+  outs <- newIORef ""
+  errs <- newIORef ""
+  asked <- newIORef []
+  let ask verb = do
+        n <- length <$> readIORef asked
+        modifyIORef' asked (<> [verb])
+        case drop n answers of
+          a : _ -> pure a
+          [] -> fail ("asked too often: " <> Text.unpack verb)
+      terminal = SyncTerminal (\t -> modifyIORef' outs (<> t)) (\t -> modifyIORef' errs (<> t)) ask
+  code <- syncCommand terminal (scDirs sc) env (manifestPath sc) request update
+  Ran code <$> readIORef outs <*> readIORef errs <*> readIORef asked
+
+-- | Answers yes to everything, as @--yes@ does.
+syncYesTo :: Sc -> Env -> IO Ran
+syncYesTo sc env = syncWith (repeat True) sc env (SyncRequest False) False
+
+manifestPath :: Sc -> FilePath
+manifestPath sc = scRoot sc </> "config" </> "pantry" </> "manifest.yaml"
+
+-- | Writes the manifest: the lines under @catalogs@, and under
+-- @components@.
+writeManifest :: Sc -> [Text] -> [Text] -> IO ()
+writeManifest sc cats comps =
+  writeUtf8 (manifestPath sc) . Text.unlines $
+    ["format: 1", "catalogs:"] <> map ("  " <>) cats <> ["components:"] <> map ("  - " <>) comps
+
+-- | Every file of the config, state, and home folders, with its hash and
+-- modification time.
+filesNow :: Sc -> IO [(FilePath, Text, String)]
+filesNow sc = concat <$> mapM under ["config", "state", "home"]
+  where
+    under d = do
+      let root = scRoot sc </> d
+      exists <- doesDirectoryExist root
+      files <- if exists then filesIn root else pure []
+      mapM (\f -> (,,) (d </> f) <$> (hexHash <$> ByteString.readFile (root </> f)) <*> (show <$> getModificationTime (root </> f))) files
+
+-- | The entries in the install record, and in @manifest-installs.yaml@.
+recorded :: Sc -> IO ([Text], [Text])
+recorded sc =
+  (,)
+    <$> (map (\i -> installedCatalog i <> "/" <> installedEntry i) <$> readInstalls (scDirs sc))
+    <*> (map (\m -> managedCatalog m <> "/" <> managedEntry m) <$> readManaged (scDirs sc))
+
+twice :: [a] -> [a]
+twice = concatMap (\x -> [x, x])
+
+-- | A repository that no one follows yet, with these entries.
+unfollowed :: Sc -> FilePath -> [E] -> IO FilePath
+unfollowed sc name es = fst <$> mkRepo sc name (("catalog.yaml", catalogYaml es) : concatMap defaultFiles es)
+
+-- | The files of the config folder.
+configFiles :: Sc -> IO [FilePath]
+configFiles sc = filesIn (scRoot sc </> "config")
+
+-- | Runs an action with one more git setting, for every git it starts.
+withGitConfig :: String -> String -> IO a -> IO a
+withGitConfig key val = bracket_ (mapM_ (uncurry setEnv) vars) (mapM_ (unsetEnv . fst) vars)
+  where
+    vars = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", key), ("GIT_CONFIG_VALUE_0", val)]
+
+syncSpec :: Spec
+syncSpec = describe "sync" $ do
+  it "says where it looked when there is no manifest, and exits 1" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 1
+      ranErr r `shouldSatisfy` Text.isInfixOf (Text.pack (manifestPath sc))
+      ranAsked r `shouldBe` []
+
+  it "prints every problem of the manifest, and exits 1" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      writeUtf8 (manifestPath sc) "format: 1\ncatalogs: {}\ncomponents:\n  - nope/a\n  - bad\n"
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 1
+      length (Text.lines (ranErr r)) `shouldBe` 2
+      ranErr r `shouldSatisfy` Text.isInfixOf "manifest.yaml:4:"
+
+  it "installs the same entries in two roots that name the catalog differently" $
+    withScene $ \a -> withScene $ \b -> do
+      let es = [stored "restate", stored "recap"]
+      (dir, _) <- addCat a "staples" es []
+      addUrl b "gx" dir
+      forM_ [(a, "staples"), (b, "gx")] $ \(sc, name) -> do
+        env <- withTools sc
+        writeManifest sc ["short: " <> urlOf dir] ["short/restate", "short/recap"]
+        before' <- readUtf8 (dirsSubscriptions (scDirs sc))
+        r <- syncYesTo sc env
+        ranCode r `shouldBe` ExitSuccess
+        readUtf8 (dirsSubscriptions (scDirs sc)) `shouldReturn` before'
+        let names = twice [name <> "/recap", name <> "/restate"]
+        (installs, managed) <- recorded sc
+        installs `shouldBe` names
+        managed `shouldMatchList` names
+      tools <- mapM (\sc -> mapM filesIn [claudeSkills sc, codexSkills sc]) [a, b]
+      take 1 tools `shouldBe` drop 1 tools
+
+  it "shows the plan, asks, and changes nothing on a no" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap"] []
+      void $ installOk sc env (req ["recap"])
+      writeManifest sc ["official: " <> urlOf dir] ["official/restate", "official/recap"]
+      before' <- filesNow sc
+      r <- syncWith [False] sc env (SyncRequest False) False
+      ranCode r `shouldBe` ExitFailure 1
+      ranAsked r `shouldBe` ["sync"]
+      ranOut r `shouldSatisfy` Text.isPrefixOf "install official/restate\n"
+      ranOut r `shouldSatisfy` Text.isInfixOf "\nadopt official/recap\n"
+      filesNow sc `shouldReturn` before'
+
+  it "changes nothing on a no before the first catalog is followed, not even catalogs.yaml" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      dir <- unfollowed sc "team" [stored "standup"]
+      removeFile (dirsSubscriptions (scDirs sc))
+      writeManifest sc ["team: " <> urlOf dir] ["team/standup"]
+      before' <- filesNow sc
+      r <- syncWith [False] sc env (SyncRequest False) False
+      ranCode r `shouldBe` ExitFailure 1
+      ranAsked r `shouldBe` ["sync"]
+      ranOut r `shouldSatisfy` Text.isPrefixOf ("follow team\n  from: " <> urlOf dir <> "\n  for: team/standup\n")
+      filesNow sc `shouldReturn` before'
+      doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
+
+  it "doesn't create catalogs.yaml on a no with --update, when the manifest uses no followed catalog" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      dir <- unfollowed sc "team" [stored "standup"]
+      removeFile (dirsSubscriptions (scDirs sc))
+      writeManifest sc ["team: " <> urlOf dir] ["team/standup"]
+      before' <- filesNow sc
+      r <- syncWith [False] sc env (SyncRequest False) True
+      ranCode r `shouldBe` ExitFailure 1
+      ranAsked r `shouldBe` ["sync"]
+      filesNow sc `shouldReturn` before'
+      doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
+
+  it "doesn't create catalogs.yaml on a no with --update, when the manifest uses the default catalog" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      dir <- unfollowed sc "staples" [stored "restate"]
+      removeFile (dirsSubscriptions (scDirs sc))
+      let url = "https://github.com/gxmas/pantry-catalog"
+      writeManifest sc ["staples: " <> Text.pack url] ["staples/restate"]
+      config <- configFiles sc
+      -- Git reads the local repository in place of the default catalog's.
+      withGitConfig ("url." <> Text.unpack (urlOf dir) <> ".insteadOf") url $ do
+        r <- syncWith [False] sc env (SyncRequest False) True
+        ranCode r `shouldBe` ExitFailure 1
+        ranErr r `shouldBe` ""
+        ranAsked r `shouldBe` ["sync"]
+        ranOut r `shouldSatisfy` Text.isInfixOf "install staples/restate\n"
+        configFiles sc `shouldReturn` config
+        doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
+        -- What --update fetched stays, and a yes then installs from it.
+        Map.keys <$> readState (scDirs sc) `shouldReturn` ["staples"]
+        again <- syncYesTo sc env
+        ranCode again `shouldBe` ExitSuccess
+        recorded sc `shouldReturn` (twice ["staples/restate"], twice ["staples/restate"])
+
+  it "follows a new catalog, shows the new plan, and installs from it" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      void $ addCat sc "team" [stored "restate"] []
+      dir <- unfollowed sc "other-team" [stored "standup"]
+      subs <- readUtf8 (dirsSubscriptions (scDirs sc))
+      writeUtf8 (dirsSubscriptions (scDirs sc)) ("# mine\n" <> subs)
+      writeManifest sc ["team: " <> urlOf dir] ["team/standup"]
+      r <- syncWith [True] sc env (SyncRequest False) False
+      ranCode r `shouldBe` ExitSuccess
+      -- One question: a second no would come after catalogs.yaml changed.
+      ranAsked r `shouldBe` ["sync"]
+      ranErr r `shouldBe` ""
+      -- The user's catalog has the name team already.
+      ranOut r `shouldSatisfy` Text.isInfixOf "followed team-2\ninstall team-2/standup\n"
+      after' <- readUtf8 (dirsSubscriptions (scDirs sc))
+      after' `shouldSatisfy` Text.isPrefixOf ("# mine\n" <> subs)
+      after' `shouldSatisfy` Text.isInfixOf (urlOf dir)
+      recorded sc `shouldReturn` (twice ["team-2/standup"], twice ["team-2/standup"])
+
+  it "changes nothing on a no to a plan that follows, installs, upgrades, and adopts" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap", stored "plain"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/recap"]
+      void $ syncYesTo sc env
+      void $ installOk sc env (req ["plain"])
+      void $ commitFiles dir [("components/recap/SKILL.md", skillMd "recap" <> "More.\n")]
+      void $ updateCatalogs (scDirs sc) []
+      new <- unfollowed sc "team" [stored "standup"]
+      writeManifest
+        sc
+        ["official: " <> urlOf dir, "team: " <> urlOf new]
+        ["official/restate", "official/recap", "official/plain", "team/standup"]
+      before' <- filesNow sc
+      r <- syncWith [False] sc env (SyncRequest False) False
+      ranCode r `shouldBe` ExitFailure 1
+      ranAsked r `shouldBe` ["sync"]
+      forM_ ["follow team\n", "upgrade official/recap\n", "install official/restate\n", "adopt official/plain\n"] $ \block ->
+        ranOut r `shouldSatisfy` Text.isInfixOf block
+      ranOut r `shouldSatisfy` Text.isInfixOf "without asking again"
+      filesNow sc `shouldReturn` before'
+
+  it "installs the rest when a catalog can't be followed, and exits 2" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      writeManifest sc ["official: " <> urlOf dir, "gone: " <> urlOf (scRoot sc </> "nowhere")] ["gone/a", "official/restate"]
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 2
+      ranErr r `shouldSatisfy` Text.isInfixOf "error: couldn't follow gone: git failed: "
+      ranErr r `shouldSatisfy` Text.isInfixOf "error: gone/a: "
+      ranAsked r `shouldBe` ["sync"]
+      recorded sc `shouldReturn` (twice ["official/restate"], twice ["official/restate"])
+
+  it "has nothing to do the second time, and writes no file" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      dir <- unfollowed sc "team" [stored "standup", (stored "needy") {eRequires = ["standup"]}]
+      writeManifest sc ["team: " <> urlOf dir] ["team/needy", "team/standup"]
+      ranCode <$> syncYesTo sc env `shouldReturn` ExitSuccess
+      before' <- filesNow sc
+      r <- syncYesTo sc env
+      r `shouldBe` Ran ExitSuccess "nothing to sync\n" "" []
+      filesNow sc `shouldReturn` before'
+
+  it "installs three entries of four when one is broken, says why, and exits 2" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <-
+        addCat sc "official" [stored "one", stored "two", (stored "bad") {eStatus = Just "broken", eCaveats = Just "Crashes."}, stored "three"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/one", "official/two", "official/bad", "official/three"]
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 2
+      ranErr r `shouldBe` "error: official/bad is broken: Crashes.; use --force to install it anyway\n"
+      Text.lines (ranOut r)
+        `shouldSatisfy` \ls -> drop (length ls - 3) ls == ["installed official/" <> n <> " for claude-code, codex" | n <- ["one", "two", "three"]]
+      (installs, managed) <- recorded sc
+      let good = twice ["official/one", "official/three", "official/two"]
+      installs `shouldBe` good
+      managed `shouldMatchList` good
+      doesPathExist (claudeSkills sc </> "bad") `shouldReturn` False
+      -- Now no entry changes, and one still fails.
+      again <- syncYesTo sc env
+      ranCode again `shouldBe` ExitFailure 1
+      ranAsked again `shouldBe` []
+      -- --force installs it.
+      ranCode <$> syncWith (repeat True) sc env (SyncRequest True) False `shouldReturn` ExitSuccess
+
+  it "skips an edited install with a note, and replaces it with --force" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/restate"]
+      void $ syncYesTo sc env
+      let skill = claudeSkills sc </> "restate" </> "SKILL.md"
+          newer = skillMd "restate" <> "More.\n"
+      writeUtf8 skill "mine\n"
+      void $ commitFiles dir [("components/restate/SKILL.md", newer)]
+      r <- syncWith (repeat True) sc env (SyncRequest False) True
+      ranCode r `shouldBe` ExitFailure 1
+      ranErr r `shouldSatisfy` Text.isPrefixOf "note: skipped official/restate: "
+      ranErr r `shouldSatisfy` Text.isInfixOf "  changed: SKILL.md\n"
+      readUtf8 skill `shouldReturn` "mine\n"
+      forcedRun <- syncWith (repeat True) sc env (SyncRequest True) False
+      ranCode forcedRun `shouldBe` ExitSuccess
+      ranOut forcedRun `shouldSatisfy` Text.isSuffixOf "upgraded official/restate for claude-code, codex\n"
+      readUtf8 skill `shouldReturn` newer
+
+  it "uninstalls an entry that left the manifest, after asking" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/restate", "official/recap"]
+      void $ syncYesTo sc env
+      writeManifest sc ["official: " <> urlOf dir] ["official/recap"]
+      before' <- filesNow sc
+      no <- syncWith [False] sc env (SyncRequest False) False
+      ranOut no `shouldSatisfy` Text.isPrefixOf "uninstall official/restate\n"
+      ranCode no `shouldBe` ExitFailure 1
+      filesNow sc `shouldReturn` before'
+      let skill = claudeSkills sc </> "restate" </> "SKILL.md"
+      writeUtf8 skill "mine\n"
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 2
+      ranErr r `shouldBe` "note: skipped official/restate: its files changed since Pantry installed it; use --force to replace or delete them\n  changed: SKILL.md\n"
+      ranOut r `shouldSatisfy` Text.isSuffixOf "uninstalled official/restate from codex\n"
+      forcedRun <- syncWith (repeat True) sc env (SyncRequest True) False
+      ranCode forcedRun `shouldBe` ExitSuccess
+      ranOut forcedRun `shouldSatisfy` Text.isSuffixOf "uninstalled official/restate from claude-code\n"
+      recorded sc `shouldReturn` (twice ["official/recap"], twice ["official/recap"])
+
+  it "reports a catalog followed at another ref, and leaves it alone" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      writeManifest sc ["official: {url: \"" <> urlOf dir <> "\", ref: dev}"] ["official/restate"]
+      before' <- filesNow sc
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 1
+      ranErr r `shouldBe` "error: official/restate: the manifest wants its catalog at \"dev\", and you follow it at its default branch\n"
+      filesNow sc `shouldReturn` before'
+
+  it "fetches the manifest's catalogs only with --update" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      (unused, _) <- addCat sc "unused" [stored "recap"] []
+      writeManifest sc ["official: " <> urlOf dir, "unused: " <> urlOf unused] ["official/restate"]
+      void $ syncYesTo sc env
+      before' <- readState (scDirs sc)
+      let newer = ("components/restate/SKILL.md", skillMd "restate" <> "More.\n")
+      void $ commitFiles dir [newer]
+      void $ commitFiles unused [("README.md", "new\n")]
+      ranOut <$> syncYesTo sc env `shouldReturn` "nothing to sync\n"
+      readState (scDirs sc) `shouldReturn` before'
+      r <- syncWith (repeat True) sc env (SyncRequest False) True
+      ranCode r `shouldBe` ExitSuccess
+      readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` snd newer
+      after' <- readState (scDirs sc)
+      [n | n <- ["official", "unused"], Map.lookup n after' /= Map.lookup n before'] `shouldBe` ["official"]
+
+  -- SPEC GAP: the exit code when only the fetch of --update fails. The
+  -- exit codes are about entries, and these match the copy Pantry has.
+  it "works without the catalog's repository, and reports the failed fetch with --update" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/restate"]
+      renameDirectory dir (dir <> "-moved")
+      offline <- syncYesTo sc env
+      ranCode offline `shouldBe` ExitSuccess
+      ranErr offline `shouldBe` ""
+      r <- syncWith (repeat True) sc env (SyncRequest False) True
+      ranErr r `shouldSatisfy` Text.isPrefixOf "error: official: git failed: "
+      ranOut r `shouldBe` "nothing to sync\n"
+      ranCode r `shouldBe` ExitSuccess
+
+  it "says to approve a Codex hook, and which other hooks moved" $
+    withScene $ \sc -> do
+      guardCatalog sc
+      env <- withTools sc
+      let dir = scRoot sc </> "repos" </> "official-catalog"
+      writeManifest sc ["official: " <> urlOf dir] ["{name: official/guard-rm, tools: [codex]}"]
+      first <- syncYesTo sc env
+      ranCode first `shouldBe` ExitSuccess
+      ranErr first `shouldSatisfy` Text.isInfixOf "note: Codex runs official/guard-rm only after you approve it"
+      editGroups (codexHooksJson sc) "PreToolUse" (<> [cmdGroup "user-after"])
+      void $ commitFiles dir [("components/guard-rm/scripts/guard.sh", "#!/bin/sh\nexit 1\n")]
+      r <- syncWith (repeat True) sc env (SyncRequest False) True
+      ranOut r `shouldSatisfy` Text.isSuffixOf "upgraded official/guard-rm for codex\n"
+      ranErr r `shouldSatisfy` Text.isInfixOf "note: Codex will ask you to approve 1 PreToolUse hook again"
+
+  it "warns about a path catalog and a missing tool once, and goes on" $
+    withScene $ \sc -> do
+      env <- withClaudeOnly sc
+      local <- unfollowed sc "local" [stored "restate"]
+      writeManifest sc ["mine: {path: " <> Text.pack local <> "}"] ["{name: mine/restate, tools: [claude-code, codex]}"]
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitSuccess
+      let notes = Text.lines (ranErr r)
+      length notes `shouldBe` 2
+      notes `shouldSatisfy` all (Text.isPrefixOf "note: ")
+      recorded sc `shouldReturn` (["mine/restate"], ["mine/restate"])
 
 listSpec :: Spec
 listSpec = describe "list" $ do

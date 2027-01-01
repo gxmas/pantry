@@ -1,0 +1,6 @@
+format: 1
+catalogs:
+  mine:
+    path: /srv/mine
+    ref: main
+components: []

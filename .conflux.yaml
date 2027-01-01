@@ -1,0 +1,13 @@
+version: 1
+build: "cabal build all"
+test:
+  full: "cabal test all --test-show-details=direct"
+merge_test: full
+owned_files:
+  - path: CHANGELOG.md
+    handler: changelog
+    heading: Unreleased
+caches: ["~/.cabal/store"]
+warm:
+  copy: ["dist-newstyle"]
+network: ["hackage.haskell.org"]

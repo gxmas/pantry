@@ -3,7 +3,9 @@
 `pantry install` copies a skill, an agent, or a hook into the folder
 each tool reads, or puts a CLI on your PATH, and records what it copied. `pantry status` compares each install with its
 catalog, `pantry upgrade` installs newer versions, and `pantry uninstall`
-removes only what Pantry recorded.
+removes only what Pantry recorded. `pantry sync` installs and upgrades
+the entries your [manifest](#the-manifest) lists, and uninstalls the ones
+you took out of it.
 [The command-line reference](cli.md#pantry-install) gives the options and
 output. [Design](design.md#where-installs-go) explains the choices.
 
@@ -320,6 +322,74 @@ as the third `PreToolUse` group. Removing a group moves each later group
 of the same event up one place, and Codex asks you to approve those
 again. Pantry prints a note naming how many groups moved for each
 event.
+
+## The manifest
+
+The manifest lists the entries you want on this machine, and
+[`pantry sync`](cli.md#pantry-sync) installs them. It's at
+`$XDG_CONFIG_HOME/pantry/manifest.yaml`, or
+`~/.config/pantry/manifest.yaml` when the variable isn't set. You can
+write it, or have [`pantry manifest init`](cli.md#pantry-manifest-init)
+write it. [`pantry install`](cli.md#install-and-the-manifest) and
+[`pantry uninstall`](cli.md#uninstall-and-the-manifest) keep it up to
+date. Pantry works without one.
+
+```yaml
+format: 1
+catalogs:
+  staples: https://github.com/gxmas/pantry-catalog
+  team: {url: https://git.example.com/team/catalog, ref: main}
+components:
+  - staples/tldr
+  - team/standup
+  - name: team/code-reviewer
+    tools: [claude-code]
+```
+
+- `format`: required. Must be `1`.
+- `catalogs`: required. Maps a short name to a catalog's location: a git
+  URL, a block with `url` and an optional `ref`, or a block with `path`,
+  a directory that is absolute or starts with `~/`. The short names mean
+  something only in this file. Pantry finds the catalog you follow by its
+  location, whatever you named it.
+- `components`: required. Each item is `CATALOG/ENTRY`, or a block with
+  `name` and an optional `tools`. Without `tools`, the entry goes into
+  every tool in its `works_with` that Pantry finds. An entry listed twice
+  installs once. Two entries with the same name from different catalogs
+  are an error, because both would go in the same folder.
+- Unknown fields are errors.
+
+When a catalog in the manifest has no `ref`, `sync` accepts the one you
+follow. When it has a `ref` and you follow another, `sync` reports it and
+leaves that catalog's entries as they are.
+
+## Installs from the manifest
+
+`$XDG_STATE_HOME/pantry/manifest-installs.yaml`, or
+`~/.local/state/pantry/manifest-installs.yaml` when the variable isn't
+set, records which installs came from the manifest. `pantry sync` adds
+each install it makes, and each one it adopts. When an entry leaves the
+manifest, `sync` uninstalls only installs recorded here, and removes
+their records. `pantry manifest init`
+adds each install it lists. When you have a manifest, `pantry install`
+adds the installs it lists there, and `pantry uninstall` removes the
+records of what it uninstalls. Don't edit it.
+
+```yaml
+format: 1
+installs:
+  - folder: "/home/you/.agents/skills/plain"
+    catalog: "staples"
+    entry: "plain"
+```
+
+- `folder` is the install's `folder` in
+  [the install record](#the-install-record).
+- `catalog` is your name for the catalog, not the manifest's.
+- It's a file of its own because Pantry 0.7.0 and earlier can't read an
+  `installed.yaml` with a field they don't know.
+
+A missing file means no install came from the manifest.
 
 ## The install record
 

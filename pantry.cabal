@@ -53,6 +53,11 @@ library
     Pantry.Git
     Pantry.Hook
     Pantry.Install
+    Pantry.Manifest
+    Pantry.ManifestEdit
+    Pantry.ManifestInit
+    Pantry.ManifestResolve
+    Pantry.ManifestState
     Pantry.Site
     Pantry.SelfUpdate
     Pantry.SelfUpdate.Command
@@ -60,6 +65,7 @@ library
     Pantry.Spdx
     Pantry.Store
     Pantry.Subscriptions
+    Pantry.Sync
     Pantry.UpdateNotice
     Pantry.Upgrade
     Pantry.Validate
@@ -120,11 +126,17 @@ test-suite spec
     Pantry.DriftSpec
     Pantry.MaintainCliSpec
     Pantry.MaintainFixtures
+    Pantry.ManifestEditSpec
+    Pantry.ManifestInitSpec
+    Pantry.ManifestResolveSpec
+    Pantry.ManifestSpec
+    Pantry.ManifestStateSpec
     Pantry.StoreSpec
     Pantry.WatchSpec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.SyncSpec
     Pantry.UpdateNoticeSpec
     Pantry.UpgradeAgentSpec
     Pantry.UpgradeHookSpec

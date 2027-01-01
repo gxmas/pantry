@@ -26,6 +26,8 @@ why Pantry works the way it does.
   Codex, check it in Claude Code, and remove it.
 - [Install CLIs](install-clis.md): put a CLI on your PATH, set it up,
   and remove it.
+- [Use a manifest](use-a-manifest.md): list the components you want in
+  one file, set up a second machine from it, and remove an entry.
 - [Change an entry that comes from upstream](change-upstream-entries.md):
   store a copy of a referenced entry, see how it differs from upstream,
   and find upstream changes.
@@ -42,8 +44,8 @@ why Pantry works the way it does.
 - [Catalog format](catalog-format.md): every field and rule in
   `catalog.yaml`.
 - [Installs](installs.md): where `pantry install` puts skills and CLIs, what it
-  copies, the checks it runs, how `status` and `upgrade` work, and the
-  install record.
+  copies, the checks it runs, how `status` and `upgrade` work, the
+  manifest, and the install record.
 - [Subscriptions](subscriptions.md): the file that lists the catalogs you
   follow, the state file, the cache, and how the `catalog` commands
   change them.
@@ -53,7 +55,7 @@ why Pantry works the way it does.
 - [Design](design.md): why entries are stored, referenced, or planned,
   how licenses travel, why the checks work the way they do, how Pantry
   fetches catalogs and edits your files, where installs go, how installs
-  stay current, why the
+  stay current, how the manifest works, why the
   browse page is one static file, and how releases are built.
 
 ## Keeping these docs current

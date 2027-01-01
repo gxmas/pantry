@@ -42,6 +42,20 @@ pantry install staples/tldr --tool codex
 Without `--tool`, Pantry installs into every tool in the entry's
 `works_with` that it finds on your machine.
 
+## Keep a manifest up to date
+
+If you have a manifest, `~/.config/pantry/manifest.yaml`, Pantry adds
+each entry you install to it and removes each entry you uninstall. With
+`--tool`, it keeps the entry's `tools` list up to date too. For a one-off
+install that the manifest shouldn't list, add `--no-manifest`:
+
+```sh
+pantry install staples/tldr --no-manifest
+```
+
+See [the command-line reference](cli.md#install-and-the-manifest) for
+what Pantry changes in the file.
+
 ## Use Claude Code with XDG folders
 
 If Pantry warns that `~/.claude` doesn't exist but
