@@ -1,0 +1,5 @@
+format: 1
+catalogs:
+  mine:
+    ref: main
+components: []

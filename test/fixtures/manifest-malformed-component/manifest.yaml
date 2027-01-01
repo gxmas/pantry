@@ -1,0 +1,10 @@
+format: 1
+catalogs:
+  staples: https://example.com/staples
+components:
+  - tldr
+  - staples/
+  - /tldr
+  - staples/tldr/extra
+  - staples/Tldr
+  - name: tldr

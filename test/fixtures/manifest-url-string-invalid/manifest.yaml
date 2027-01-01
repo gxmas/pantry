@@ -1,0 +1,4 @@
+format: 1
+catalogs:
+  staples: example.com/staples
+components: []
