@@ -1,5 +1,7 @@
--- | Tests for the manifest file, written from docs/manifest-proposal.md and
--- the contract of "Pantry.Manifest", not from the implementation.
+-- | Tests for the manifest file, written from the manifest proposal and the
+-- contract of "Pantry.Manifest", not from the implementation. The proposal
+-- is now docs/design.md, "The manifest", and for the file's fields
+-- docs/installs.md, "The manifest".
 --
 -- Each fixture is @test/fixtures/manifest-NAME/manifest.yaml@. Messages are
 -- checked loosely: a diagnostic must mention the offending field or value.

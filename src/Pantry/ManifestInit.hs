@@ -1,5 +1,5 @@
 -- | Writing a user's first manifest from what is installed, for
--- @pantry manifest init@. See docs/manifest-proposal.md.
+-- @pantry manifest init@. See docs/design.md, "The manifest".
 module Pantry.ManifestInit
   ( InitResult (..)
   , InitProblem (..)

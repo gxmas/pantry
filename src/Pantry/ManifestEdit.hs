@@ -1,5 +1,5 @@
 -- | Keeping the manifest in step with @pantry install@ and
--- @pantry uninstall@. See docs/manifest-proposal.md.
+-- @pantry uninstall@. See docs/design.md, "The manifest".
 --
 -- Both functions run after the install or uninstall succeeded, so a
 -- problem with the manifest is a warning and never an error. Without a

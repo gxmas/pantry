@@ -1,6 +1,7 @@
 -- | Tests for how @pantry install@ and @pantry uninstall@ edit the
--- manifest, written from docs/manifest-proposal.md, the unit's
--- verification plan, and the item's spec in backlog/manifest/items/pr08.md.
+-- manifest, written from the manifest proposal (now docs/design.md, "The
+-- manifest"), the unit's verification plan, and the item's spec in
+-- backlog/manifest/items/pr08.md.
 --
 -- Each test runs the real command line in a scratch home folder, and reads
 -- the files it leaves.

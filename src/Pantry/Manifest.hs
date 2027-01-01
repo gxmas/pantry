@@ -1,5 +1,6 @@
 -- | The manifest file: the components a user wants, and the catalogs they
--- come from. See docs/manifest-proposal.md.
+-- come from. See docs/design.md, "The manifest", and for the file's
+-- fields docs/installs.md, "The manifest".
 module Pantry.Manifest
   ( Manifest (..)
   , ManifestCatalog (..)

@@ -1,6 +1,7 @@
 -- | Tests for matching a manifest's catalogs to the ones the user follows,
--- written from docs/manifest-proposal.md and the contract of
--- "Pantry.ManifestResolve", not from the implementation.
+-- written from the manifest proposal (now docs/design.md, "The manifest")
+-- and the contract of "Pantry.ManifestResolve", not from the
+-- implementation.
 --
 -- Where the proposal is silent, a test carries a @SPEC GAP:@ comment that
 -- says what it assumes.
