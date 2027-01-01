@@ -1,6 +1,6 @@
 module Pantry.CliSpec (spec) where
 
-import Control.Exception (bracket)
+import Control.Exception (bracket, bracket_)
 import Control.Monad (forM_, void)
 import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef', newIORef, readIORef)
@@ -21,6 +21,7 @@ import Pantry.InstallFixtures
 import Pantry.ManifestState (Managed (..), readManaged)
 import Pantry.Sync (SyncRequest (..))
 import System.Directory (canonicalizePath, createDirectory, doesDirectoryExist, doesFileExist, doesPathExist, getModificationTime, getTemporaryDirectory, removeFile, removePathForcibly, renameDirectory)
+import System.Environment (setEnv, unsetEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
@@ -320,6 +321,16 @@ twice = concatMap (\x -> [x, x])
 unfollowed :: Sc -> FilePath -> [E] -> IO FilePath
 unfollowed sc name es = fst <$> mkRepo sc name (("catalog.yaml", catalogYaml es) : concatMap defaultFiles es)
 
+-- | The files of the config folder.
+configFiles :: Sc -> IO [FilePath]
+configFiles sc = filesIn (scRoot sc </> "config")
+
+-- | Runs an action with one more git setting, for every git it starts.
+withGitConfig :: String -> String -> IO a -> IO a
+withGitConfig key val = bracket_ (mapM_ (uncurry setEnv) vars) (mapM_ (unsetEnv . fst) vars)
+  where
+    vars = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", key), ("GIT_CONFIG_VALUE_0", val)]
+
 syncSpec :: Spec
 syncSpec = describe "sync" $ do
   it "says where it looked when there is no manifest, and exits 1" $
@@ -385,6 +396,42 @@ syncSpec = describe "sync" $ do
       ranOut r `shouldSatisfy` Text.isPrefixOf ("follow team\n  from: " <> urlOf dir <> "\n  for: team/standup\n")
       filesNow sc `shouldReturn` before'
       doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
+
+  it "doesn't create catalogs.yaml on a no with --update, when the manifest uses no followed catalog" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      dir <- unfollowed sc "team" [stored "standup"]
+      removeFile (dirsSubscriptions (scDirs sc))
+      writeManifest sc ["team: " <> urlOf dir] ["team/standup"]
+      before' <- filesNow sc
+      r <- syncWith [False] sc env (SyncRequest False) True
+      ranCode r `shouldBe` ExitFailure 1
+      ranAsked r `shouldBe` ["sync"]
+      filesNow sc `shouldReturn` before'
+      doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
+
+  it "doesn't create catalogs.yaml on a no with --update, when the manifest uses the default catalog" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      dir <- unfollowed sc "staples" [stored "restate"]
+      removeFile (dirsSubscriptions (scDirs sc))
+      let url = "https://github.com/gxmas/pantry-catalog"
+      writeManifest sc ["staples: " <> Text.pack url] ["staples/restate"]
+      config <- configFiles sc
+      -- Git reads the local repository in place of the default catalog's.
+      withGitConfig ("url." <> Text.unpack (urlOf dir) <> ".insteadOf") url $ do
+        r <- syncWith [False] sc env (SyncRequest False) True
+        ranCode r `shouldBe` ExitFailure 1
+        ranErr r `shouldBe` ""
+        ranAsked r `shouldBe` ["sync"]
+        ranOut r `shouldSatisfy` Text.isInfixOf "install staples/restate\n"
+        configFiles sc `shouldReturn` config
+        doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
+        -- What --update fetched stays, and a yes then installs from it.
+        Map.keys <$> readState (scDirs sc) `shouldReturn` ["staples"]
+        again <- syncYesTo sc env
+        ranCode again `shouldBe` ExitSuccess
+        recorded sc `shouldReturn` (twice ["staples/restate"], twice ["staples/restate"])
 
   it "follows a new catalog, shows the new plan, and installs from it" $
     withScene $ \sc -> do

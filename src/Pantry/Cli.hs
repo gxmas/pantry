@@ -346,8 +346,9 @@ syncCommand term dirs env path request update =
       err ("error: no manifest at " <> Text.pack path <> "; create it, or name another file with --file")
       pure (ExitFailure 1)
     Right (Just manifest) -> do
-      when update (updateUsed manifest)
-      first <- withPlanningDirs dirs $ \planning -> planSync planning env request manifest
+      first <- withPlanningDirs dirs $ \planning -> do
+        when update (updateUsed planning manifest)
+        planSync planning env request manifest
       if null (syncFollow first)
         then do
           _ <- report [] first
@@ -409,16 +410,17 @@ syncCommand term dirs env path request update =
       mapM_ (err . approveNote) (nub (map (qualified . planEntry) (codexHooks (upgraded <> installed))))
 
     -- Fetches the followed catalogs that an entry of the manifest uses. A
-    -- failed fetch is reported, and sync goes on with the copy it has.
-    updateUsed manifest =
-      readSubscriptions (dirsSubscriptions dirs) >>= \case
+    -- failed fetch is reported, and sync goes on with the copy it has. This
+    -- runs before the question, so it takes the folders for planning.
+    updateUsed planning manifest =
+      readSubscriptions (dirsSubscriptions planning) >>= \case
         -- Planning reports these problems.
         Left _ -> pure ()
         Right subs -> do
           let (found, _, _) = resolveManifest subs manifest
               used = nub [name | c <- manifestComponents manifest, Just (Followed name) <- [Map.lookup (compCatalog c) found]]
           unless (null used) $
-            updateCatalogs dirs used >>= \case
+            updateCatalogs planning used >>= \case
               Left e -> termErr term (renderError e)
               Right results -> forM_ results $ \case
                 r@(UpdateFailed {}) -> termErr term ("error: " <> renderUpdate r)
@@ -426,9 +428,10 @@ syncCommand term dirs env path request update =
                 Local _ -> pure ()
                 r -> out (renderUpdate r)
 
--- | Runs a planning action on these folders. Reading a missing
--- subscriptions file creates it, and planning must not, so then the action
--- gets a scratch path in the cache for it.
+-- | Runs what comes before the question on these folders: the fetch of
+-- @--update@, and planning. Reading a missing subscriptions file creates
+-- it, and nothing may before the user says yes, so then the action gets a
+-- scratch path in the cache for it.
 withPlanningDirs :: Dirs -> (Dirs -> IO a) -> IO a
 withPlanningDirs dirs plan = do
   exists <- doesFileExist (dirsSubscriptions dirs)
