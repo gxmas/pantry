@@ -1,5 +1,5 @@
 -- | Comparing a manifest with the machine, to decide what @pantry sync@
--- does, and doing it. See docs/manifest-proposal.md.
+-- does, and doing it. See docs/design.md, "The manifest".
 module Pantry.Sync
   ( SyncRequest (..)
   , SyncPlan (..)

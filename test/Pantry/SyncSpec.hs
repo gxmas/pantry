@@ -1,5 +1,6 @@
--- | Tests for planning a sync and running it, written from docs/manifest-proposal.md and
--- the items' specs in backlog/manifest/items (pr05.md, pr06.md, and
+-- | Tests for planning a sync and running it, written from the
+-- manifest proposal (now docs/design.md, "The manifest") and the items'
+-- specs in backlog/manifest/items (pr05.md, pr06.md, and
 -- pr07.md), not from the implementation.
 --
 -- Where the spec is silent, a test carries a @SPEC GAP:@ comment that says

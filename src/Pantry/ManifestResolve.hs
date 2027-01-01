@@ -1,5 +1,5 @@
 -- | Matches the catalogs in a manifest to the catalogs the user follows,
--- by location rather than by name. See docs/manifest-proposal.md.
+-- by location rather than by name. See docs/design.md, "The manifest".
 module Pantry.ManifestResolve
   ( CatalogMatch (..)
   , ResolvedComponent (..)

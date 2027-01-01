@@ -1,5 +1,5 @@
--- | Tests for @pantry manifest init@, written from
--- docs/manifest-proposal.md and the item's spec in
+-- | Tests for @pantry manifest init@, written from the manifest
+-- proposal (now docs/design.md, "The manifest") and the item's spec in
 -- backlog/manifest/items/pr09.md, not from the implementation.
 --
 -- Where the spec is silent, a test carries a @SPEC GAP:@ comment that says
