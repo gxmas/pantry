@@ -14,8 +14,10 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
 | [`pantry install`](#pantry-install) | Installs skills, agents, and hooks into Claude Code and Codex, and CLIs on your PATH. |
 | [`pantry uninstall`](#pantry-uninstall) | Removes installed skills, agents, hooks, and CLIs. |
+| [`pantry manifest init`](#pantry-manifest-init) | Writes a manifest that lists everything installed. |
 | [`pantry status`](#pantry-status) | Shows which installs have an update or changed. |
 | [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills, agents, hooks, and CLIs. |
+| [`pantry sync`](#pantry-sync) | Makes this machine match your manifest. |
 | [`pantry store`](#pantry-store) | Copies a referenced entry into a catalog, so you can change it. |
 | [`pantry drift`](#pantry-drift) | Shows how a catalog's stored copies differ from upstream. |
 | [`pantry watch`](#pantry-watch) | Shows which entries upstream has changed since their commit. |
@@ -577,7 +579,7 @@ describes.
 ## `pantry install`
 
 ```
-pantry install NAME... [--tool TOOL] [--force] [--yes]
+pantry install NAME... [--tool TOOL] [--force] [--yes] [--no-manifest]
 ```
 
 Installs each entry into the tools it works with, or, for a CLI, puts
@@ -591,6 +593,7 @@ and the checks it runs first.
 | `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. Not for a CLI. |
 | `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. Also install an entry with status `broken`. The two apply together: `--force` on a broken entry also replaces its folder. A `retired` entry can't be installed, even with `--force`. |
 | `--yes` | Install without asking. |
+| `--no-manifest` | Leave [the manifest](#install-and-the-manifest) as it is, for a one-off install. |
 
 For a referenced entry, Pantry fetches upstream with `git`, unless the
 commit is already in its cache.
@@ -739,6 +742,53 @@ one line per problem on standard error:
     them.
 - `error: git failed: MESSAGE` or `error: git isn't installed; Pantry needs it to fetch catalogs`
 
+<a id="install-and-the-manifest"></a>
+
+### The manifest
+
+When you have a [manifest](installs.md#the-manifest), at
+`$XDG_CONFIG_HOME/pantry/manifest.yaml`, a successful install also adds
+each entry to it, and the entry's catalog when the manifest doesn't
+declare it. Pantry changes only the lines it has to, and records the
+installs as coming from the manifest. When it changed the file, it
+prints one more line on standard output:
+
+```
+updated the manifest, /home/you/.config/pantry/manifest.yaml
+```
+
+Without a manifest, `install` doesn't create one.
+
+- Pantry matches the catalog by its location, and uses the short name the
+  manifest gives it. A catalog it adds keeps its own name, or gets a free
+  one, such as `staples-2`, when the manifest uses that name for another
+  catalog.
+- `--tool TOOL` gives a new entry `tools: [TOOL]`, and adds the tool to an
+  entry that has a `tools` list. An entry listed without `tools` stays
+  that way, because it already covers every tool. Installing without
+  `--tool` removes the list.
+- A manifest can't list one entry name from two catalogs. When `--force`
+  replaces another catalog's entry, the new entry takes its place in the
+  manifest. If the old one is still installed in another tool, the
+  manifest stays as it is.
+- A manifest identifies a catalog by where it is, not by your name for it.
+  When you follow the same place, at the same `ref`, under two names, the
+  manifest means the one whose name sorts first. Pantry installs an entry
+  from the other one, but doesn't add it to the manifest or record it as
+  coming from the manifest.
+
+Pantry prints these on standard error. None of them changes the exit
+code, because the install is already done:
+
+- `note: catalog NAME is the folder DIR, so this manifest won't work on another machine`,
+  when it adds a catalog with a `path`.
+- `warning: NAME wasn't added to the manifest, because it lists OTHER, which is still installed`
+- `warning: CATALOG/ENTRY wasn't added to the manifest, because the catalogs CATALOG and OTHER are in the same place`
+- `warning: the manifest wasn't changed, because of these problems:`,
+  followed by the problems in the manifest or the subscriptions file.
+- `warning: couldn't update the manifest: MESSAGE`, such as when the file
+  can't be written.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -749,7 +799,7 @@ one line per problem on standard error:
 ## `pantry uninstall`
 
 ```
-pantry uninstall NAME... [--tool TOOL] [--force]
+pantry uninstall NAME... [--tool TOOL] [--force] [--no-manifest]
 ```
 
 Removes installed entries. Pantry finds `NAME` in the
@@ -761,6 +811,7 @@ stop following the catalog.
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
 | `--tool TOOL` | Remove from this tool only. A CLI isn't installed for a tool, so it doesn't match. |
 | `--force` | Delete the folder even when its files changed. For a Codex hook, also remove its groups from `hooks.json` when you edited them. For a CLI, also delete its command when you edited it. |
+| `--no-manifest` | Leave [the manifest](#uninstall-and-the-manifest) as it is. |
 
 ### Output
 
@@ -801,12 +852,112 @@ When the installed folder is already gone, Pantry removes the entry from
 the record and prints the usual line. So does a CLI whose command is
 already gone.
 
+<a id="uninstall-and-the-manifest"></a>
+
+### The manifest
+
+When you have a manifest, a successful uninstall also removes the entry
+from it, and the record that the install came from the manifest. The
+entry's catalog stays. With `--tool`, Pantry sets the entry's `tools` to
+the tools it's still installed in, and removes the entry when none are
+left. An entry the manifest doesn't list changes nothing in it. That
+includes an entry from a catalog you follow under two names, when the
+manifest means the other name.
+
+Pantry prints the same `updated the manifest` line and warnings as
+[`pantry install`](#install-and-the-manifest).
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Every entry was removed. |
 | 1 | Nothing was removed. |
+
+## `pantry manifest init`
+
+```
+pantry manifest init [--file PATH]
+```
+
+Writes a manifest, a file that lists the components you want and the
+catalogs they come from. It lists every entry in the
+[install record](installs.md#the-install-record), and changes no
+install. Only this command creates a manifest.
+
+| Option | Meaning |
+|---|---|
+| `--file PATH` | Write the manifest here. The default is `$XDG_CONFIG_HOME/pantry/manifest.yaml`. Pantry creates missing folders. |
+
+Each entry is listed once, as `CATALOG/ENTRY`. An entry gets a `tools`
+list when it's in fewer tools than `pantry install` would put it in
+today. When Pantry can't read the entry's catalog, or the catalog no
+longer has the entry, it gets a `tools` list when it isn't in every tool
+Pantry finds. A CLI never gets one.
+
+Each catalog an entry comes from is listed with its `url` and `ref`, or
+its `path`, from the
+[subscriptions file](subscriptions.md#the-subscriptions-file).
+
+Pantry also records each install it lists as coming from the manifest,
+in `$XDG_STATE_HOME/pantry/manifest-installs.yaml`. It does so with
+`--file` as well.
+
+Pantry never replaces a file. To start over, move the old manifest away
+first.
+
+### Output
+
+One line on standard output:
+
+```
+wrote /home/you/.config/pantry/manifest.yaml: 2 components from 1 catalog
+```
+
+The manifest, for a skill in every tool, and another in Codex only:
+
+```yaml
+# The components you want, written by pantry manifest init.
+format: 1
+catalogs:
+  mine:
+    path: /home/you/my-catalog
+components:
+  - name: mine/plain
+    tools: [codex]
+  - mine/tldr
+```
+
+Notes go to standard error. A catalog with a `path` gets this one:
+
+```
+note: catalog mine is the folder /home/you/my-catalog, so this manifest won't work on another machine
+```
+
+An install that the manifest can't list stays installed, and isn't
+recorded as coming from the manifest. Each gets one of these:
+
+- `note: left out CATALOG/ENTRY, because you no longer follow the catalog CATALOG`
+- `note: left out CATALOG/ENTRY, because OTHER/ENTRY has the same entry name`.
+  A manifest can hold only one of them, and Pantry lists the one whose
+  catalog name sorts first.
+- `note: left out CATALOG/ENTRY, because the catalogs CATALOG and OTHER are in the same place`.
+  A manifest identifies a catalog by where it is, not by your name for it.
+
+When it writes nothing, Pantry prints why on standard error:
+
+- `error: PATH already exists, so Pantry didn't write a manifest`
+- `error: the manifest would have problems, so Pantry didn't write it:`,
+  followed by the problems. This happens when the install record holds a
+  name that isn't valid.
+- the problems in the subscriptions file
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The manifest was written. |
+| 1 | A file already exists at the path, the subscriptions file has problems, or the manifest couldn't be written. |
 
 ## `pantry status`
 
@@ -995,6 +1146,208 @@ one line per problem on standard error:
 |---|---|
 | 0 | Every entry was upgraded, or nothing needed it. |
 | 1 | Nothing was upgraded: a check failed, or you didn't confirm. |
+
+## `pantry sync`
+
+```
+pantry sync [--file PATH] [--yes] [--force] [--update]
+```
+
+Makes this machine match your [manifest](installs.md#the-manifest), the
+file that lists the entries you want. Pantry follows the catalogs the
+manifest needs, upgrades and installs its entries, and records which
+installs came from it. An entry you already installed by hand from the
+same catalog is adopted: recorded, without installing it again. Pantry
+also uninstalls what came from the manifest and is no longer in it.
+
+| Option | Meaning |
+|---|---|
+| `--file PATH` | Read this manifest instead of `$XDG_CONFIG_HOME/pantry/manifest.yaml`. |
+| `--yes` | Sync without asking. Pantry then never reads standard input. |
+| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, that holds the same entry name from another catalog, or whose files changed. Also uninstall entries whose files changed, and install an entry with status `broken`. |
+| `--update` | First fetch the latest commit of each catalog you follow that the manifest uses, as `pantry catalog update` does. |
+
+When you remove an entry from the manifest, the next `sync` uninstalls
+it. When you remove a tool from an entry's `tools`, or add a `tools` list
+that leaves it out, `sync` uninstalls the entry from that tool. To remove
+the last entry, write `components: []`. `sync` leaves these in place:
+
+- An install that [didn't come from the manifest](installs.md#installs-from-the-manifest),
+  such as one made with `pantry install --no-manifest`, or before you had
+  a manifest.
+- A copy whose files you changed, unless `--force` is given. The entry's
+  other copies still go.
+- A copy in a tool that the catalog dropped from `works_with`, or that
+  isn't on this machine any more, while the entry is in the manifest and
+  its `tools` list doesn't leave the tool out.
+- An install from a catalog that the manifest wants at another `ref` than
+  the one you follow.
+- An install of an entry name that the manifest now lists from another
+  catalog, for the same folder. Pantry reports it, and `--force` replaces
+  it. This is also what happens after you rename a catalog, because the
+  install keeps the old name.
+
+Pantry keeps one record of what came from a manifest. So with `--file`,
+`sync` uninstalls what came from your other manifest and isn't in this
+one. `sync` never stops following a catalog.
+
+Each entry succeeds or fails on its own. Pantry installs every entry that
+passes the checks of [`pantry install`](#pantry-install), into every tool
+or none, and reports the others. An entry goes in after the entries it
+requires. When one of those fails and isn't installed already, Pantry
+doesn't install the entry either.
+
+Without `--update`, `sync` fetches only the catalogs it follows for the
+first time, and upstream files for referenced entries, unless they're in
+its cache. It reads the other catalogs at the commit last fetched. That
+includes `staples` on a new machine: Pantry follows it from the start,
+but hasn't fetched it, so run `pantry sync --update` the first time.
+
+### Output
+
+Pantry first prints the plan on standard output, one block for each
+catalog to follow, and for each entry to upgrade, install, adopt, or
+uninstall:
+
+```
+follow team
+  from: https://git.example.com/team/catalog (main)
+  for: team/standup
+install staples/tldr
+  from: the catalog staples at 8fe5d4f, components/tldr
+  into: /home/you/.claude/skills/tldr (claude-code)
+        /home/you/.agents/skills/tldr (codex)
+adopt staples/plain
+  installed in: /home/you/.claude/skills/plain
+                /home/you/.agents/skills/plain
+uninstall staples/recap
+  from: /home/you/.claude/skills/recap (claude-code)
+        /home/you/.agents/skills/recap (codex)
+Pantry follows new catalogs first, then shows the plan with their entries and installs them without asking again.
+```
+
+- `follow` names the catalog as it will be in your subscriptions file,
+  with its location, and the entries that need it. When the manifest's
+  name for it is taken by another catalog, Pantry picks a free one, such
+  as `team-2`. Entries are always shown with your name for the catalog.
+- `upgrade` blocks are those of [`pantry upgrade`](#pantry-upgrade), and
+  `install` blocks those of [`pantry install`](#pantry-install).
+- `uninstall` lists each folder to delete and its tool, or for a CLI, its
+  folder and command.
+
+Then it asks `Sync? [y/N] `, once, under the rules of `pantry install` for
+`--yes`, standard input, and the end of input. Answering no changes
+nothing on disk, apart from what `--update` fetched and what Pantry keeps
+in its cache.
+
+When there are catalogs to follow, your yes covers their entries too.
+Pantry can't show where those go until it has the catalogs, so it follows
+them, prints the plan again with their entries, and carries it out:
+
+```
+followed team
+install staples/tldr
+  from: the catalog staples at 8fe5d4f, components/tldr
+  into: /home/you/.claude/skills/tldr (claude-code)
+        /home/you/.agents/skills/tldr (codex)
+install team/standup
+  from: the catalog team at 99e0074, components/standup
+  into: /home/you/.claude/skills/standup (claude-code)
+        /home/you/.agents/skills/standup (codex)
+adopt staples/plain
+  installed in: /home/you/.claude/skills/plain
+                /home/you/.agents/skills/plain
+uninstall staples/recap
+  from: /home/you/.claude/skills/recap (claude-code)
+        /home/you/.agents/skills/recap (codex)
+```
+
+After syncing, one line per entry:
+
+```
+adopted staples/plain
+installed staples/tldr for claude-code, codex
+installed team/standup for claude-code, codex
+uninstalled staples/recap from claude-code, codex
+```
+
+An upgraded entry gets `upgraded NAME for TOOLS`, as for
+`pantry upgrade`. An uninstalled CLI gets
+`uninstalled NAME and the command COMMAND`, as for `pantry uninstall`. The notes about your `PATH` and about Codex hooks are
+those of `pantry install` and `pantry uninstall`.
+
+When there is nothing to do, Pantry prints `nothing to sync` and doesn't
+ask.
+
+With `--update`, Pantry prints a line for each catalog first, as
+[`pantry catalog update`](#pantry-catalog-update) does. When a fetch
+fails, or the latest commit has problems, Pantry prints
+`error: CATALOG: ` and the reason on standard error, and goes on with the
+commit it has. That alone doesn't change the exit code.
+
+These notes go to standard error and don't stop an entry:
+
+- `note: catalog NAME is the folder DIRECTORY, so this manifest won't work on another machine`,
+  for a catalog with a `path`.
+- `note: NAME: TOOL isn't on this machine`, for a tool in the entry's
+  `tools`. Pantry still installs it into the others.
+- `note: NAME: Pantry found none of the tools it works with`
+- `note: NAME: Pantry can't install into cursor yet`
+- `note: NAME no longer works with TOOL; left FOLDER as it is`
+- `note: NAME is a CLI, which installs into no tool, so its tools list has no effect`
+- `note: NAME is experimental and may change without notice`
+- `note: NAME is deprecated; use REPLACEMENT instead`, or
+  `note: NAME is deprecated: CAVEATS`. Pantry doesn't switch to the
+  replacement.
+- `note: claude-code: ~/.claude doesn't exist but $XDG_CONFIG_HOME/claude does; set CLAUDE_CONFIG_DIR to use it`
+
+These messages, on standard error before the plan, are for entries that
+Pantry leaves as they are:
+
+- `note: skipped NAME: its files changed since Pantry installed it; use --force to replace or delete them`,
+  followed by one line per file, as for `pantry uninstall`. Only when the
+  entry has an update, or there is a copy to uninstall.
+- `error: NAME: the manifest wants its catalog at "REF", and you follow it at "OTHER"`,
+  or `at its default branch` for a catalog you follow without a `ref`.
+  Change one of the two.
+- `error: NAME: CATALOG/ENTRY is installed in its place; use --force to replace it`.
+  The same entry name is installed from another catalog.
+- `error: NAME: its catalog isn't followed`, after
+  `error: couldn't follow CATALOG: REASON`.
+- The errors of [`pantry install`](#pantry-install) and
+  [`pantry upgrade`](#pantry-upgrade) for the checks that fail, such as
+  for a `broken`, `retired`, or removed entry.
+
+When copying or uninstalling an entry fails after you confirm, Pantry prints one of these
+and goes on with the others:
+
+- `error: NAME: REASON`, such as `error: NAME: copying failed: MESSAGE`
+- `error: NAME: it requires OTHER, which couldn't be installed`
+- `error: NAME: FOLDER changed since Pantry installed it; use --force to delete it`,
+  for files that changed after Pantry printed the plan.
+- `error: NAME: FILE isn't a hooks file Codex reads: REASON`, where
+  `FILE` is Codex's `hooks.json`, for a hook to uninstall.
+- `error: NAME: it's also installed in FOLDER, which the manifest didn't ask to remove; use pantry uninstall to remove both`.
+  The entry changed its type, and you installed the new one by hand.
+
+When there is no manifest, Pantry prints
+`error: no manifest at PATH; create it, or name another file with --file`.
+When the manifest has problems, Pantry prints all of them, in the same
+form as `pantry validate`, and does nothing.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The machine matches the manifest. |
+| 1 | No entry changed: the manifest is missing or has problems, every entry with something to do failed, or you didn't confirm. |
+| 2 | Some entries changed and others didn't. Pantry lists the ones that didn't, with the reason. |
+
+An entry that Pantry leaves as it is counts as failed. So when you run
+`sync` again after exit code 2, it exits with 1 until you fix that entry
+or take it out of the manifest. An entry that Pantry doesn't uninstall
+because you changed its files counts too, until you use `--force`, run
+`pantry uninstall`, or put it back in the manifest.
 
 ## `pantry store`
 
@@ -1433,16 +1786,18 @@ The notice never changes a command's own output or exit code.
 | `DIR/catalog.yaml` | a catalog | `validate`, `store`, `drift`, `watch`, and `site` | `store` adds a `path` line. |
 | `DIR/components/ENTRY/` | a stored entry's files | `validate`, `drift`, and `site` | `store` creates it. |
 | `OUT/index.html` | a catalog's browse page | nothing | `site` |
-| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate`, `store`, `drift`, `watch`, and `site` | `catalog add` and `catalog remove`. Every command that reads it creates it when it's missing. |
-| `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
-| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
-| `$XDG_STATE_HOME/pantry/installed.yaml` and `installed-cli.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
-| `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `store`, `drift`, and `watch` | `install`, `store`, `drift`, and `watch` |
+| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the [subscriptions file](subscriptions.md#the-subscriptions-file) | every command except `validate`, `store`, `drift`, `watch`, and `site` | `catalog add`, `catalog remove`, and `sync`. Every command that reads it creates it when it's missing, except that `sync` waits until you confirm. |
+| `$XDG_CONFIG_HOME/pantry/manifest.yaml` | your [manifest](installs.md#the-manifest), when you have one | `install`, `uninstall`, and `sync` | you, and `install` and `uninstall` without `--no-manifest`. `manifest init` writes a new one. |
+| `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, `show`, and `sync` | `catalog add`, `catalog remove`, `catalog update`, and `sync` |
+| `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, `install`, and `sync` | `catalog add`, `catalog update`, and `sync` write it. `catalog remove` deletes it. |
+| `$XDG_STATE_HOME/pantry/installed.yaml` and `installed-cli.yaml` | the [install record](installs.md#the-install-record) | `install`, `uninstall`, and `sync` | `install`, `uninstall`, and `sync` |
+| `$XDG_STATE_HOME/pantry/manifest-installs.yaml` | [which installs came from the manifest](installs.md#installs-from-the-manifest) | `install`, `uninstall`, `manifest init`, and `sync` | `install` and `uninstall`, when you have a manifest, `manifest init`, and `sync` |
+| `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `sync`, `store`, `drift`, and `watch` | `install`, `sync`, `store`, `drift`, and `watch` |
 | `$XDG_CACHE_HOME/pantry/update-check.json` | the time of the last [update check](#update-notice) and the version it found | every command except `self update` | every command except `self update`, at most once a day |
-| Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
-| `$XDG_DATA_HOME/pantry/cli/ENTRY/` and `$PANTRY_BIN_DIR/ENTRY` | an installed CLI and its command, as [Installs](installs.md#where-skills-go) describes | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
-| `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` add or remove Pantry's groups. |
-| `$CODEX_HOME/hooks.json.pantry-backup` | `hooks.json` as it was before Pantry's last change | nothing | `install`, `upgrade`, and `uninstall` |
+| Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, `sync`, and `uninstall` | `install`, `upgrade`, `sync`, and `uninstall` |
+| `$XDG_DATA_HOME/pantry/cli/ENTRY/` and `$PANTRY_BIN_DIR/ENTRY` | an installed CLI and its command, as [Installs](installs.md#where-skills-go) describes | `install`, `status`, `upgrade`, `sync`, and `uninstall` | `install`, `upgrade`, `sync`, and `uninstall` |
+| `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, `sync`, and `uninstall` | `install`, `upgrade`, `sync`, and `uninstall` add or remove Pantry's groups. |
+| `$CODEX_HOME/hooks.json.pantry-backup` | `hooks.json` as it was before Pantry's last change | nothing | `install`, `upgrade`, `sync`, and `uninstall` |
 
 When `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, or
 `XDG_DATA_HOME` isn't set, Pantry uses `~/.config`, `~/.local/state`,

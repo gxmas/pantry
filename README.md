@@ -50,6 +50,8 @@ Pantry is early. Today it can:
 - install skills, agents, and hooks into Claude Code and Codex, and CLIs
   on your PATH, with `pantry install`, keep them current with `pantry status` and
   `pantry upgrade`, and remove them with `pantry uninstall`
+- keep the components you want in one file, a manifest, and make any
+  machine match it with `pantry sync`
 - build a browse page for a catalog with `pantry site`
 - update itself with `pantry self update`, when `install.sh` installed it
 
@@ -62,6 +64,8 @@ It doesn't install scripts or libraries yet. See the [roadmap](#roadmap).
 - [Write a catalog](docs/write-a-catalog.md)
 - [Manage your catalogs](docs/manage-catalogs.md)
 - [Install skills](docs/install-skills.md)
+- [Use a manifest](docs/use-a-manifest.md): set up a second machine from
+  one file.
 - [Command-line reference](docs/cli.md)
 - [Install script](docs/install-script.md)
 - [Catalog format](docs/catalog-format.md)
@@ -92,6 +96,8 @@ The first version, in order:
     entries upstream has changed. Done.
 11. Colored output, with `--color` to choose when. Done.
 12. CLIs on your PATH, with the same commands. Done.
+13. A manifest of the components you want, with `pantry manifest init` and
+    `pantry sync`. Done.
 
 Ideas for later:
 

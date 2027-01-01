@@ -30,6 +30,29 @@ version can change the catalog format or a command.
   `keys/minisign.pub`. Each release also gets `release.json`, holding
   `{"version": "VERSION"}`, once all three files are signed. Check a
   file with `minisign -V -p minisign.pub -m FILE`.
+- `pantry manifest init` writes a manifest, a file that lists the
+  components you want and the catalogs they come from, from what is
+  installed now. It records those installs as coming from the manifest,
+  and refuses when the file already exists. `--file PATH` writes it
+  somewhere else.
+- When you have a manifest, `pantry install` adds each entry it installs
+  to it, with the entry's catalog, and `pantry uninstall` removes it.
+  With `--tool`, both keep the entry's `tools` list up to date.
+  `--no-manifest` leaves the manifest as it is. Without a manifest,
+  nothing changes.
+- `pantry sync` makes a machine match your manifest, by default
+  `$XDG_CONFIG_HOME/pantry/manifest.yaml`. It shows a plan and asks once,
+  then follows the catalogs the manifest needs, installs and upgrades
+  each entry, and adopts the ones you already installed by hand. One
+  failing entry doesn't stop the others: `sync` reports it, and exits
+  with 2 when other entries changed or 1 when none did. `--file` reads
+  another manifest, `--update` fetches its catalogs first, `--yes` skips
+  the question, and `--force` replaces changed folders and installs
+  broken entries.
+- `pantry sync` uninstalls an entry you take out of the manifest, and
+  removes it from a tool you take out of its `tools` list. It removes only
+  installs that came from the manifest, and skips one whose files you
+  changed unless you give `--force`.
 
 ## 0.8.0 - 2026-12-30
 

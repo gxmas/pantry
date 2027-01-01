@@ -1,6 +1,6 @@
 -- | Tests for the record of which installs came from the manifest, written
--- from docs/manifest-proposal.md and the item's spec in
--- backlog/manifest/items/pr03.md, not from the implementation.
+-- from the manifest proposal (now docs/design.md, "The manifest") and the
+-- item's spec in backlog/manifest/items/pr03.md, not from the implementation.
 --
 -- Where the spec is silent, a test carries a @SPEC GAP:@ comment that says
 -- what it assumes.
