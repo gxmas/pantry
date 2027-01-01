@@ -13,7 +13,7 @@ module Pantry.Cli
   , renderWarning
   ) where
 
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Data.List (nub)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -30,6 +30,7 @@ import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
 import Pantry.Manifest (Manifest (..), ManifestCatalog (..), manifestFile)
+import Pantry.ManifestEdit (ManifestResult (..), manifestAfterInstall, manifestAfterUninstall)
 import Pantry.ManifestInit
 import Pantry.SelfUpdate (Version, currentVersion, detectInstallMethod, detectPlatform, parseVersion, settingsFromEnvironment)
 import Pantry.SelfUpdate.Command (UpdateEnv (..), UpdateRequest (..), renderOutcome, renderProblem, selfUpdate)
@@ -61,10 +62,11 @@ data Command
     List Filter ListFormat
   | -- | Show one entry.
     Show Text
-  | -- | Install entries: names, @--tool@, @--force@, @--yes@.
-    Install [Text] (Maybe Tool) Bool Bool
-  | -- | Uninstall entries: names, @--tool@, @--force@.
-    Uninstall [Text] (Maybe Tool) Bool
+  | -- | Install entries: names, @--tool@, @--force@, @--yes@,
+    -- @--no-manifest@.
+    Install [Text] (Maybe Tool) Bool Bool Bool
+  | -- | Uninstall entries: names, @--tool@, @--force@, @--no-manifest@.
+    Uninstall [Text] (Maybe Tool) Bool Bool
   | -- | Show the state of every install.
     Status
   | -- | Upgrade installs: names, empty for all, @--force@, @--yes@.
@@ -85,8 +87,8 @@ data Command
 
 main :: IO ()
 main = do
-  (when, cmd) <- getArgs >>= handleParseResult . parseInvocation
-  out <- Out <$> colorFor when stdout <*> colorFor when stderr
+  (colors, cmd) <- getArgs >>= handleParseResult . parseInvocation
+  out <- Out <$> colorFor colors stdout <*> colorFor colors stderr
   withUpdateNotice (noticeAllowed cmd) (run out cmd)
 
 -- | Returns whether the update notice may follow the command: every
@@ -172,7 +174,7 @@ run out = \case
           )
       NoEntry -> failText ("no entry named \"" <> arg <> "\"; see pantry list")
       NoCatalog c -> (failWith out) (UnknownCatalog c)
-  Install names tool force yes -> do
+  Install names tool force yes noManifest -> do
     dirs <- defaultDirs
     env <- getEnv
     planInstall dirs env (InstallRequest names tool force) >>= \case
@@ -192,6 +194,9 @@ run out = \case
             mapM_ (errLine out) notes
             mapM_ ((errLine out) . renderMoved) moved
             mapM_ ((errLine out) . approveNote . qualifiedName . planEntry) (codexHooks plan)
+            unless noManifest $ do
+              path <- manifestFile
+              manifestAfterInstall dirs path tool installed >>= showManifest path
   Status -> do
     dirs <- defaultDirs
     installStatus dirs >>= \case
@@ -228,13 +233,18 @@ run out = \case
         SkippedRetired n r -> (errLine out) ("note: " <> retiredText n r)
         UpgradingDeprecated n r caveats ->
           (errLine out) ("warning: " <> n <> " is deprecated" <> maybe (maybe "" (": " <>) caveats) (\x -> "; use " <> x <> " instead") r)
-  Uninstall names tool force -> do
+  Uninstall names tool force noManifest -> do
     dirs <- defaultDirs
+    before <- readInstalls dirs
     uninstall dirs (UninstallRequest names tool force) >>= \case
       Left problems -> mapM_ ((errText out) . renderUninstallProblem) problems >> exitFailure
       Right (removed, moved) -> do
         mapM_ (\(Uninstalled n ts cmd) -> (putLine out) ("uninstalled " <> n <> maybe (" from " <> tools ts) ((" and the command " <>) . Text.pack) cmd)) removed
         mapM_ ((errLine out) . renderMoved) moved
+        unless noManifest $ do
+          path <- manifestFile
+          left <- map installedFolder <$> readInstalls dirs
+          manifestAfterUninstall dirs path (filter ((`notElem` left) . installedFolder) before) >>= showManifest path
   Site dir outDir opts ->
     buildSite opts dir outDir >>= \case
       Left ds -> mapM_ ((putLine out) . renderDiagnostic) ds >> exitFailure
@@ -297,6 +307,9 @@ run out = \case
     head' = \case
       x : _ -> x
       [] -> ""
+    showManifest path result = do
+      when (manifestChanged result) $ (putLine out) ("updated the manifest, " <> Text.pack path)
+      mapM_ (errLine out) (manifestMessages result)
     tools = Text.intercalate ", " . map toolText
     forTools ts = if null ts then "" else " for " <> tools ts
     installedWhere item = case planCommand item of
@@ -664,6 +677,7 @@ commands =
                   <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Install into this tool only: claude-code or codex"))
                   <*> switch (long "force" <> help "Replace a folder Pantry didn't install, or whose files changed")
                   <*> switch (long "yes" <> help "Install without asking")
+                  <*> switch (long "no-manifest" <> help "Leave the manifest as it is")
               )
               (progDesc "Install skills into Claude Code and Codex.")
           )
@@ -674,6 +688,7 @@ commands =
                   <$> some (strArgument (metavar "NAME..." <> help "CATALOG/ENTRY, or ENTRY"))
                   <*> optional (option (enumReader (Text.unpack . toolText)) (long "tool" <> metavar "TOOL" <> help "Remove from this tool only"))
                   <*> switch (long "force" <> help "Delete the folder even when its files changed")
+                  <*> switch (long "no-manifest" <> help "Leave the manifest as it is")
               )
               (progDesc "Remove installed skills.")
           )

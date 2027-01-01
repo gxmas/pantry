@@ -35,6 +35,11 @@ version can change the catalog format or a command.
   installed now. It records those installs as coming from the manifest,
   and refuses when the file already exists. `--file PATH` writes it
   somewhere else.
+- When you have a manifest, `pantry install` adds each entry it installs
+  to it, with the entry's catalog, and `pantry uninstall` removes it.
+  With `--tool`, both keep the entry's `tools` list up to date.
+  `--no-manifest` leaves the manifest as it is. Without a manifest,
+  nothing changes.
 
 ## 0.8.0 - 2026-12-30
 
