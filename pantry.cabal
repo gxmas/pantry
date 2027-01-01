@@ -53,6 +53,7 @@ library
     Pantry.Git
     Pantry.Hook
     Pantry.Install
+    Pantry.ManifestState
     Pantry.Site
     Pantry.SelfUpdate
     Pantry.SelfUpdate.Command
@@ -120,6 +121,7 @@ test-suite spec
     Pantry.DriftSpec
     Pantry.MaintainCliSpec
     Pantry.MaintainFixtures
+    Pantry.ManifestStateSpec
     Pantry.StoreSpec
     Pantry.WatchSpec
     Pantry.SiteSpec
