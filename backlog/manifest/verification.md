@@ -1,7 +1,7 @@
 # Manifest: verification plan
 
-This page checks the work against
-[docs/manifest-proposal.md](../../docs/manifest-proposal.md), not against
+This page checks the work against the manifest proposal, now part of
+[docs/design.md](../../docs/design.md#the-manifest), not against
 what the code ends up doing. Write the tests from the proposal, and mark
 anything it doesn't settle with a `SPEC GAP:` comment, as
 `test/Pantry/InstallSpec.hs` does. The checks below are planned. None has

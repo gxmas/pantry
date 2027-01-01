@@ -171,10 +171,12 @@ but the file still works.
 
 ## Fetching and reading catalogs
 
-Only `pantry catalog add` and `pantry catalog update` go online. Every
-other command reads what is already on disk, so it works offline and
-gives the same answer until the next update. `apt` works the same way:
-`apt update` fetches, and `apt install` uses what was fetched.
+Only `pantry catalog add`, `pantry catalog update`, and `pantry sync`
+fetch catalogs. `sync` fetches one only to follow it for the first time,
+or when you pass `--update`. Every other command reads the catalogs
+already on disk, so it gives the same answer until the next update. `apt`
+works the same way: `apt update` fetches, and `apt install` uses what was
+fetched.
 
 - **A bad push doesn't reach you.** An update checks the new commit
   before it records it. When the check fails, Pantry keeps the commit it
@@ -375,6 +377,86 @@ they were. `pantry status` shows which ones have a newer version, and
 - **Same tools as before.** `upgrade` replaces what you installed and
   adds nothing. Installing into a newly supported tool stays an explicit
   `pantry install`.
+
+## The manifest
+
+A catalog is for the people who write components: where each one comes
+from, which version it is, and how it installs. A
+[manifest](installs.md#the-manifest) is for a user. It lists the
+components they want, and `pantry sync` makes the machine match it. Each
+line names an entry in a catalog and adds nothing to it, and a catalog
+never knows who lists its entries. Without a manifest, a user's choices
+exist only in the catalogs they follow and the install record, and
+setting up a second machine means repeating every step.
+
+- **Catalogs are named by URL.** You pick your own catalog names, so
+  `staples/tldr` on one machine can be `gx/tldr` on another. A manifest
+  that used those names couldn't move to another machine or go to another
+  person. So it gives each catalog's location, and its short names mean
+  something only inside the file. Pantry matches the location to a
+  catalog you follow, whatever you named it. A `path` catalog is allowed,
+  with a note that the manifest won't work on another machine.
+- **A `ref` has to match only when the manifest gives one.** Without one,
+  the manifest accepts the branch you follow. When the two differ, `sync`
+  reports it and changes nothing for that catalog, because switching your
+  branch would change what every other entry from it installs.
+- **It sits on top of the subscriptions file.** `catalogs.yaml` still
+  says which catalogs you follow. `sync` follows the ones the manifest
+  needs, and shows that in the plan. It never unfollows one, even when
+  its last entry leaves the manifest, because you may still browse it.
+- **Removing an entry uninstalls it.** The manifest says what you want,
+  so an entry that leaves it leaves the machine at the next `sync`.
+  `sync` removes only installs that came from the manifest, so one you
+  made with `--no-manifest` stays. Files you edited stay too, unless you
+  pass `--force`.
+- **A state file of its own.** Which installs came from the manifest is
+  recorded in `manifest-installs.yaml`, not in `installed.yaml`. Pantry
+  0.7.0 and earlier treat an `installed.yaml` holding a field they don't
+  know as empty, and their next `pantry install` would write the file
+  without your other installs. CLIs have `installed-cli.yaml` for the
+  same reason.
+- **`install` and `uninstall` edit the manifest.** Otherwise the next
+  `sync` would undo them, or the manifest would stop being the one record
+  of what you want. `--tool` keeps the entry's `tools` list up to date
+  for the same reason. `--no-manifest` is for a one-off install. Pantry
+  edits the file line by line, as it edits `catalogs.yaml`, so your
+  comments and layout stay.
+- **No manifest unless you ask.** Only `pantry manifest init` creates
+  one. Without it, `install` and `uninstall` work as if manifests didn't
+  exist. `init` also records the installs it lists as coming from the
+  manifest, so taking one out later uninstalls it.
+- **`sync` adopts matching hand installs.** When a listed entry is
+  already installed from the same catalog, `sync` records it as coming
+  from the manifest and doesn't copy it again. Otherwise, removing the
+  entry later would leave the install in place, and the manifest would no
+  longer decide what is installed. The same entry name from another
+  catalog isn't adopted. As with `install`, replacing it takes `--force`.
+- **`sync` matches each entry's tools.** Adding a tool to `tools`
+  installs the entry there, and dropping one uninstalls it from there,
+  within the same limits as removing an entry. Without `tools`, the entry
+  also goes into a tool its catalog adds to `works_with` later. Only the
+  manifest removes a copy: when a catalog drops a tool, or a tool is no
+  longer on the machine, the copy stays, because you didn't ask for it
+  to go.
+- **One failing entry doesn't stop the rest.** `pantry install a b c`
+  installs nothing when one entry fails a check. In a manifest of thirty
+  entries, one broken entry would then block the other twenty-nine. So
+  `sync` carries out what it can and reports the others. Each entry still
+  installs into every tool or none.
+- **Exit code 2 means a partial sync.** `install` and `upgrade` already
+  use 1 for "nothing was done", so a script can tell a `sync` that did
+  part of the work from one that did nothing.
+- **Nothing you didn't name.** When an entry requires one the manifest
+  doesn't list, `sync` refuses it and names the one to add. When an entry
+  is deprecated, `sync` names the replacement and doesn't switch to it.
+- **No pinning.** `sync` installs what each catalog holds at the commit
+  Pantry last fetched, so two machines that fetched on different days can
+  get different versions. Pantry never compares `version` strings, so a
+  pin would have to be a catalog commit or a lock file. A lock file can
+  come later, if teams need identical setups.
+
+Not yet: several manifests at once, a manifest read from a URL, a
+manifest for one project, and a lock file.
 
 ## Colors
 
