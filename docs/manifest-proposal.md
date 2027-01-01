@@ -153,6 +153,23 @@ no longer decide what is installed. An install of the same entry name
 from another catalog isn't adopted, and follows install's rule: `sync`
 reports it and replaces it only with `--force`.
 
+### `sync` matches each entry's tools
+
+After `sync`, an entry is installed in the tools the manifest asks for.
+Adding a tool to `tools`, or dropping the list, installs the entry into
+the missing tools, even when it's already installed elsewhere. Without
+`tools`, a tool that a catalog adds to `works_with` gets the entry at the
+next `sync` that sees the updated catalog.
+
+Dropping a tool from `tools` uninstalls the entry from that tool, with the
+limits that apply to removing an entry: only installs the manifest made,
+and no edited files without `--force`. This follows the manifest only.
+When a catalog drops a tool from `works_with`, or a tool is no longer
+found on the machine, `sync` leaves that install alone.
+
+`install --tool` and `uninstall --tool` keep the entry's `tools` list up
+to date, so the next `sync` doesn't undo them.
+
 ## Cases that follow current rules
 
 - **The entry changed in its catalog.** When the entry is removed,
