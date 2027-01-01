@@ -542,6 +542,29 @@ syncSpec = describe "sync" $ do
       ranOut forcedRun `shouldSatisfy` Text.isSuffixOf "upgraded official/restate for claude-code, codex\n"
       readUtf8 skill `shouldReturn` newer
 
+  it "uninstalls an entry that left the manifest, after asking" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/restate", "official/recap"]
+      void $ syncYesTo sc env
+      writeManifest sc ["official: " <> urlOf dir] ["official/recap"]
+      before' <- filesNow sc
+      no <- syncWith [False] sc env (SyncRequest False) False
+      ranOut no `shouldSatisfy` Text.isPrefixOf "uninstall official/restate\n"
+      ranCode no `shouldBe` ExitFailure 1
+      filesNow sc `shouldReturn` before'
+      let skill = claudeSkills sc </> "restate" </> "SKILL.md"
+      writeUtf8 skill "mine\n"
+      r <- syncYesTo sc env
+      ranCode r `shouldBe` ExitFailure 2
+      ranErr r `shouldBe` "note: skipped official/restate: its files changed since Pantry installed it; use --force to replace or delete them\n  changed: SKILL.md\n"
+      ranOut r `shouldSatisfy` Text.isSuffixOf "uninstalled official/restate from codex\n"
+      forcedRun <- syncWith (repeat True) sc env (SyncRequest True) False
+      ranCode forcedRun `shouldBe` ExitSuccess
+      ranOut forcedRun `shouldSatisfy` Text.isSuffixOf "uninstalled official/restate from claude-code\n"
+      recorded sc `shouldReturn` (twice ["official/recap"], twice ["official/recap"])
+
   it "reports a catalog followed at another ref, and leaves it alone" $
     withScene $ \sc -> do
       env <- withTools sc

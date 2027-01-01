@@ -4,7 +4,8 @@
 each tool reads, or puts a CLI on your PATH, and records what it copied. `pantry status` compares each install with its
 catalog, `pantry upgrade` installs newer versions, and `pantry uninstall`
 removes only what Pantry recorded. `pantry sync` installs and upgrades
-the entries your [manifest](#the-manifest) lists.
+the entries your [manifest](#the-manifest) lists, and uninstalls the ones
+you took out of it.
 [The command-line reference](cli.md#pantry-install) gives the options and
 output. [Design](design.md#where-installs-go) explains the choices.
 
@@ -367,7 +368,9 @@ leaves that catalog's entries as they are.
 `$XDG_STATE_HOME/pantry/manifest-installs.yaml`, or
 `~/.local/state/pantry/manifest-installs.yaml` when the variable isn't
 set, records which installs came from the manifest. `pantry sync` adds
-each install it makes, and each one it adopts. `pantry manifest init`
+each install it makes, and each one it adopts. When an entry leaves the
+manifest, `sync` uninstalls only installs recorded here, and removes
+their records. `pantry manifest init`
 adds each install it lists. When you have a manifest, `pantry install`
 adds the installs it lists there, and `pantry uninstall` removes the
 records of what it uninstalls. Don't edit it.

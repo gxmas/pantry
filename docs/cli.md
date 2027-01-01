@@ -1157,17 +1157,39 @@ Makes this machine match your [manifest](installs.md#the-manifest), the
 file that lists the entries you want. Pantry follows the catalogs the
 manifest needs, upgrades and installs its entries, and records which
 installs came from it. An entry you already installed by hand from the
-same catalog is adopted: recorded, without installing it again.
+same catalog is adopted: recorded, without installing it again. Pantry
+also uninstalls what came from the manifest and is no longer in it.
 
 | Option | Meaning |
 |---|---|
 | `--file PATH` | Read this manifest instead of `$XDG_CONFIG_HOME/pantry/manifest.yaml`. |
 | `--yes` | Sync without asking. Pantry then never reads standard input. |
-| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, that holds the same entry name from another catalog, or whose files changed. Also install an entry with status `broken`. |
+| `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, that holds the same entry name from another catalog, or whose files changed. Also uninstall entries whose files changed, and install an entry with status `broken`. |
 | `--update` | First fetch the latest commit of each catalog you follow that the manifest uses, as `pantry catalog update` does. |
 
-`sync` doesn't uninstall anything. An entry you remove from the manifest
-stays installed.
+When you remove an entry from the manifest, the next `sync` uninstalls
+it. When you remove a tool from an entry's `tools`, or add a `tools` list
+that leaves it out, `sync` uninstalls the entry from that tool. To remove
+the last entry, write `components: []`. `sync` leaves these in place:
+
+- An install that [didn't come from the manifest](installs.md#installs-from-the-manifest),
+  such as one made with `pantry install --no-manifest`, or before you had
+  a manifest.
+- A copy whose files you changed, unless `--force` is given. The entry's
+  other copies still go.
+- A copy in a tool that the catalog dropped from `works_with`, or that
+  isn't on this machine any more, while the entry is in the manifest and
+  its `tools` list doesn't leave the tool out.
+- An install from a catalog that the manifest wants at another `ref` than
+  the one you follow.
+- An install of an entry name that the manifest now lists from another
+  catalog, for the same folder. Pantry reports it, and `--force` replaces
+  it. This is also what happens after you rename a catalog, because the
+  install keeps the old name.
+
+Pantry keeps one record of what came from a manifest. So with `--file`,
+`sync` uninstalls what came from your other manifest and isn't in this
+one. `sync` never stops following a catalog.
 
 Each entry succeeds or fails on its own. Pantry installs every entry that
 passes the checks of [`pantry install`](#pantry-install), into every tool
@@ -1184,8 +1206,8 @@ but hasn't fetched it, so run `pantry sync --update` the first time.
 ### Output
 
 Pantry first prints the plan on standard output, one block for each
-catalog to follow, entry to upgrade, entry to install, and entry to
-adopt:
+catalog to follow, and for each entry to upgrade, install, adopt, or
+uninstall:
 
 ```
 follow team
@@ -1198,6 +1220,9 @@ install staples/tldr
 adopt staples/plain
   installed in: /home/you/.claude/skills/plain
                 /home/you/.agents/skills/plain
+uninstall staples/recap
+  from: /home/you/.claude/skills/recap (claude-code)
+        /home/you/.agents/skills/recap (codex)
 Pantry follows new catalogs first, then shows the plan with their entries and installs them without asking again.
 ```
 
@@ -1207,6 +1232,8 @@ Pantry follows new catalogs first, then shows the plan with their entries and in
   as `team-2`. Entries are always shown with your name for the catalog.
 - `upgrade` blocks are those of [`pantry upgrade`](#pantry-upgrade), and
   `install` blocks those of [`pantry install`](#pantry-install).
+- `uninstall` lists each folder to delete and its tool, or for a CLI, its
+  folder and command.
 
 Then it asks `Sync? [y/N] `, once, under the rules of `pantry install` for
 `--yes`, standard input, and the end of input. Answering no changes
@@ -1230,6 +1257,9 @@ install team/standup
 adopt staples/plain
   installed in: /home/you/.claude/skills/plain
                 /home/you/.agents/skills/plain
+uninstall staples/recap
+  from: /home/you/.claude/skills/recap (claude-code)
+        /home/you/.agents/skills/recap (codex)
 ```
 
 After syncing, one line per entry:
@@ -1238,10 +1268,12 @@ After syncing, one line per entry:
 adopted staples/plain
 installed staples/tldr for claude-code, codex
 installed team/standup for claude-code, codex
+uninstalled staples/recap from claude-code, codex
 ```
 
 An upgraded entry gets `upgraded NAME for TOOLS`, as for
-`pantry upgrade`. The notes about your `PATH` and about Codex hooks are
+`pantry upgrade`. An uninstalled CLI gets
+`uninstalled NAME and the command COMMAND`, as for `pantry uninstall`. The notes about your `PATH` and about Codex hooks are
 those of `pantry install` and `pantry uninstall`.
 
 When there is nothing to do, Pantry prints `nothing to sync` and doesn't
@@ -1272,9 +1304,9 @@ These notes go to standard error and don't stop an entry:
 These messages, on standard error before the plan, are for entries that
 Pantry leaves as they are:
 
-- `note: skipped NAME: its files changed since Pantry installed it; use --force to replace them`,
+- `note: skipped NAME: its files changed since Pantry installed it; use --force to replace or delete them`,
   followed by one line per file, as for `pantry uninstall`. Only when the
-  entry has an update.
+  entry has an update, or there is a copy to uninstall.
 - `error: NAME: the manifest wants its catalog at "REF", and you follow it at "OTHER"`,
   or `at its default branch` for a catalog you follow without a `ref`.
   Change one of the two.
@@ -1286,11 +1318,17 @@ Pantry leaves as they are:
   [`pantry upgrade`](#pantry-upgrade) for the checks that fail, such as
   for a `broken`, `retired`, or removed entry.
 
-When copying an entry fails after you confirm, Pantry prints one of these
+When copying or uninstalling an entry fails after you confirm, Pantry prints one of these
 and goes on with the others:
 
 - `error: NAME: REASON`, such as `error: NAME: copying failed: MESSAGE`
 - `error: NAME: it requires OTHER, which couldn't be installed`
+- `error: NAME: FOLDER changed since Pantry installed it; use --force to delete it`,
+  for files that changed after Pantry printed the plan.
+- `error: NAME: FILE isn't a hooks file Codex reads: REASON`, where
+  `FILE` is Codex's `hooks.json`, for a hook to uninstall.
+- `error: NAME: it's also installed in FOLDER, which the manifest didn't ask to remove; use pantry uninstall to remove both`.
+  The entry changed its type, and you installed the new one by hand.
 
 When there is no manifest, Pantry prints
 `error: no manifest at PATH; create it, or name another file with --file`.
@@ -1307,7 +1345,9 @@ form as `pantry validate`, and does nothing.
 
 An entry that Pantry leaves as it is counts as failed. So when you run
 `sync` again after exit code 2, it exits with 1 until you fix that entry
-or take it out of the manifest.
+or take it out of the manifest. An entry that Pantry doesn't uninstall
+because you changed its files counts too, until you use `--force`, run
+`pantry uninstall`, or put it back in the manifest.
 
 ## `pantry store`
 
