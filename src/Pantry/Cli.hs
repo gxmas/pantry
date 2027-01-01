@@ -257,7 +257,7 @@ run out = \case
     uninstall dirs (UninstallRequest names tool force) >>= \case
       Left problems -> mapM_ ((errText out) . renderUninstallProblem) problems >> exitFailure
       Right (removed, moved) -> do
-        mapM_ (\(Uninstalled n ts cmd) -> (putLine out) ("uninstalled " <> n <> maybe (" from " <> tools ts) ((" and the command " <>) . Text.pack) cmd)) removed
+        mapM_ (putLine out . renderUninstalled) removed
         mapM_ ((errLine out) . renderMoved) moved
         unless noManifest $ do
           path <- manifestFile
@@ -334,7 +334,6 @@ run out = \case
     showManifest path result = do
       when (manifestChanged result) $ (putLine out) ("updated the manifest, " <> Text.pack path)
       mapM_ (errLine out) (manifestMessages result)
-    tools = Text.intercalate ", " . map toolText
     qualifiedName = qualified
     -- Read every catalog, and print why any were skipped.
     load dirs =
@@ -422,7 +421,7 @@ syncCommand term dirs env path request update =
       mapM_ (termErr term) (messages \\ shown)
       pure (shown <> messages)
 
-    nothingToDo p = out "nothing to sync\n" >> pure (syncExitCode p (SyncResult [] [] []))
+    nothingToDo p = out "nothing to sync\n" >> pure (syncExitCode p (SyncResult [] [] [] [] []))
 
     carryOut p = do
       result <- runSync dirs p
@@ -436,7 +435,8 @@ syncCommand term dirs env path request update =
       forM_ (nub [managedCatalog m <> "/" <> managedEntry m | m <- syncAdopt p]) $ \q -> out ("adopted " <> q <> "\n")
       forM_ upgraded $ \i -> out ("upgraded " <> qualified (planEntry i) <> forTools (planTools i) <> "\n")
       forM_ installed $ \i -> out ("installed " <> qualified (planEntry i) <> installedWhere i <> "\n")
-      forM_ (resultFailed result) $ \(q, why) -> err ("error: " <> q <> ": " <> why)
+      forM_ (resultUninstalled result) $ \u -> out (renderUninstalled u <> "\n")
+      forM_ (resultFailed result <> resultNotUninstalled result) $ \(q, why) -> err ("error: " <> q <> ": " <> why)
       notOnPath [cmd | Just cmd <- map planCommand installed] >>= mapM_ err
       mapM_ (err . renderMoved) (resultMoved result)
       mapM_ (err . approveNote) (nub (map (qualified . planEntry) (codexHooks (upgraded <> installed))))
@@ -482,7 +482,7 @@ renderSyncSkip q = \case
   SkipUpgrade ps -> map renderUpgradeProblem ps
   SkipRefConflict wanted have -> ["error: " <> q <> ": the manifest wants its catalog at " <> ref wanted <> ", and you follow it at " <> ref have <> "\n"]
   SkipNotFollowedYet -> ["error: " <> q <> ": its catalog isn't followed\n"]
-  SkipEdited changes -> ["note: skipped " <> q <> ": its files changed since Pantry installed it; use --force to replace them\n" <> Text.concat (map renderFileChange changes)]
+  SkipEdited changes -> ["note: skipped " <> q <> ": its files changed since Pantry installed it; use --force to replace or delete them\n" <> Text.concat (map renderFileChange changes)]
   SkipForeignInstall other -> ["error: " <> q <> ": " <> other <> "/" <> Text.drop 1 (Text.dropWhile (/= '/') q) <> " is installed in its place; use --force to replace it\n"]
   where
     ref = maybe "its default branch" (\r -> "\"" <> r <> "\"")
@@ -490,6 +490,11 @@ renderSyncSkip q = \case
 -- | @ for TOOL, TOOL@, or nothing for a CLI.
 forTools :: [Tool] -> Text
 forTools ts = if null ts then "" else " for " <> Text.intercalate ", " (map toolText ts)
+
+-- | What was uninstalled, and from where: its tools, or a CLI's command.
+renderUninstalled :: Uninstalled -> Text
+renderUninstalled (Uninstalled n ts cmd) =
+  "uninstalled " <> n <> maybe (" from " <> Text.intercalate ", " (map toolText ts)) ((" and the command " <>) . Text.pack) cmd
 
 -- | Where an entry was installed: its tools, or a CLI's command.
 installedWhere :: PlanItem -> Text
@@ -880,7 +885,7 @@ commands =
               ( Sync
                   <$> optional (strOption (long "file" <> metavar "PATH" <> help "Read this manifest instead of the default one"))
                   <*> switch (long "yes" <> help "Sync without asking")
-                  <*> switch (long "force" <> help "Replace folders Pantry didn't install or whose files changed, and install broken entries")
+                  <*> switch (long "force" <> help "Replace folders Pantry didn't install or whose files changed, uninstall entries whose files changed, and install broken entries")
                   <*> switch (long "update" <> help "Fetch the latest commit of the manifest's catalogs first")
               )
               (progDesc "Make this machine match your manifest.")

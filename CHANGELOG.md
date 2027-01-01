@@ -48,6 +48,10 @@ version can change the catalog format or a command.
   with 2. `--file` reads another manifest, `--update` fetches its
   catalogs first, `--yes` skips the question, and `--force` replaces
   changed folders and installs broken entries.
+- `pantry sync` uninstalls an entry you take out of the manifest, and
+  removes it from a tool you take out of its `tools` list. It removes only
+  installs that came from the manifest, and skips one whose files you
+  changed unless you give `--force`.
 
 ## 0.8.0 - 2026-12-30
 

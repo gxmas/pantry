@@ -16,20 +16,20 @@ module Pantry.Sync
 
 import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM)
-import Data.List (elemIndex, nub, nubBy, sortOn, (\\))
+import Data.List (elemIndex, nub, nubBy, partition, sortOn, (\\))
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe, maybeToList)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog
 import Pantry.Catalogs (CatalogError (..), Dirs (..))
 import Pantry.Entries
-import Pantry.Hook (codexHooksFile)
+import Pantry.Hook (codexHooksFile, hookProblemText)
 import Pantry.Install
 import Pantry.Manifest (Manifest (..), ManifestCatalog (..), ManifestComponent (..))
 import Pantry.ManifestResolve (CatalogMatch (..), ResolvedComponent (..), resolveManifest)
-import Pantry.ManifestState (Managed (..), addManaged, readManaged)
-import Pantry.Subscriptions (Location (..), readSubscriptions)
+import Pantry.ManifestState (Managed (..), addManaged, readManaged, removeManagedFolders)
+import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
 import Pantry.Upgrade
 import System.Directory (doesDirectoryExist)
 import System.Exit (ExitCode (..))
@@ -44,8 +44,10 @@ newtype SyncRequest = SyncRequest
 
 -- | What @pantry sync@ would do. Lists of entries are in manifest order.
 --
--- An entry in 'syncSkipped' is never in 'syncInstall' or 'syncUpgrade'. It
--- can be in 'syncAdopt', because adopting only records the install.
+-- An entry in 'syncSkipped' can be in 'syncAdopt', because adopting only
+-- records the install. It is in 'syncInstall', 'syncUpgrade', or
+-- 'syncUninstall' only when what was skipped is uninstalling a copy in
+-- another tool.
 data SyncPlan = SyncPlan
   { syncFollow :: [(Text, Location)]
   -- ^ Catalogs to follow: the local name, and the location. Only those an
@@ -57,13 +59,15 @@ data SyncPlan = SyncPlan
   , syncAdopt :: [Managed]
   -- ^ Installs of listed entries that the manifest didn't make.
   , syncUninstall :: [Installed]
-  -- ^ Always empty for now.
+  -- ^ Installs the manifest made and no longer asks for: one per tool.
   , syncSkipped :: [(Text, SyncSkip)]
   -- ^ Entries left as they are, as @CATALOG/ENTRY@ with the local catalog
   -- name, and why. An entry with unrelated problems appears once for each
   -- kind.
   , syncNotes :: [Text]
   -- ^ Messages that stop nothing, without a @note:@ prefix.
+  , syncForced :: Bool
+  -- ^ Whether 'runSync' may delete files the user edited: 'syncForce'.
   }
   deriving stock (Eq, Show)
 
@@ -77,7 +81,8 @@ data SyncSkip
     SkipRefConflict (Maybe Text) (Maybe Text)
   | -- | Its catalog is in 'syncFollow'. Plan again once it's followed.
     SkipNotFollowedYet
-  | -- | It has an update, and the user edited its files.
+  | -- | It has an update, or the manifest no longer asks for it, and the
+    -- user edited its files.
     SkipEdited [FileChange]
   | -- | The same entry name is installed from this other catalog.
     SkipForeignInstall Text
@@ -134,12 +139,12 @@ data World = World
 planSync :: Dirs -> Env -> SyncRequest -> Manifest -> IO SyncPlan
 planSync dirs env req manifest =
   readSubscriptions (dirsSubscriptions dirs) >>= \case
-    Left ds -> pure (loadFailed (SubscriptionsProblems ds))
+    Left ds -> loadFailed (SubscriptionsProblems ds)
     Right subs -> do
       loaded <- loadEntries dirs
       statuses <- installStatus dirs
       case (,) <$> loaded <*> statuses of
-        Left err -> pure (loadFailed err)
+        Left err -> loadFailed err
         Right ((entries, skipped), sts) -> do
           (tools, warnings) <- toolFolders env
           records <- readInstalls dirs
@@ -151,12 +156,16 @@ planSync dirs env req manifest =
               toFollow = [(name, loc) | rc <- usable, Just (ToFollow name loc) <- [matchOf rc]]
               followed = [rc | rc <- usable, Just (Followed _) <- [matchOf rc]]
               decisions = [(resolvedName rc, decide req world rc) | rc <- followed]
-          (failed, items) <- planWork dirs env req world (mapMaybe (decidedWork . snd) decisions)
+              (uninstalls, kept) = planUninstalls req world (map subscriptionName subs) (Map.elems catalogMatches) (usable <> conflicted)
+              -- What this sync uninstalls doesn't count for @requires@.
+              after = world {worldRecords = filter (`notElem` uninstalls) records}
+          (failed, items) <- planWork dirs env req after (mapMaybe (decidedWork . snd) decisions)
           let skips =
                 [(resolvedName rc, SkipRefConflict wanted have) | rc <- conflicted, Just (RefConflict _ wanted have) <- [matchOf rc]]
                   <> [(resolvedName rc, SkipNotFollowedYet) | rc <- usable, Just (ToFollow _ _) <- [matchOf rc]]
                   <> [(q, s) | (q, d) <- decisions, s <- decidedSkips d]
                   <> failed
+                  <> kept
               order = [(compCatalog (rcComponent rc), compEntry (rcComponent rc), resolvedName rc) | rc <- usable <> conflicted]
               names = [q | c <- manifestComponents manifest, (cat, e, q) <- order, cat == compCatalog c, e == compEntry c]
           pure
@@ -165,8 +174,9 @@ planSync dirs env req manifest =
               , syncInstall = [i | (Just i, _) <- items]
               , syncUpgrade = [u | (_, Just u) <- items]
               , syncAdopt = concatMap (decidedAdopt . snd) decisions
-              , syncUninstall = []
-              , syncSkipped = sortOn ((`elemIndex` names) . fst) skips
+              , syncUninstall = uninstalls
+              , -- Entries the manifest no longer lists come last.
+                syncSkipped = sortOn (fromMaybe (length names) . (`elemIndex` names) . fst) (nub skips)
               , syncNotes =
                   pathNotes
                     <> [claudeXdgNote | ClaudeXdgOnly `elem` warnings]
@@ -176,18 +186,25 @@ planSync dirs env req manifest =
                        , let e = planEntry i
                        , componentStatus (entryComponent e) == Just Experimental
                        ]
+              , syncForced = syncForce req
               }
   where
-    loadFailed err =
-      SyncPlan
-        { syncFollow = []
-        , syncInstall = []
-        , syncUpgrade = []
-        , syncAdopt = []
-        , syncUninstall = []
-        , syncSkipped = [(compCatalog c <> "/" <> compEntry c, SkipInstall [LoadFailed err]) | c <- manifestComponents manifest]
-        , syncNotes = pathNotes
-        }
+    loadFailed err = do
+      managed <- filterM (doesDirectoryExist . managedFolder) =<< readManaged dirs
+      let listed = [compCatalog c <> "/" <> compEntry c | c <- manifestComponents manifest]
+          -- With nothing listed, the installs to remove carry the error.
+          names = if null listed then nub (map managedName managed) else listed
+      pure
+        SyncPlan
+          { syncFollow = []
+          , syncInstall = []
+          , syncUpgrade = []
+          , syncAdopt = []
+          , syncUninstall = []
+          , syncSkipped = [(q, SkipInstall [LoadFailed err]) | q <- names]
+          , syncNotes = pathNotes
+          , syncForced = syncForce req
+          }
     pathNotes =
       [ "catalog " <> mcName c <> " is the folder " <> Text.pack dir <> ", so this manifest won't work on another machine"
       | c <- manifestCatalogs manifest
@@ -265,7 +282,7 @@ decide req world rc =
           [ m
           | st <- current
           , let i = statusInstall st
-                m = Managed (installedFolder i) (installedCatalog i) (installedEntry i)
+                m = managedOf i
           , m `notElem` worldManaged world
           ]
         blocked
@@ -304,6 +321,49 @@ decide req world rc =
             , t `notElem` found
             ]
           Nothing -> [q <> ": Pantry found none of the tools it works with" | null targets]
+
+-- | Finds the installs that came from the manifest and that it no longer
+-- asks for: those to uninstall, and those left in place, with why. Takes
+-- the names of the followed catalogs, how the manifest's catalogs match
+-- them, and every listed entry.
+planUninstalls :: SyncRequest -> World -> [Text] -> [CatalogMatch] -> [ResolvedComponent] -> ([Installed], [(Text, SyncSkip)])
+planUninstalls req world followed catalogMatches listed = (map statusInstall removable, conflictSkips <> editSkips)
+  where
+    -- The whole record has to match. When the user has since put another
+    -- entry in the folder, that install isn't the manifest's.
+    unwanted =
+      [ st
+      | st <- worldStatuses world
+      , managedOf (statusInstall st) `elem` worldManaged world
+      , not (any (wants (statusInstall st)) listed)
+      ]
+    (conflicting, rest) = partition (isJust . conflictOf) unwanted
+    (edited, removable) = partition (\st -> not (syncForce req) && not (null (edits st))) rest
+
+    conflictOf st = listToMaybe [SkipRefConflict wanted have | RefConflict name wanted have <- catalogMatches, name == installedCatalog (statusInstall st)]
+    conflictSkips = [(nameOf st, s) | st <- conflicting, Just s <- [conflictOf st]]
+    editSkips = [(q, SkipEdited (nub (concat [edits st | st <- edited, nameOf st == q]))) | q <- nub (map nameOf edited)]
+    nameOf = installedName . statusInstall
+    -- As for 'uninstall', a command that is already gone is no edit.
+    edits st = [c | c <- statusChanges st, not (isCommandDeleted c)]
+    isCommandDeleted = \case
+      CommandDeleted {} -> True
+      _ -> False
+
+    -- Whether this listed entry is a reason to leave the install.
+    wants i rc
+      | compEntry (rcComponent rc) /= installedEntry i = False
+      | Just t <- installedTool i, Just ts <- compTools (rcComponent rc), t `notElem` ts = False
+      | rcLocalName rc == installedCatalog i = True
+      -- The install may be from this same catalog, under the name it had
+      -- before the user renamed it.
+      | installedCatalog i `notElem` followed = True
+      -- The entry now comes from another catalog. Where it goes in the same
+      -- folder, 'planWork' reports the install, or replaces it with
+      -- @--force@.
+      | otherwise = case [entryComponent e | e <- worldEntries world, qualified e == resolvedName rc] of
+          [] -> True
+          c : _ -> componentType c == installedType i && maybe True (\t -> t `elem` componentWorksWith c && t `elem` map folderTool (worldTools world)) (installedTool i)
 
 -- | Runs install's checks for every entry, dropping the ones that fail
 -- until the rest pass together. Returns the dropped entries and why, and
@@ -404,14 +464,15 @@ skippedName = \case
 -- Showing the plan ----------------------------------------------------------
 
 -- | The plan as @pantry sync@ prints it before asking: a block for each
--- catalog to follow, entry to upgrade, entry to install, and entry to
--- adopt. Leaves out 'syncSkipped' and 'syncNotes'.
+-- catalog to follow, and entry to upgrade, install, adopt, and uninstall.
+-- Leaves out 'syncSkipped' and 'syncNotes'.
 renderSyncPlan :: SyncPlan -> Text
 renderSyncPlan p =
   Text.concat (map follow (syncFollow p))
     <> renderUpgradePlan (syncUpgrade p)
     <> renderPlan (syncInstall p)
     <> Text.concat [adopt q [managedFolder m | m <- syncAdopt p, managedName m == q] | q <- nub (map managedName (syncAdopt p))]
+    <> Text.concat [remove q [i | i <- syncUninstall p, installedName i == q] | q <- nub (map installedName (syncUninstall p))]
   where
     follow (name, loc) =
       Text.unlines $
@@ -425,6 +486,19 @@ renderSyncPlan p =
       LocalPath dir -> Text.pack dir
     adopt q folders =
       Text.unlines (("adopt " <> q) : zipWith (<>) ("  installed in: " : repeat "                ") (map Text.pack folders))
+    remove q is = Text.unlines (("uninstall " <> q) : zipWith (<>) ("  from: " : repeat "        ") (map location is))
+    location i = Text.pack (installedFolder i) <> case (installedCommand i, installedTool i) of
+      (Just (cmd, _), _) -> " (command: " <> Text.pack cmd <> ")"
+      (_, Just t) -> " (" <> toolText t <> ")"
+      _ -> ""
+
+-- | The @CATALOG/ENTRY@ of an install.
+installedName :: Installed -> Text
+installedName i = installedCatalog i <> "/" <> installedEntry i
+
+-- | The record that says an install came from the manifest.
+managedOf :: Installed -> Managed
+managedOf i = Managed (installedFolder i) (installedCatalog i) (installedEntry i)
 
 -- | The @CATALOG/ENTRY@ of a record.
 managedName :: Managed -> Text
@@ -436,21 +510,30 @@ managedName m = managedCatalog m <> "/" <> managedEntry m
 -- name.
 data SyncResult = SyncResult
   { resultDone :: [Text]
-  -- ^ Entries that were upgraded, installed, or adopted.
+  -- ^ Entries that were upgraded, installed, adopted, or uninstalled.
   , resultFailed :: [(Text, Text)]
   -- ^ Entries that couldn't be upgraded or installed, and why. An entry
   -- that was adopted before its upgrade failed is in both lists.
   , resultMoved :: [HooksMoved]
   -- ^ Other groups in Codex's @hooks.json@ that moved, by event.
+  , resultUninstalled :: [Uninstalled]
+  -- ^ What was uninstalled, one per entry.
+  , resultNotUninstalled :: [(Text, Text)]
+  -- ^ Entries with a copy that couldn't be uninstalled, and why. Such an
+  -- entry may still have been installed in another tool.
   }
   deriving stock (Eq, Show)
 
 -- | Everything to copy for one entry.
 data Step = Step Entry [PlanItem]
 
--- | Records the adopted installs, then upgrades and installs each entry,
--- and records it as coming from the manifest. Doesn't follow the catalogs
--- in 'syncFollow'.
+-- | Records the adopted installs, and uninstalls what the manifest no
+-- longer asks for. Then it upgrades and installs each entry, and records it
+-- as coming from the manifest. Doesn't follow the catalogs in
+-- 'syncFollow'.
+--
+-- Uninstalling comes first so that a hook installed by the same sync gets
+-- its final place in Codex's @hooks.json@.
 --
 -- Each entry is copied on its own, after the entries it requires, into
 -- every tool or none. When one fails, the others still go ahead, except an
@@ -458,15 +541,22 @@ data Step = Step Entry [PlanItem]
 runSync :: Dirs -> SyncPlan -> IO SyncResult
 runSync dirs p = do
   addManaged dirs (syncAdopt p)
+  removals <- concat <$> mapM remove (nub (map installedName (syncUninstall p)))
+  let removed = [u | (_, Right (us, _)) <- removals, u <- us]
   outcomes <- go [] (requiresOrder steps)
   pure
     SyncResult
-      { resultDone = nub (map managedName (syncAdopt p) <> [q | (q, Right _) <- outcomes])
+      { resultDone = nub (map managedName (syncAdopt p) <> [q | Uninstalled q _ _ <- removed] <> [q | (q, Right _) <- outcomes])
       , resultFailed = [(q, why) | (q, Left why) <- outcomes]
       , resultMoved =
           [ HooksMoved e n
-          | (e, n) <- Map.toList (Map.fromListWith (+) [(e, n) | (_, Right moved) <- outcomes, HooksMoved e n <- moved])
+          | (e, n) <- Map.toList (Map.fromListWith (+) [(e, n) | moved <- [m | (_, Right (_, m)) <- removals] <> [m | (_, Right m) <- outcomes], HooksMoved e n <- moved])
           ]
+      , resultUninstalled =
+          [ Uninstalled q (concat [ts | Uninstalled q' ts _ <- removed, q' == q]) (listToMaybe [cmd | Uninstalled q' _ (Just cmd) <- removed, q' == q])
+          | q <- nub [q | Uninstalled q _ _ <- removed]
+          ]
+      , resultNotUninstalled = [(q, why) | (q, Left why) <- removals]
       }
   where
     items = map upgradePlan (syncUpgrade p) <> syncInstall p
@@ -474,6 +564,25 @@ runSync dirs p = do
       [ Step e [i | i <- items, qualified (planEntry i) == qualified e]
       | e <- nubBy (\a b -> qualified a == qualified b) (map planEntry items)
       ]
+
+    -- Uninstalls an entry's planned copies, one tool at a time, so that a
+    -- copy the plan doesn't name stays. A CLI has no tool to name.
+    remove q = mapM (fmap (q,) . removeFrom q) (if Nothing `elem` targets then [Nothing] else targets)
+      where
+        targets = nub [installedTool i | i <- syncUninstall p, installedName i == q]
+    removeFrom q target = do
+      records <- readInstalls dirs
+      -- What 'uninstall' takes for this name and tool. An entry that
+      -- changed its type can have a second install there.
+      let selected = [installedFolder i | i <- records, installedName i == q, isNothing target || installedTool i == target]
+          others = filter (`notElem` map installedFolder (syncUninstall p)) selected
+      if not (null others)
+        then pure (Left ("it's also installed in " <> Text.intercalate ", " (map Text.pack others) <> ", which the manifest didn't ask to remove; use pantry uninstall to remove both"))
+        else
+          try (uninstall dirs (UninstallRequest [q] target (syncForced p))) >>= \case
+            Left (e :: IOException) -> pure (Left ("uninstalling failed: " <> Text.pack (show e)))
+            Right (Left problems) -> pure (Left (Text.intercalate "; " (map uninstallProblem problems)))
+            Right (Right done) -> removeManagedFolders dirs selected >> pure (Right done)
 
     -- The first argument holds the entries that failed so far.
     go _ [] = pure []
@@ -492,7 +601,7 @@ runSync dirs p = do
         Left (e :: IOException) -> pure (Left (Text.pack (show e)))
         Right (Left problems) -> pure (Left (Text.intercalate "; " (map copyProblem problems)))
         Right (Right (installed, moved)) -> do
-          addManaged dirs [Managed (installedFolder i) (installedCatalog i) (installedEntry i) | i <- installed]
+          addManaged dirs (map managedOf installed)
           pure (Right moved)
 
 -- | Why an entry can't go ahead now that these entries failed: each one it
@@ -542,12 +651,20 @@ copyProblem = \case
   HasSymlink _ link -> "it contains a symlink, " <> Text.pack link <> "; Pantry doesn't copy symlinks"
   other -> Text.pack (show other)
 
+-- | Why uninstalling a copy failed, without the entry's name.
+uninstallProblem :: UninstallProblem -> Text
+uninstallProblem = \case
+  NotInstalled _ _ -> "it's no longer installed"
+  FolderDiffers f _ -> Text.pack f <> " changed since Pantry installed it; use --force to delete it"
+  UninstallBadCodexHooks f why -> Text.pack f <> " isn't a hooks file Codex reads: " <> hookProblemText why
+  AmbiguousInstall _ names -> "it's installed from more than one catalog: " <> Text.intercalate ", " names
+
 -- | The exit code of a sync that went ahead, or had nothing to do: 0 when
 -- the machine matches the manifest, 1 when no entry changed, and 2 when
 -- some entries changed and others didn't. The plan is the one given to
 -- 'runSync'.
 syncExitCode :: SyncPlan -> SyncResult -> ExitCode
 syncExitCode p r
-  | null (syncSkipped p) && null (resultFailed r) = ExitSuccess
+  | null (syncSkipped p) && null (resultFailed r) && null (resultNotUninstalled r) = ExitSuccess
   | null (resultDone r) = ExitFailure 1
   | otherwise = ExitFailure 2
