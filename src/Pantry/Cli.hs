@@ -11,10 +11,15 @@ module Pantry.Cli
   , validateReport
   , renderInstallProblem
   , renderWarning
+
+    -- * @pantry sync@
+  , SyncTerminal (..)
+  , syncCommand
   ) where
 
-import Control.Monad (forM_, unless)
-import Data.List (nub)
+import Control.Exception (finally)
+import Control.Monad (forM_, unless, when)
+import Data.List (nub, (\\))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -25,10 +30,13 @@ import Options.Applicative
 import Pantry.Agent (agentProblemText, toolLabel)
 import Pantry.Catalogs
 import Pantry.Color (ColorWhen (..), Span, colorFor, colorWhenText, diffSpans, labelSpans, printable, renderSpans, widthFor)
-import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Status, Tool (..))
+import Pantry.Catalog (Component (..), ComponentType (..), Status, Tool (..))
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
+import Pantry.Manifest (Manifest (..), ManifestComponent (..), manifestFile, readManifest)
+import Pantry.ManifestResolve (CatalogMatch (..), resolveManifest)
+import Pantry.ManifestState (Managed (..))
 import Pantry.SelfUpdate (Version, currentVersion, detectInstallMethod, detectPlatform, parseVersion, settingsFromEnvironment)
 import Pantry.SelfUpdate.Command (UpdateEnv (..), UpdateRequest (..), renderOutcome, renderProblem, selfUpdate)
 import Pantry.UpdateNotice (withUpdateNotice)
@@ -37,10 +45,12 @@ import Pantry.Site
 import Pantry.Store qualified as S
 import Pantry.Diagnostic (Diagnostic, isError, renderDiagnostic)
 import Pantry.Subscriptions (Location (..), Subscription (..), readSubscriptions)
+import Pantry.Sync
 import Pantry.Validate (validateDir)
 import Paths_pantry (version)
+import System.Directory (createDirectoryIfMissing, doesFileExist, removePathForcibly)
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
-import System.Exit (exitFailure)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.FilePath (dropTrailingPathSeparator, splitSearchPath, takeDirectory, takeFileName, (</>))
 import System.IO (hFlush, hIsEOF, hIsTerminalDevice, stderr, stdin, stdout)
 
@@ -67,6 +77,14 @@ data Command
     Status
   | -- | Upgrade installs: names, empty for all, @--force@, @--yes@.
     Upgrade [Text] Bool Bool
+  | -- | Make the machine match the manifest.
+    Sync
+      { syncFile :: Maybe FilePath
+      -- ^ @--file@.
+      , syncYes :: Bool
+      , syncForceFlag :: Bool
+      , syncUpdate :: Bool
+      }
   | -- | Build the browse page: catalog directory, output folder, options.
     Site FilePath FilePath SiteOptions
   | -- | Copy a referenced entry into the catalog: entry, @--dir@.
@@ -81,8 +99,8 @@ data Command
 
 main :: IO ()
 main = do
-  (when, cmd) <- getArgs >>= handleParseResult . parseInvocation
-  out <- Out <$> colorFor when stdout <*> colorFor when stderr
+  (color, cmd) <- getArgs >>= handleParseResult . parseInvocation
+  out <- Out <$> colorFor color stdout <*> colorFor color stderr
   withUpdateNotice (noticeAllowed cmd) (run out cmd)
 
 -- | Returns whether the update notice may follow the command: every
@@ -103,6 +121,7 @@ noticeAllowed = \case
   Uninstall {} -> True
   Status -> True
   Upgrade {} -> True
+  Sync {} -> True
   Site {} -> True
   Store {} -> True
   Drift {} -> True
@@ -230,6 +249,12 @@ run out = \case
       Right (removed, moved) -> do
         mapM_ (\(Uninstalled n ts cmd) -> (putLine out) ("uninstalled " <> n <> maybe (" from " <> tools ts) ((" and the command " <>) . Text.pack) cmd)) removed
         mapM_ ((errLine out) . renderMoved) moved
+  Sync file yes force update -> do
+    dirs <- defaultDirs
+    env <- getEnv
+    path <- maybe manifestFile pure file
+    let terminal = SyncTerminal {termOut = putText out, termErr = errText out, termAsk = \verb -> confirm out verb yes}
+    syncCommand terminal dirs env path (SyncRequest force) update >>= exitWith
   Site dir outDir opts ->
     buildSite opts dir outDir >>= \case
       Left ds -> mapM_ ((putLine out) . renderDiagnostic) ds >> exitFailure
@@ -278,11 +303,7 @@ run out = \case
       x : _ -> x
       [] -> ""
     tools = Text.intercalate ", " . map toolText
-    forTools ts = if null ts then "" else " for " <> tools ts
-    installedWhere item = case planCommand item of
-      Just cmd -> " as the command " <> Text.pack cmd
-      Nothing -> forTools (planTools item)
-    qualifiedName e = refName (entryCatalog e) <> "/" <> locValue (componentName (entryComponent e))
+    qualifiedName = qualified
     -- Read every catalog, and print why any were skipped.
     load dirs =
       loadEntries dirs >>= \case
@@ -299,6 +320,143 @@ run out = \case
       Kept {} -> False
       UpdateFailed {} -> False
       _ -> True
+
+-- | How 'syncCommand' talks to the user. Tests give their own.
+data SyncTerminal = SyncTerminal
+  { termOut :: Text -> IO ()
+  -- ^ Prints on standard output.
+  , termErr :: Text -> IO ()
+  -- ^ Prints on standard error.
+  , termAsk :: Text -> IO Bool
+  -- ^ Asks whether to go ahead with this verb. With @--yes@, answers yes
+  -- without reading standard input.
+  }
+
+-- | @pantry sync@ with the manifest at this path. The last argument is
+-- @--update@. Returns the exit code, as docs/cli.md describes.
+--
+-- Until the user says yes, this changes no config, state, or tool folder,
+-- apart from what @--update@ fetches.
+syncCommand :: SyncTerminal -> Dirs -> Env -> FilePath -> SyncRequest -> Bool -> IO ExitCode
+syncCommand term dirs env path request update =
+  readManifest path >>= \case
+    Left ds -> termErr term (renderDiagnostics ds) >> pure (ExitFailure 1)
+    Right Nothing -> do
+      err ("error: no manifest at " <> Text.pack path <> "; create it, or name another file with --file")
+      pure (ExitFailure 1)
+    Right (Just manifest) -> do
+      when update (updateUsed manifest)
+      first <- withPlanningDirs dirs $ \planning -> planSync planning env request manifest
+      if null (syncFollow first)
+        then finish [] first
+        else do
+          shown <- report [] first
+          out (renderSyncPlan first)
+          out "Pantry follows new catalogs first, then shows the plan with their entries.\n"
+          asked "follow" $ do
+            forM_ (syncFollow first) $ \(name, loc) ->
+              addCatalog dirs (followRequest name loc) >>= \case
+                Left e -> termErr term ("error: couldn't follow " <> name <> ": " <> Text.drop (Text.length "error: ") (renderError e))
+                Right _ -> out ("followed " <> name <> "\n")
+            second <- planSync dirs env request manifest
+            -- What is still to follow failed just now, so don't try again.
+            finish shown second {syncFollow = []}
+  where
+    out = termOut term
+    err = termErr term . (<> "\n")
+    asked verb go = termAsk term verb >>= \yes -> if yes then go else pure (ExitFailure 1)
+    followRequest name = \case
+      GitUrl url ref -> AddRequest url (Just name) ref
+      LocalPath dir -> AddRequest (Text.pack dir) (Just name) Nothing
+
+    -- Prints the notes and the skipped entries, without the messages
+    -- already shown. Returns every message shown so far.
+    report shown p = do
+      let waiting = not (null (syncFollow p))
+          messages =
+            nub $
+              ["note: " <> n <> "\n" | n <- syncNotes p]
+                <> concat [renderSyncSkip q s | (q, s) <- syncSkipped p, not (waiting && s == SkipNotFollowedYet)]
+      mapM_ (termErr term) (messages \\ shown)
+      pure (shown <> messages)
+
+    -- Shows the final plan, asks, and does it.
+    finish shown p = do
+      _ <- report shown p
+      if syncPlanIsEmpty p
+        then out "nothing to sync\n" >> pure (syncExitCode p (SyncResult [] [] []))
+        else do
+          out (renderSyncPlan p)
+          asked "sync" $ do
+            result <- runSync dirs p
+            showResult p result
+            pure (syncExitCode p result)
+
+    showResult p result = do
+      let worked item = qualified (planEntry item) `notElem` map fst (resultFailed result)
+          upgraded = filter worked (map upgradePlan (syncUpgrade p))
+          installed = filter worked (syncInstall p)
+      forM_ (nub [managedCatalog m <> "/" <> managedEntry m | m <- syncAdopt p]) $ \q -> out ("adopted " <> q <> "\n")
+      forM_ upgraded $ \i -> out ("upgraded " <> qualified (planEntry i) <> forTools (planTools i) <> "\n")
+      forM_ installed $ \i -> out ("installed " <> qualified (planEntry i) <> installedWhere i <> "\n")
+      forM_ (resultFailed result) $ \(q, why) -> err ("error: " <> q <> ": " <> why)
+      notOnPath [cmd | Just cmd <- map planCommand installed] >>= mapM_ err
+      mapM_ (err . renderMoved) (resultMoved result)
+      mapM_ (err . approveNote) (nub (map (qualified . planEntry) (codexHooks (upgraded <> installed))))
+
+    -- Fetches the followed catalogs that an entry of the manifest uses. A
+    -- failed fetch is reported, and sync goes on with the copy it has.
+    updateUsed manifest =
+      readSubscriptions (dirsSubscriptions dirs) >>= \case
+        -- Planning reports these problems.
+        Left _ -> pure ()
+        Right subs -> do
+          let (found, _, _) = resolveManifest subs manifest
+              used = nub [name | c <- manifestComponents manifest, Just (Followed name) <- [Map.lookup (compCatalog c) found]]
+          unless (null used) $
+            updateCatalogs dirs used >>= \case
+              Left e -> termErr term (renderError e)
+              Right results -> forM_ results $ \case
+                r@(UpdateFailed {}) -> termErr term ("error: " <> renderUpdate r)
+                r@(Kept {}) -> termErr term ("error: " <> renderUpdate r)
+                Local _ -> pure ()
+                r -> out (renderUpdate r)
+
+-- | Runs a planning action on these folders. Reading a missing
+-- subscriptions file creates it, and planning must not, so then the action
+-- gets a scratch path in the cache for it.
+withPlanningDirs :: Dirs -> (Dirs -> IO a) -> IO a
+withPlanningDirs dirs plan = do
+  exists <- doesFileExist (dirsSubscriptions dirs)
+  if exists
+    then plan dirs
+    else do
+      let scratch = takeDirectory (dirsCache dirs) </> "sync-plan"
+      removePathForcibly scratch
+      createDirectoryIfMissing True scratch
+      plan dirs {dirsSubscriptions = scratch </> "catalogs.yaml"} `finally` removePathForcibly scratch
+
+-- | The messages for an entry that @pantry sync@ leaves as it is.
+renderSyncSkip :: Text -> SyncSkip -> [Text]
+renderSyncSkip q = \case
+  SkipInstall ps -> map renderInstallProblem ps
+  SkipUpgrade ps -> map renderUpgradeProblem ps
+  SkipRefConflict wanted have -> ["error: " <> q <> ": the manifest wants its catalog at " <> ref wanted <> ", and you follow it at " <> ref have <> "\n"]
+  SkipNotFollowedYet -> ["error: " <> q <> ": its catalog isn't followed\n"]
+  SkipEdited changes -> ["note: skipped " <> q <> ": its files changed since Pantry installed it; use --force to replace them\n" <> Text.concat (map renderFileChange changes)]
+  SkipForeignInstall other -> ["error: " <> q <> ": " <> other <> "/" <> Text.drop 1 (Text.dropWhile (/= '/') q) <> " is installed in its place; use --force to replace it\n"]
+  where
+    ref = maybe "its default branch" (\r -> "\"" <> r <> "\"")
+
+-- | @ for TOOL, TOOL@, or nothing for a CLI.
+forTools :: [Tool] -> Text
+forTools ts = if null ts then "" else " for " <> Text.intercalate ", " (map toolText ts)
+
+-- | Where an entry was installed: its tools, or a CLI's command.
+installedWhere :: PlanItem -> Text
+installedWhere item = case planCommand item of
+  Just cmd -> " as the command " <> Text.pack cmd
+  Nothing -> forTools (planTools item)
 
 -- | Print an error and exit with code 1.
 failWith :: Out -> CatalogError -> IO a
@@ -449,16 +607,18 @@ renderUninstallProblem = \case
   AmbiguousInstall n names -> "error: \"" <> n <> "\" is installed from more than one catalog; name one of: " <> Text.intercalate ", " names <> "\n"
   FolderDiffers f changes ->
     "error: " <> Text.pack f <> " changed since Pantry installed it; use --force to delete it\n"
-      <> Text.concat (map change changes)
+      <> Text.concat (map renderFileChange changes)
   UninstallBadCodexHooks f why -> "error: " <> badCodexHooks f why <> "\n"
-  where
-    change = \case
-      FileChanged p -> "  changed: " <> Text.pack p <> "\n"
-      FileAdded p -> "  added: " <> Text.pack p <> "\n"
-      FileDeleted p -> "  deleted: " <> Text.pack p <> "\n"
-      HooksChanged p event -> "  changed: " <> Text.pack p <> " (" <> event <> ")\n"
-      CommandChanged p -> "  changed: " <> Text.pack p <> "\n"
-      CommandDeleted p -> "  deleted: " <> Text.pack p <> "\n"
+
+-- | One indented line for a difference between an install and its record.
+renderFileChange :: FileChange -> Text
+renderFileChange = \case
+  FileChanged p -> "  changed: " <> Text.pack p <> "\n"
+  FileAdded p -> "  added: " <> Text.pack p <> "\n"
+  FileDeleted p -> "  deleted: " <> Text.pack p <> "\n"
+  HooksChanged p event -> "  changed: " <> Text.pack p <> " (" <> event <> ")\n"
+  CommandChanged p -> "  changed: " <> Text.pack p <> "\n"
+  CommandDeleted p -> "  deleted: " <> Text.pack p <> "\n"
 
 -- | A note for each folder of these commands that isn't on @PATH@.
 notOnPath :: [FilePath] -> IO [Text]
@@ -658,6 +818,17 @@ commands =
                   <*> switch (long "yes" <> help "Upgrade without asking")
               )
               (progDesc "Install the newer version of installed skills.")
+          )
+        <> command
+          "sync"
+          ( info
+              ( Sync
+                  <$> optional (strOption (long "file" <> metavar "PATH" <> help "Read this manifest instead of the default one"))
+                  <*> switch (long "yes" <> help "Sync without asking")
+                  <*> switch (long "force" <> help "Replace folders Pantry didn't install or whose files changed, and install broken entries")
+                  <*> switch (long "update" <> help "Fetch the latest commit of the manifest's catalogs first")
+              )
+              (progDesc "Make this machine match your manifest.")
           )
         <> command
           "site"

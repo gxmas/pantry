@@ -1,6 +1,6 @@
--- | Tests for planning a sync, written from docs/manifest-proposal.md and
--- the item's spec in backlog/manifest/items/pr05.md, not from the
--- implementation.
+-- | Tests for planning a sync and running it, written from docs/manifest-proposal.md and
+-- the items' specs in backlog/manifest/items (pr05.md and pr06.md), not
+-- from the implementation.
 --
 -- Where the spec is silent, a test carries a @SPEC GAP:@ comment that says
 -- what it assumes.
@@ -9,6 +9,7 @@ module Pantry.SyncSpec (spec) where
 import Control.Monad (forM_, void)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as BL
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Encoding
@@ -23,6 +24,7 @@ import Pantry.Subscriptions (Location (..))
 import Pantry.Sync
 import Pantry.Upgrade
 import System.Directory
+import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import Test.Hspec
 
@@ -39,6 +41,9 @@ spec = do
   changedEntrySpec
   cliSpec
   otherSpec
+  renderSpec
+  runSpec
+  exitSpec
 
 -- ---------------------------------------------------------------------
 -- Helpers
@@ -703,3 +708,192 @@ otherSpec = describe "catalogs that can't be read" $ do
       case syncSkipped p of
         [("official/restate", SkipInstall [LoadFailed (SubscriptionsProblems _)])] -> pure ()
         other -> expectationFailure (show other)
+
+renderSpec :: Spec
+renderSpec = describe "renderSyncPlan" $ do
+  it "shows catalogs to follow with their entries, then upgrades, installs, and adoptions" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap", stored "plain"] []
+      void $ installOk sc env (onTool ClaudeCode ["restate"])
+      void $ installOk sc env (req ["plain"])
+      change sc "official" dir [newRestate]
+      m <-
+        manifestOf
+          ["official: " <> urlOf dir, "team: {url: \"https://git.example.com/c\", ref: dev}"]
+          ["team/a", "{name: official/restate, tools: [claude-code]}", "official/recap", "official/plain", "team/b"]
+      shown <- Text.lines . renderSyncPlan <$> plan sc env m
+      take 3 shown `shouldBe` ["follow team", "  from: https://git.example.com/c (dev)", "  for: team/a, team/b"]
+      filter (not . Text.isPrefixOf " ") shown
+        `shouldBe` ["follow team", "upgrade official/restate", "install official/recap", "adopt official/restate", "adopt official/plain"]
+      drop (length shown - 3) shown
+        `shouldBe` [ "adopt official/plain"
+                   , "  installed in: " <> Text.pack (claudeSkills sc </> "plain")
+                   , "                " <> Text.pack (codexSkills sc </> "plain")
+                   ]
+
+  it "shows nothing for an empty plan" $
+    renderSyncPlan emptyPlan `shouldBe` ""
+
+emptyPlan :: SyncPlan
+emptyPlan = SyncPlan [] [] [] [] [] [] []
+
+runSpec :: Spec
+runSpec = describe "runSync" $ do
+  -- A copy can fail after planning, such as when the catalog's copy loses
+  -- a folder in between.
+  let breakCopy sc n = removePathForcibly (dirsCache (scDirs sc) </> "official" </> "components" </> n)
+      managed sc = map (\m -> (managedFolder m, managedCatalog m <> "/" <> managedEntry m)) <$> readManaged (scDirs sc)
+      folders sc n = [(claudeSkills sc </> n, "official/" <> Text.pack n), (codexSkills sc </> n, "official/" <> Text.pack n)]
+
+  it "installs after the entries each one requires, and records them" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "base", (stored "needy") {eRequires = ["base"]}, (stored "top") {eRequires = ["needy"]}] []
+      m <- official dir ["official/top", "official/needy", "official/base"]
+      r <- plan sc env m >>= runSync (scDirs sc)
+      r `shouldBe` SyncResult ["official/base", "official/needy", "official/top"] [] []
+      managed sc `shouldReturn` sort (folders sc "base" <> folders sc "needy" <> folders sc "top")
+      again <- plan sc env m
+      syncPlanIsEmpty again `shouldBe` True
+
+  it "installs a requirement before the upgrade that needs it" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "base"] []
+      void $ installOk sc env (req ["restate"])
+      change sc "official" dir [("catalog.yaml", catalogYaml [(stored "restate") {eRequires = ["base"]}, stored "base"]), newRestate]
+      p <- official dir ["official/restate", "official/base"] >>= plan sc env
+      breakCopy sc "base"
+      r <- runSync (scDirs sc) p
+      map fst (resultFailed r) `shouldBe` ["official/base", "official/restate"]
+      readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` skillMd "restate"
+
+  it "leaves the other entries alone when one copy fails" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "one", stored "bad", stored "two"] []
+      p <- official dir ["official/one", "official/bad", "official/two"] >>= plan sc env
+      breakCopy sc "bad"
+      r <- runSync (scDirs sc) p
+      resultDone r `shouldBe` ["official/one", "official/two"]
+      map fst (resultFailed r) `shouldBe` ["official/bad"]
+      map snd (resultFailed r) `shouldSatisfy` all (Text.isPrefixOf "copying failed: ")
+      managed sc `shouldReturn` sort (folders sc "one" <> folders sc "two")
+      map installedEntry <$> readInstalls (scDirs sc) `shouldReturn` ["one", "one", "two", "two"]
+      forM_ [claudeSkills sc, codexSkills sc] $ \d -> listDirectory d >>= (`shouldMatchList` ["one", "two"])
+
+  -- SPEC GAP: an entry that requires one whose copy fails. The spec says a
+  -- failed copy affects only its own entry, but installing the other would
+  -- leave it without its requirement, which every other check refuses.
+  it "doesn't install an entry without the one it requires" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [(stored "needy") {eRequires = ["base"]}, stored "base", stored "fine"] []
+      p <- official dir ["official/needy", "official/base", "official/fine"] >>= plan sc env
+      breakCopy sc "base"
+      r <- runSync (scDirs sc) p
+      resultDone r `shouldBe` ["official/fine"]
+      map fst (resultFailed r) `shouldBe` ["official/base", "official/needy"]
+      map snd (drop 1 (resultFailed r)) `shouldSatisfy` all (Text.isInfixOf "requires official/base")
+      doesPathExist (claudeSkills sc </> "needy") `shouldReturn` False
+
+  it "installs an entry whose requirement is installed and couldn't be upgraded" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", (stored "needy") {eRequires = ["restate"]}] []
+      void $ installOk sc env (req ["restate"])
+      change sc "official" dir [newRestate]
+      p <- official dir ["official/restate", "official/needy"] >>= plan sc env
+      breakCopy sc "restate"
+      r <- runSync (scDirs sc) p
+      -- restate was adopted, and then its upgrade failed.
+      resultDone r `shouldMatchList` ["official/restate", "official/needy"]
+      map fst (resultFailed r) `shouldBe` ["official/restate"]
+
+  it "installs entries that require each other" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [(stored "one") {eRequires = ["two"]}, (stored "two") {eRequires = ["one"]}] []
+      r <- official dir ["official/one", "official/two"] >>= plan sc env >>= runSync (scDirs sc)
+      resultDone r `shouldMatchList` ["official/one", "official/two"]
+
+  it "upgrades one tool and installs into another together, or does neither" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      void $ installOk sc env (onTool ClaudeCode ["restate"])
+      change sc "official" dir [newRestate]
+      m <- official dir ["official/restate"]
+      p <- plan sc env m
+      -- The folder above Codex's target can't be created.
+      writeUtf8 (home sc </> ".agents") "in the way\n"
+      failed <- runSync (scDirs sc) p
+      map fst (resultFailed failed) `shouldBe` ["official/restate"]
+      readUtf8 (claudeSkills sc </> "restate" </> "SKILL.md") `shouldReturn` skillMd "restate"
+      removePathForcibly (home sc </> ".agents")
+      r <- plan sc env m >>= runSync (scDirs sc)
+      r `shouldBe` SyncResult ["official/restate"] [] []
+      forM_ [claudeSkills sc, codexSkills sc] $ \d ->
+        readUtf8 (d </> "restate" </> "SKILL.md") `shouldReturn` snd newRestate
+      managed sc `shouldReturn` sort (folders sc "restate")
+
+  it "records the new folder when a tool is added to an installed entry" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      let listing ts = official dir ["{name: official/restate, tools: [" <> ts <> "]}"]
+      void $ listing "claude-code" >>= plan sc env >>= runSync (scDirs sc)
+      map fst <$> managed sc `shouldReturn` [claudeSkills sc </> "restate"]
+      void $ listing "claude-code, codex" >>= plan sc env >>= runSync (scDirs sc)
+      managed sc `shouldReturn` sort (folders sc "restate")
+
+  it "adopts a hand install without touching its files or the install record" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      void $ installOk sc env (req ["restate"])
+      let skill = claudeSkills sc </> "restate" </> "SKILL.md"
+          times = mapM getModificationTime [skill, installRecordFile (scDirs sc)]
+      before' <- times
+      r <- official dir ["official/restate"] >>= plan sc env >>= runSync (scDirs sc)
+      r `shouldBe` SyncResult ["official/restate"] [] []
+      managed sc `shouldReturn` sort (folders sc "restate")
+      times `shouldReturn` before'
+
+  it "replaces another catalog's install with force, and records the new one" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      void $ addCat sc "other" [stored "restate"] []
+      (dir, _) <- addCat sc "official" [stored "restate"] []
+      void $ installOk sc env (req ["other/restate"])
+      r <- official dir ["official/restate"] >>= planForced sc env >>= runSync (scDirs sc)
+      resultDone r `shouldBe` ["official/restate"]
+      map installedCatalog <$> readInstalls (scDirs sc) `shouldReturn` ["official", "official"]
+      managed sc `shouldReturn` sort (folders sc "restate")
+
+  it "writes the same installed.yaml as pantry install" $
+    withScene $ \sc -> do
+      env <- withTools sc
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap"] []
+      void $ official dir ["official/restate", "official/recap"] >>= plan sc env >>= runSync (scDirs sc)
+      synced <- readUtf8 (installRecordFile (scDirs sc))
+      void $ uninstallOk sc (ureq ["restate", "recap"])
+      void $ installOk sc env (req ["restate", "recap"])
+      readUtf8 (installRecordFile (scDirs sc)) `shouldReturn` synced
+exitSpec :: Spec
+exitSpec = describe "syncExitCode" $ do
+  let skipping = emptyPlan {syncSkipped = [("official/bad", SkipInstall [IsBroken "official/bad" ""])]}
+      failed = [("official/two", "copying failed: disk full")]
+
+  it "is 0 when nothing was skipped and nothing failed" $ do
+    syncExitCode emptyPlan (SyncResult [] [] []) `shouldBe` ExitSuccess
+    syncExitCode emptyPlan (SyncResult ["official/one"] [] []) `shouldBe` ExitSuccess
+
+  it "is 1 when no entry changed" $ do
+    syncExitCode skipping (SyncResult [] [] []) `shouldBe` ExitFailure 1
+    syncExitCode emptyPlan (SyncResult [] failed []) `shouldBe` ExitFailure 1
+
+  it "is 2 when some entries changed and others didn't" $ do
+    syncExitCode skipping (SyncResult ["official/one"] [] []) `shouldBe` ExitFailure 2
+    syncExitCode emptyPlan (SyncResult ["official/one"] failed []) `shouldBe` ExitFailure 2

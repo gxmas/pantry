@@ -1,15 +1,22 @@
 -- | Comparing a manifest with the machine, to decide what @pantry sync@
--- does. Changes no install and no record. See docs/manifest-proposal.md.
+-- does, and doing it. See docs/manifest-proposal.md.
 module Pantry.Sync
   ( SyncRequest (..)
   , SyncPlan (..)
   , SyncSkip (..)
   , syncPlanIsEmpty
   , planSync
+  , renderSyncPlan
+
+    -- * Syncing
+  , SyncResult (..)
+  , runSync
+  , syncExitCode
   ) where
 
+import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM)
-import Data.List (elemIndex, nub, sortOn, (\\))
+import Data.List (elemIndex, nub, nubBy, sortOn, (\\))
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe, maybeToList)
 import Data.Text (Text)
@@ -21,10 +28,11 @@ import Pantry.Hook (codexHooksFile)
 import Pantry.Install
 import Pantry.Manifest (Manifest (..), ManifestCatalog (..), ManifestComponent (..))
 import Pantry.ManifestResolve (CatalogMatch (..), ResolvedComponent (..), resolveManifest)
-import Pantry.ManifestState (Managed (..), readManaged)
+import Pantry.ManifestState (Managed (..), addManaged, readManaged)
 import Pantry.Subscriptions (Location (..), readSubscriptions)
 import Pantry.Upgrade
 import System.Directory (doesDirectoryExist)
+import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory)
 
 -- | What @pantry sync@ was given.
@@ -392,3 +400,154 @@ skippedName = \case
   NotFetched n -> n
   CacheMissing n -> n
   HasProblems n _ -> n
+
+-- Showing the plan ----------------------------------------------------------
+
+-- | The plan as @pantry sync@ prints it before asking: a block for each
+-- catalog to follow, entry to upgrade, entry to install, and entry to
+-- adopt. Leaves out 'syncSkipped' and 'syncNotes'.
+renderSyncPlan :: SyncPlan -> Text
+renderSyncPlan p =
+  Text.concat (map follow (syncFollow p))
+    <> renderUpgradePlan (syncUpgrade p)
+    <> renderPlan (syncInstall p)
+    <> Text.concat [adopt q [managedFolder m | m <- syncAdopt p, managedName m == q] | q <- nub (map managedName (syncAdopt p))]
+  where
+    follow (name, loc) =
+      Text.unlines $
+        ("follow " <> name)
+          : ("  from: " <> place loc)
+          : ["  for: " <> Text.intercalate ", " waiting | not (null waiting)]
+      where
+        waiting = [q | (q, SkipNotFollowedYet) <- syncSkipped p, (name <> "/") `Text.isPrefixOf` q]
+    place = \case
+      GitUrl url ref -> url <> maybe "" (\r -> " (" <> r <> ")") ref
+      LocalPath dir -> Text.pack dir
+    adopt q folders =
+      Text.unlines (("adopt " <> q) : zipWith (<>) ("  installed in: " : repeat "                ") (map Text.pack folders))
+
+-- | The @CATALOG/ENTRY@ of a record.
+managedName :: Managed -> Text
+managedName m = managedCatalog m <> "/" <> managedEntry m
+
+-- Syncing -------------------------------------------------------------------
+
+-- | What 'runSync' did. Entries are @CATALOG/ENTRY@, with the local catalog
+-- name.
+data SyncResult = SyncResult
+  { resultDone :: [Text]
+  -- ^ Entries that were upgraded, installed, or adopted.
+  , resultFailed :: [(Text, Text)]
+  -- ^ Entries that couldn't be upgraded or installed, and why. An entry
+  -- that was adopted before its upgrade failed is in both lists.
+  , resultMoved :: [HooksMoved]
+  -- ^ Other groups in Codex's @hooks.json@ that moved, by event.
+  }
+  deriving stock (Eq, Show)
+
+-- | Everything to copy for one entry.
+data Step = Step Entry [PlanItem]
+
+-- | Records the adopted installs, then upgrades and installs each entry,
+-- and records it as coming from the manifest. Doesn't follow the catalogs
+-- in 'syncFollow'.
+--
+-- Each entry is copied on its own, after the entries it requires, into
+-- every tool or none. When one fails, the others still go ahead, except an
+-- entry that requires it and would be left without it.
+runSync :: Dirs -> SyncPlan -> IO SyncResult
+runSync dirs p = do
+  addManaged dirs (syncAdopt p)
+  outcomes <- go [] (requiresOrder steps)
+  pure
+    SyncResult
+      { resultDone = nub (map managedName (syncAdopt p) <> [q | (q, Right _) <- outcomes])
+      , resultFailed = [(q, why) | (q, Left why) <- outcomes]
+      , resultMoved =
+          [ HooksMoved e n
+          | (e, n) <- Map.toList (Map.fromListWith (+) [(e, n) | (_, Right moved) <- outcomes, HooksMoved e n <- moved])
+          ]
+      }
+  where
+    items = map upgradePlan (syncUpgrade p) <> syncInstall p
+    steps =
+      [ Step e [i | i <- items, qualified (planEntry i) == qualified e]
+      | e <- nubBy (\a b -> qualified a == qualified b) (map planEntry items)
+      ]
+
+    -- The first argument holds the entries that failed so far.
+    go _ [] = pure []
+    go failed (step@(Step entry _) : rest) = do
+      records <- readInstalls dirs
+      outcome <- case unmet failed records step of
+        why : _ -> pure (Left why)
+        [] -> runStep step
+      let q = qualified entry
+      ((q, outcome) :) <$> go ([q | Left _ <- [outcome]] <> failed) rest
+
+    -- 'runInstall' copies all of an entry's folders before it moves any
+    -- into place. It reports a failed copy, and throws when a move fails.
+    runStep (Step _ is) =
+      try (runInstall dirs is) >>= \case
+        Left (e :: IOException) -> pure (Left (Text.pack (show e)))
+        Right (Left problems) -> pure (Left (Text.intercalate "; " (map copyProblem problems)))
+        Right (Right (installed, moved)) -> do
+          addManaged dirs [Managed (installedFolder i) (installedCatalog i) (installedEntry i) | i <- installed]
+          pure (Right moved)
+
+-- | Why an entry can't go ahead now that these entries failed: each one it
+-- requires that isn't installed where it's needed. An entry whose upgrade
+-- failed is still installed, so it counts, as it does for
+-- @pantry install@.
+unmet :: [Text] -> [Installed] -> Step -> [Text]
+unmet failed records (Step entry is) =
+  [ "it requires " <> r <> ", which couldn't be installed"
+  | r <- requiredNames entry
+  , r `elem` failed
+  , not (all (has r) targets)
+  ]
+  where
+    targets = case concatMap planTools is of
+      [] -> [Nothing]
+      ts -> map Just ts
+    has r target = any (\i -> installedCatalog i <> "/" <> installedEntry i == r && counts target (installedTool i)) records
+    counts _ Nothing = True
+    counts (Just t) (Just t') = t == t'
+    counts Nothing (Just t) = t `elem` componentWorksWith (entryComponent entry)
+
+-- | The entries this one requires, as @CATALOG/ENTRY@. They come from its
+-- own catalog.
+requiredNames :: Entry -> [Text]
+requiredNames e = [refName (entryCatalog e) <> "/" <> locValue r | r <- componentRequires (entryComponent e)]
+
+-- | Puts each step after the steps of the entries it requires, and keeps
+-- the order otherwise. Entries that require each other stay in some order.
+requiresOrder :: [Step] -> [Step]
+requiresOrder steps = reverse (snd (foldl' visit ([], []) steps))
+  where
+    visit (seen, out) step@(Step e _)
+      | qualified e `elem` seen = (seen, out)
+      | otherwise =
+          let needed = [s | r <- requiredNames e, s@(Step e' _) <- steps, qualified e' == r]
+              (seen', out') = foldl' visit (qualified e : seen, out) needed
+           in (seen', step : out')
+
+-- | Why a copy failed, without the entry's name. Covers what 'runInstall'
+-- returns: a failed copy, or upstream files that couldn't be fetched.
+copyProblem :: InstallProblem -> Text
+copyProblem = \case
+  CopyFailed _ m -> "copying failed: " <> m
+  FetchFailed _ (GitFailed m) -> "git failed: " <> m
+  FetchFailed _ GitMissing -> "git isn't installed; Pantry needs it to fetch upstream files"
+  HasSymlink _ link -> "it contains a symlink, " <> Text.pack link <> "; Pantry doesn't copy symlinks"
+  other -> Text.pack (show other)
+
+-- | The exit code of a sync that went ahead, or had nothing to do: 0 when
+-- the machine matches the manifest, 1 when no entry changed, and 2 when
+-- some entries changed and others didn't. The plan is the one given to
+-- 'runSync'.
+syncExitCode :: SyncPlan -> SyncResult -> ExitCode
+syncExitCode p r
+  | null (syncSkipped p) && null (resultFailed r) = ExitSuccess
+  | null (resultDone r) = ExitFailure 1
+  | otherwise = ExitFailure 2
