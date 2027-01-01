@@ -1,0 +1,16 @@
+format: 1
+owner: me
+catalogs:
+  Bad_Name: https://example.com/bad
+  staples: example.com/staples
+  team:
+    url: nope
+    path: rel/team
+    branch: main
+components:
+  - tldr
+  - ghost/review
+  - staples/standup
+  - name: team/standup
+    tools: [vim]
+    version: 1.0

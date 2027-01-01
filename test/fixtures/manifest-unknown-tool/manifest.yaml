@@ -1,0 +1,6 @@
+format: 1
+catalogs:
+  staples: https://example.com/staples
+components:
+  - name: staples/tldr
+    tools: [codex, vim]

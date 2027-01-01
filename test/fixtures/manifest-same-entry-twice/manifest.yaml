@@ -1,0 +1,8 @@
+format: 1
+catalogs:
+  staples: https://example.com/staples
+components:
+  - staples/tldr
+  - staples/review
+  - name: staples/tldr
+    tools: [codex]

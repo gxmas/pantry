@@ -1,0 +1,6 @@
+format: 1
+catalogs:
+  mine:
+    url: https://example.com/mine
+    path: /srv/mine
+components: []

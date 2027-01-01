@@ -1,0 +1,17 @@
+# Every location form and both component forms.
+format: 1
+catalogs:
+  team: {url: https://git.example.com/team/catalog, ref: main}
+  staples: https://github.com/gxmas/pantry-catalog
+  plain:
+    url: https://example.com/plain.git
+  mine:
+    path: ~/code/my-catalog
+  local:
+    path: /srv/catalog
+components:
+  - staples/tldr
+  - team/standup
+  - name: team/code-reviewer
+    tools: [claude-code, codex]
+  - name: mine/notes
