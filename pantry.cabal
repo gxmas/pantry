@@ -63,6 +63,7 @@ library
     Pantry.Spdx
     Pantry.Store
     Pantry.Subscriptions
+    Pantry.Sync
     Pantry.UpdateNotice
     Pantry.Upgrade
     Pantry.Validate
@@ -131,6 +132,7 @@ test-suite spec
     Pantry.SiteSpec
     Pantry.CliSpec
     Pantry.SubscriptionsSpec
+    Pantry.SyncSpec
     Pantry.UpdateNoticeSpec
     Pantry.UpgradeAgentSpec
     Pantry.UpgradeHookSpec
