@@ -30,6 +30,11 @@ version can change the catalog format or a command.
   `keys/minisign.pub`. Each release also gets `release.json`, holding
   `{"version": "VERSION"}`, once all three files are signed. Check a
   file with `minisign -V -p minisign.pub -m FILE`.
+- `pantry manifest init` writes a manifest, a file that lists the
+  components you want and the catalogs they come from, from what is
+  installed now. It records those installs as coming from the manifest,
+  and refuses when the file already exists. `--file PATH` writes it
+  somewhere else.
 
 ## 0.8.0 - 2026-12-30
 
