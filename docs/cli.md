@@ -746,7 +746,7 @@ one line per problem on standard error:
 
 ### The manifest
 
-When you have a [manifest](manifest-proposal.md#the-manifest-file), at
+When you have a [manifest](installs.md#the-manifest), at
 `$XDG_CONFIG_HOME/pantry/manifest.yaml`, a successful install also adds
 each entry to it, and the entry's catalog when the manifest doesn't
 declare it. Pantry changes only the lines it has to, and records the
