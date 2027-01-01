@@ -6,7 +6,7 @@ hand. Pantry keeps what it fetched in two other places.
 
 | File | Holds | Written by |
 |---|---|---|
-| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the subscriptions file: each catalog's name, location, and branch to follow | you, `pantry catalog add`, and `pantry catalog remove` |
+| `$XDG_CONFIG_HOME/pantry/catalogs.yaml` | the subscriptions file: each catalog's name, location, and branch to follow | you, `pantry catalog add`, `pantry catalog remove`, and `pantry sync` |
 | `$XDG_STATE_HOME/pantry/catalogs.yaml` | the state file: the commit fetched for each catalog | Pantry only |
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | the cache: a git clone of each catalog with a `url` | Pantry only. Safe to delete. |
 
@@ -187,7 +187,9 @@ whole file instead, and drops its comments, in these cases:
 
 ## When Pantry goes online
 
-Only `pantry catalog add` and `pantry catalog update` fetch.
+Only `pantry catalog add`, `pantry catalog update`, and `pantry sync`
+fetch catalogs. `pantry sync` fetches the ones it follows for the first
+time, and the others only with `--update`.
 `pantry catalog list`, `pantry list`, and `pantry show` read only the
 files on disk. `pantry list` and `pantry show` read each catalog at the
 commit recorded in the state file, so they give the same answer until the

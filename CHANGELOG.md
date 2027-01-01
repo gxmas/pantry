@@ -40,6 +40,14 @@ version can change the catalog format or a command.
   With `--tool`, both keep the entry's `tools` list up to date.
   `--no-manifest` leaves the manifest as it is. Without a manifest,
   nothing changes.
+- `pantry sync` makes a machine match a manifest, the list of entries you
+  want in `$XDG_CONFIG_HOME/pantry/manifest.yaml`. It shows a plan and
+  asks once, then follows the catalogs the manifest needs, installs and
+  upgrades each entry, and adopts the ones you already installed by hand.
+  One failing entry doesn't stop the others: `sync` reports it and exits
+  with 2. `--file` reads another manifest, `--update` fetches its
+  catalogs first, `--yes` skips the question, and `--force` replaces
+  changed folders and installs broken entries.
 
 ## 0.8.0 - 2026-12-30
 
