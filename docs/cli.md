@@ -1048,7 +1048,7 @@ install staples/tldr
 adopt staples/plain
   installed in: /home/you/.claude/skills/plain
                 /home/you/.agents/skills/plain
-Pantry follows new catalogs first, then shows the plan with their entries.
+Pantry follows new catalogs first, then shows the plan with their entries and installs them without asking again.
 ```
 
 - `follow` names the catalog as it will be in your subscriptions file,
@@ -1058,8 +1058,14 @@ Pantry follows new catalogs first, then shows the plan with their entries.
 - `upgrade` blocks are those of [`pantry upgrade`](#pantry-upgrade), and
   `install` blocks those of [`pantry install`](#pantry-install).
 
-When there are catalogs to follow, Pantry asks `Follow? [y/N] `, follows
-them, and prints the plan again, now with their entries:
+Then it asks `Sync? [y/N] `, once, under the rules of `pantry install` for
+`--yes`, standard input, and the end of input. Answering no changes
+nothing on disk, apart from what `--update` fetched and what Pantry keeps
+in its cache.
+
+When there are catalogs to follow, your yes covers their entries too.
+Pantry can't show where those go until it has the catalogs, so it follows
+them, prints the plan again with their entries, and carries it out:
 
 ```
 followed team
@@ -1075,12 +1081,6 @@ adopt staples/plain
   installed in: /home/you/.claude/skills/plain
                 /home/you/.agents/skills/plain
 ```
-
-Then it asks `Sync? [y/N] `. Both questions follow the rules of
-`pantry install` for `--yes`, standard input, and the end of input.
-Answering no to the first question changes nothing on disk, apart from
-what `--update` fetched and what Pantry keeps in its cache. Answering no
-to the second leaves the new catalogs followed, and installs nothing.
 
 After syncing, one line per entry:
 

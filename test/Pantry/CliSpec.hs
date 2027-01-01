@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Options.Applicative
 import Pantry.Catalog (Status (..))
-import Pantry.Catalogs (Dirs (..), readState)
+import Pantry.Catalogs (Dirs (..), readState, updateCatalogs)
 import Pantry.Cli (Command (..), SyncTerminal (..), noticeAllowed, parseArgs, parseInvocation, printable, syncCommand, versionString)
 import Pantry.Color (ColorWhen (..), renderSpans, spansText)
 import Pantry.SelfUpdate (Version (..))
@@ -381,7 +381,7 @@ syncSpec = describe "sync" $ do
       before' <- filesNow sc
       r <- syncWith [False] sc env (SyncRequest False) False
       ranCode r `shouldBe` ExitFailure 1
-      ranAsked r `shouldBe` ["follow"]
+      ranAsked r `shouldBe` ["sync"]
       ranOut r `shouldSatisfy` Text.isPrefixOf ("follow team\n  from: " <> urlOf dir <> "\n  for: team/standup\n")
       filesNow sc `shouldReturn` before'
       doesFileExist (dirsSubscriptions (scDirs sc)) `shouldReturn` False
@@ -394,9 +394,10 @@ syncSpec = describe "sync" $ do
       subs <- readUtf8 (dirsSubscriptions (scDirs sc))
       writeUtf8 (dirsSubscriptions (scDirs sc)) ("# mine\n" <> subs)
       writeManifest sc ["team: " <> urlOf dir] ["team/standup"]
-      r <- syncWith [True, True] sc env (SyncRequest False) False
+      r <- syncWith [True] sc env (SyncRequest False) False
       ranCode r `shouldBe` ExitSuccess
-      ranAsked r `shouldBe` ["follow", "sync"]
+      -- One question: a second no would come after catalogs.yaml changed.
+      ranAsked r `shouldBe` ["sync"]
       ranErr r `shouldBe` ""
       -- The user's catalog has the name team already.
       ranOut r `shouldSatisfy` Text.isInfixOf "followed team-2\ninstall team-2/standup\n"
@@ -405,17 +406,28 @@ syncSpec = describe "sync" $ do
       after' `shouldSatisfy` Text.isInfixOf (urlOf dir)
       recorded sc `shouldReturn` (twice ["team-2/standup"], twice ["team-2/standup"])
 
-  -- SPEC GAP: a no to the second question. The catalog was followed after
-  -- the first yes, so it stays followed.
-  it "installs nothing on a no to the plan shown after following" $
+  it "changes nothing on a no to a plan that follows, installs, upgrades, and adopts" $
     withScene $ \sc -> do
       env <- withTools sc
-      dir <- unfollowed sc "team" [stored "standup"]
-      writeManifest sc ["team: " <> urlOf dir] ["team/standup"]
-      r <- syncWith [True, False] sc env (SyncRequest False) False
+      (dir, _) <- addCat sc "official" [stored "restate", stored "recap", stored "plain"] []
+      writeManifest sc ["official: " <> urlOf dir] ["official/recap"]
+      void $ syncYesTo sc env
+      void $ installOk sc env (req ["plain"])
+      void $ commitFiles dir [("components/recap/SKILL.md", skillMd "recap" <> "More.\n")]
+      void $ updateCatalogs (scDirs sc) []
+      new <- unfollowed sc "team" [stored "standup"]
+      writeManifest
+        sc
+        ["official: " <> urlOf dir, "team: " <> urlOf new]
+        ["official/restate", "official/recap", "official/plain", "team/standup"]
+      before' <- filesNow sc
+      r <- syncWith [False] sc env (SyncRequest False) False
       ranCode r `shouldBe` ExitFailure 1
-      recorded sc `shouldReturn` ([], [])
-      readUtf8 (dirsSubscriptions (scDirs sc)) >>= (`shouldSatisfy` Text.isInfixOf "team:")
+      ranAsked r `shouldBe` ["sync"]
+      forM_ ["follow team\n", "upgrade official/recap\n", "install official/restate\n", "adopt official/plain\n"] $ \block ->
+        ranOut r `shouldSatisfy` Text.isInfixOf block
+      ranOut r `shouldSatisfy` Text.isInfixOf "without asking again"
+      filesNow sc `shouldReturn` before'
 
   it "installs the rest when a catalog can't be followed, and exits 2" $
     withScene $ \sc -> do
@@ -426,7 +438,7 @@ syncSpec = describe "sync" $ do
       ranCode r `shouldBe` ExitFailure 2
       ranErr r `shouldSatisfy` Text.isInfixOf "error: couldn't follow gone: git failed: "
       ranErr r `shouldSatisfy` Text.isInfixOf "error: gone/a: "
-      ranAsked r `shouldBe` ["follow", "sync"]
+      ranAsked r `shouldBe` ["sync"]
       recorded sc `shouldReturn` (twice ["official/restate"], twice ["official/restate"])
 
   it "has nothing to do the second time, and writes no file" $

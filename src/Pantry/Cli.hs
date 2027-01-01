@@ -336,7 +336,8 @@ data SyncTerminal = SyncTerminal
 -- @--update@. Returns the exit code, as docs/cli.md describes.
 --
 -- Until the user says yes, this changes no config, state, or tool folder,
--- apart from what @--update@ fetches.
+-- apart from what @--update@ fetches. It asks once, before following new
+-- catalogs, so that a no never comes after a change.
 syncCommand :: SyncTerminal -> Dirs -> Env -> FilePath -> SyncRequest -> Bool -> IO ExitCode
 syncCommand term dirs env path request update =
   readManifest path >>= \case
@@ -348,23 +349,31 @@ syncCommand term dirs env path request update =
       when update (updateUsed manifest)
       first <- withPlanningDirs dirs $ \planning -> planSync planning env request manifest
       if null (syncFollow first)
-        then finish [] first
+        then do
+          _ <- report [] first
+          if syncPlanIsEmpty first
+            then nothingToDo first
+            else out (renderSyncPlan first) >> asked (carryOut first)
         else do
           shown <- report [] first
           out (renderSyncPlan first)
-          out "Pantry follows new catalogs first, then shows the plan with their entries.\n"
-          asked "follow" $ do
+          out "Pantry follows new catalogs first, then shows the plan with their entries and installs them without asking again.\n"
+          asked $ do
             forM_ (syncFollow first) $ \(name, loc) ->
               addCatalog dirs (followRequest name loc) >>= \case
                 Left e -> termErr term ("error: couldn't follow " <> name <> ": " <> Text.drop (Text.length "error: ") (renderError e))
                 Right _ -> out ("followed " <> name <> "\n")
             second <- planSync dirs env request manifest
             -- What is still to follow failed just now, so don't try again.
-            finish shown second {syncFollow = []}
+            let final = second {syncFollow = []}
+            _ <- report shown final
+            if syncPlanIsEmpty final
+              then nothingToDo final
+              else out (renderSyncPlan final) >> carryOut final
   where
     out = termOut term
     err = termErr term . (<> "\n")
-    asked verb go = termAsk term verb >>= \yes -> if yes then go else pure (ExitFailure 1)
+    asked go = termAsk term "sync" >>= \yes -> if yes then go else pure (ExitFailure 1)
     followRequest name = \case
       GitUrl url ref -> AddRequest url (Just name) ref
       LocalPath dir -> AddRequest (Text.pack dir) (Just name) Nothing
@@ -380,17 +389,12 @@ syncCommand term dirs env path request update =
       mapM_ (termErr term) (messages \\ shown)
       pure (shown <> messages)
 
-    -- Shows the final plan, asks, and does it.
-    finish shown p = do
-      _ <- report shown p
-      if syncPlanIsEmpty p
-        then out "nothing to sync\n" >> pure (syncExitCode p (SyncResult [] [] []))
-        else do
-          out (renderSyncPlan p)
-          asked "sync" $ do
-            result <- runSync dirs p
-            showResult p result
-            pure (syncExitCode p result)
+    nothingToDo p = out "nothing to sync\n" >> pure (syncExitCode p (SyncResult [] [] []))
+
+    carryOut p = do
+      result <- runSync dirs p
+      showResult p result
+      pure (syncExitCode p result)
 
     showResult p result = do
       let worked item = qualified (planEntry item) `notElem` map fst (resultFailed result)
