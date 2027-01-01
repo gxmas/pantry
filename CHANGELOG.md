@@ -7,6 +7,8 @@ version can change the catalog format or a command.
 
 ## Unreleased
 
+## 0.10.0 - 2027-01-01
+
 ### Added
 
 - `pantry manifest init` writes a manifest, a file that lists the
