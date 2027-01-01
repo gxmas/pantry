@@ -14,7 +14,7 @@ import Control.Exception (IOException, try)
 import Control.Monad (foldM)
 import Data.List (find, nub, sortOn, (\\))
 import Data.Map.Strict qualified as Map
-import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Pantry.Catalog (Tool)
@@ -154,6 +154,8 @@ addEntry subs records tool draft (local, entry) =
   case find ((== local) . subscriptionName) subs of
     Nothing -> leaveOut ("you don't follow " <> local)
     Just sub
+      -- The line would mean the other catalog's entry.
+      | Just other <- standIn subs sub -> leaveOut ("the catalogs " <> local <> " and " <> other <> " are in the same place")
       | c : _ <- [c | c <- sameEntry, compCatalog c `elem` names sub] -> setTools (widened (compTools c)) c draft
       -- A manifest can't list one entry name from two catalogs.
       | c : _ <- sameEntry, stillElsewhere -> leaveOut ("it lists " <> shown c <> ", which is still installed")
@@ -186,7 +188,7 @@ declare sub Nothing draft = (name, note (apply (AddCatalog (ManifestCatalog name
     location = subscriptionLocation sub
     name = freeName (map mcName (manifestCatalogs (draftManifest draft))) (subscriptionName sub)
     note = case location of
-      LocalPath dir -> say ("note: catalog " <> name <> " is the folder " <> Text.pack dir <> ", so the manifest won't work on another machine")
+      LocalPath dir -> say ("note: catalog " <> name <> " is the folder " <> Text.pack dir <> ", so this manifest won't work on another machine")
       GitUrl {} -> id
 
 -- | Unlist an entry, or list the tools it's still in. Takes every install
@@ -225,22 +227,32 @@ setTools tools c
 --
 -- These are the ones with its location, whatever their ref. When the user
 -- follows the same repository at several refs, only those that stand for
--- this one.
+-- this one. There are none when its location stands for another catalog.
 shortNames :: [Subscription] -> Manifest -> Subscription -> [Text]
 shortNames subs manifest sub
+  | isJust (standIn subs sub) = []
   | not (null exact) = exact
-  | any (\s -> sameLocation location (subscriptionLocation s) && not (sameCatalog s)) subs = []
+  | any (\s -> sameLocation location (subscriptionLocation s) && ref location /= ref (subscriptionLocation s)) subs = []
   | otherwise = same
   where
     location = subscriptionLocation sub
     same = [mcName c | c <- manifestCatalogs manifest, sameLocation location (mcLocation c)]
-    exact = [name | name <- same, Just (Followed followed) <- [Map.lookup name matches], followed `elem` twins]
+    exact = [name | name <- same, Map.lookup name matches == Just (Followed (subscriptionName sub))]
     matches = matchesOf subs manifest
-    twins = map subscriptionName (filter sameCatalog subs)
-    sameCatalog s = sameLocation location (subscriptionLocation s) && ref location == ref (subscriptionLocation s)
     ref = \case
       GitUrl _ r -> r
       LocalPath _ -> Nothing
+
+-- | The other catalog that a manifest means by this one's location, when
+-- the user follows the same place under two names. A manifest identifies a
+-- catalog by where it is, so it can't list entries of this one.
+standIn :: [Subscription] -> Subscription -> Maybe Text
+standIn subs sub =
+  case Map.lookup name (matchesOf subs (Manifest [ManifestCatalog name (subscriptionLocation sub)] [])) of
+    Just (Followed other) | other /= name -> Just other
+    _ -> Nothing
+  where
+    name = subscriptionName sub
 
 matchesOf :: [Subscription] -> Manifest -> Map.Map Text CatalogMatch
 matchesOf subs manifest = let (matches, _, _) = resolveManifest subs manifest in matches

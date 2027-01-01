@@ -40,6 +40,7 @@ spec = do
   installToolSpec
   catalogSpec
   clashSpec
+  samePlaceSpec
   uninstallSpec
   untouchedSpec
   problemSpec
@@ -279,7 +280,7 @@ catalogSpec = describe "the entry's catalog" $ do
       writeManifest sc ["format: 1", "catalogs: {}", "components: []"]
       r <- install sc ["here/restate"]
       manifestLines sc `shouldReturn` ["format: 1", "catalogs:", "  here:", "    path: " <> Text.pack dir, "components:", "  - here/restate"]
-      ranErr r `shouldSatisfy` Text.isInfixOf "won't work on another machine"
+      ranErr r `shouldSatisfy` Text.isInfixOf "so this manifest won't work on another machine"
       shouldBeInSync sc
       -- SPEC GAP: the note comes with the block, so the next install from
       -- the catalog doesn't repeat it.
@@ -326,6 +327,63 @@ clashSpec = describe "the same entry name from another catalog" $ do
       manifestLines sc `shouldReturn` listing dir ["  - official/restate"]
       ranErr r `shouldSatisfy` Text.isInfixOf "warning: other/restate wasn't added to the manifest"
       map snd <$> records sc `shouldReturn` ["official/restate", "official/restate"]
+
+-- | A manifest names a catalog by its location, so of two followed catalogs
+-- in one place it means the one 'resolveManifest' picks.
+samePlaceSpec :: Spec
+samePlaceSpec = describe "a catalog followed under two names" $ do
+  it "isn't declared for the name the manifest wouldn't mean, with a warning" $
+    twice $ \sc dir -> do
+      let empty = ["format: 1", "catalogs: {}", "components: []"]
+      writeManifest sc empty
+      r <- install sc ["beta/restate"]
+      manifestLines sc `shouldReturn` empty
+      records sc `shouldReturn` []
+      Text.lines (ranErr r) `shouldBe` [warning]
+      ranOut r `shouldNotSatisfy` Text.isInfixOf "updated the manifest"
+      shouldBeInSync sc
+      void $ install sc ["alpha/sharpen"]
+      manifestLines sc `shouldReturn` declaring "alpha" dir ["components:", "  - alpha/sharpen"]
+      shouldBeInSync sc
+
+  it "isn't listed under a short name that means the other one" $
+    twice $ \sc dir -> do
+      let gx = declaring "gx" dir
+      writeManifest sc (gx ["components: []"])
+      r <- install sc ["beta/restate"]
+      manifestLines sc `shouldReturn` gx ["components: []"]
+      records sc `shouldReturn` []
+      Text.lines (ranErr r) `shouldBe` [warning]
+      void $ install sc ["alpha/sharpen"]
+      manifestLines sc `shouldReturn` gx ["components:", "  - gx/sharpen"]
+      shouldBeInSync sc
+
+  it "keeps the other one's line and records on install and uninstall" $
+    twice $ \sc dir -> do
+      writeManifest sc (declaring "alpha" dir ["components: []"])
+      void $ install sc ["alpha/restate", "--tool", "claude-code"]
+      let listed = declaring "alpha" dir ["components:", "  - name: alpha/restate", "    tools: [claude-code]"]
+          unchanged = do
+            manifestLines sc `shouldReturn` listed
+            records sc `shouldReturn` [(claudeSkills sc </> "restate", "alpha/restate")]
+            shouldBeInSync sc
+      unchanged
+      r <- install sc ["beta/restate", "--tool", "codex"]
+      Text.lines (ranErr r) `shouldBe` [warning]
+      unchanged
+      removed <- remove sc ["beta/restate"]
+      ranOut removed `shouldNotSatisfy` Text.isInfixOf "updated the manifest"
+      unchanged
+      void $ remove sc ["alpha/restate"]
+      manifestLines sc `shouldReturn` declaring "alpha" dir ["components: []"]
+      records sc `shouldReturn` []
+  where
+    twice action = scene $ \sc dir -> do
+      addPath sc "alpha" dir
+      addPath sc "beta" dir
+      action sc dir
+    declaring name dir rest = ["format: 1", "catalogs:", "  " <> name <> ":", "    path: " <> Text.pack dir] <> rest
+    warning = "warning: beta/restate wasn't added to the manifest, because the catalogs beta and alpha are in the same place"
 
 uninstallSpec :: Spec
 uninstallSpec = describe "uninstall" $ do
