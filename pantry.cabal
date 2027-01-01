@@ -54,6 +54,7 @@ library
     Pantry.Hook
     Pantry.Install
     Pantry.Manifest
+    Pantry.ManifestEdit
     Pantry.ManifestResolve
     Pantry.ManifestState
     Pantry.Site
@@ -124,6 +125,7 @@ test-suite spec
     Pantry.DriftSpec
     Pantry.MaintainCliSpec
     Pantry.MaintainFixtures
+    Pantry.ManifestEditSpec
     Pantry.ManifestResolveSpec
     Pantry.ManifestSpec
     Pantry.ManifestStateSpec

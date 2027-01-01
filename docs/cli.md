@@ -577,7 +577,7 @@ describes.
 ## `pantry install`
 
 ```
-pantry install NAME... [--tool TOOL] [--force] [--yes]
+pantry install NAME... [--tool TOOL] [--force] [--yes] [--no-manifest]
 ```
 
 Installs each entry into the tools it works with, or, for a CLI, puts
@@ -591,6 +591,7 @@ and the checks it runs first.
 | `--tool TOOL` | Install into this tool only: `claude-code` or `codex`. Not for a CLI. |
 | `--force` | Replace a target folder, or a CLI's command, that Pantry didn't install, or whose files changed. Also install an entry with status `broken`. The two apply together: `--force` on a broken entry also replaces its folder. A `retired` entry can't be installed, even with `--force`. |
 | `--yes` | Install without asking. |
+| `--no-manifest` | Leave [the manifest](#install-and-the-manifest) as it is, for a one-off install. |
 
 For a referenced entry, Pantry fetches upstream with `git`, unless the
 commit is already in its cache.
@@ -739,6 +740,47 @@ one line per problem on standard error:
     them.
 - `error: git failed: MESSAGE` or `error: git isn't installed; Pantry needs it to fetch catalogs`
 
+<a id="install-and-the-manifest"></a>
+
+### The manifest
+
+When you have a [manifest](manifest-proposal.md#the-manifest-file), at
+`$XDG_CONFIG_HOME/pantry/manifest.yaml`, a successful install also adds
+each entry to it, and the entry's catalog when the manifest doesn't
+declare it. Pantry changes only the lines it has to, and records the
+installs as coming from the manifest. When it changed the file, it
+prints one more line on standard output:
+
+```
+updated the manifest, /home/you/.config/pantry/manifest.yaml
+```
+
+Without a manifest, `install` doesn't create one.
+
+- Pantry matches the catalog by its location, and uses the short name the
+  manifest gives it. A catalog it adds keeps its own name, or gets a free
+  one, such as `staples-2`, when the manifest uses that name for another
+  catalog.
+- `--tool TOOL` gives a new entry `tools: [TOOL]`, and adds the tool to an
+  entry that has a `tools` list. An entry listed without `tools` stays
+  that way, because it already covers every tool. Installing without
+  `--tool` removes the list.
+- A manifest can't list one entry name from two catalogs. When `--force`
+  replaces another catalog's entry, the new entry takes its place in the
+  manifest. If the old one is still installed in another tool, the
+  manifest stays as it is.
+
+Pantry prints these on standard error. None of them changes the exit
+code, because the install is already done:
+
+- `note: catalog NAME is the folder DIR, so the manifest won't work on another machine`,
+  when it adds a catalog with a `path`.
+- `warning: NAME wasn't added to the manifest, because it lists OTHER, which is still installed`
+- `warning: the manifest wasn't changed, because of these problems:`,
+  followed by the problems in the manifest or the subscriptions file.
+- `warning: couldn't update the manifest: MESSAGE`, such as when the file
+  can't be written.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -749,7 +791,7 @@ one line per problem on standard error:
 ## `pantry uninstall`
 
 ```
-pantry uninstall NAME... [--tool TOOL] [--force]
+pantry uninstall NAME... [--tool TOOL] [--force] [--no-manifest]
 ```
 
 Removes installed entries. Pantry finds `NAME` in the
@@ -761,6 +803,7 @@ stop following the catalog.
 | `NAME` | `CATALOG/ENTRY`, or a bare `ENTRY` when only one installed catalog entry has that name. |
 | `--tool TOOL` | Remove from this tool only. A CLI isn't installed for a tool, so it doesn't match. |
 | `--force` | Delete the folder even when its files changed. For a Codex hook, also remove its groups from `hooks.json` when you edited them. For a CLI, also delete its command when you edited it. |
+| `--no-manifest` | Leave [the manifest](#uninstall-and-the-manifest) as it is. |
 
 ### Output
 
@@ -800,6 +843,19 @@ note: Codex will ask you to approve 1 PreToolUse hook again, because its place i
 When the installed folder is already gone, Pantry removes the entry from
 the record and prints the usual line. So does a CLI whose command is
 already gone.
+
+<a id="uninstall-and-the-manifest"></a>
+
+### The manifest
+
+When you have a manifest, a successful uninstall also removes the entry
+from it, and the record that the install came from the manifest. The
+entry's catalog stays. With `--tool`, Pantry sets the entry's `tools` to
+the tools it's still installed in, and removes the entry when none are
+left. An entry the manifest doesn't list changes nothing in it.
+
+Pantry prints the same `updated the manifest` line and warnings as
+[`pantry install`](#install-and-the-manifest).
 
 ### Exit codes
 
@@ -1437,6 +1493,8 @@ The notice never changes a command's own output or exit code.
 | `$XDG_STATE_HOME/pantry/catalogs.yaml` | the [state file](subscriptions.md#the-state-file) | `catalog list`, `list`, and `show` | `catalog add`, `catalog remove`, and `catalog update` |
 | `$XDG_CACHE_HOME/pantry/catalogs/NAME/` | a git clone of each catalog with a `url` | `list`, `show`, and `install` | `catalog add` and `catalog update` write it. `catalog remove` deletes it. |
 | `$XDG_STATE_HOME/pantry/installed.yaml` and `installed-cli.yaml` | the [install record](installs.md#the-install-record) | `install` and `uninstall` | `install` and `uninstall` |
+| `$XDG_CONFIG_HOME/pantry/manifest.yaml` | your [manifest](manifest-proposal.md#the-manifest-file), when you have one | `install` and `uninstall` | `install` and `uninstall`, without `--no-manifest`. Neither creates it. |
+| `$XDG_STATE_HOME/pantry/manifest-installs.yaml` | which installs came from the manifest | `install` and `uninstall` | `install` and `uninstall`, when you have a manifest |
 | `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `store`, `drift`, and `watch` | `install`, `store`, `drift`, and `watch` |
 | `$XDG_CACHE_HOME/pantry/update-check.json` | the time of the last [update check](#update-notice) and the version it found | every command except `self update` | every command except `self update`, at most once a day |
 | Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
