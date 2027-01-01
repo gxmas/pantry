@@ -55,6 +55,7 @@ library
     Pantry.Install
     Pantry.Manifest
     Pantry.ManifestEdit
+    Pantry.ManifestInit
     Pantry.ManifestResolve
     Pantry.ManifestState
     Pantry.Site
@@ -126,6 +127,7 @@ test-suite spec
     Pantry.MaintainCliSpec
     Pantry.MaintainFixtures
     Pantry.ManifestEditSpec
+    Pantry.ManifestInitSpec
     Pantry.ManifestResolveSpec
     Pantry.ManifestSpec
     Pantry.ManifestStateSpec

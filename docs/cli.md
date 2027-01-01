@@ -14,6 +14,7 @@ The [README](../README.md#roadmap) lists the ones still planned.
 | [`pantry show`](#pantry-show) | Shows one entry in full. |
 | [`pantry install`](#pantry-install) | Installs skills, agents, and hooks into Claude Code and Codex, and CLIs on your PATH. |
 | [`pantry uninstall`](#pantry-uninstall) | Removes installed skills, agents, hooks, and CLIs. |
+| [`pantry manifest init`](#pantry-manifest-init) | Writes a manifest that lists everything installed. |
 | [`pantry status`](#pantry-status) | Shows which installs have an update or changed. |
 | [`pantry upgrade`](#pantry-upgrade) | Installs the newer version of installed skills, agents, hooks, and CLIs. |
 | [`pantry store`](#pantry-store) | Copies a referenced entry into a catalog, so you can change it. |
@@ -864,6 +865,91 @@ Pantry prints the same `updated the manifest` line and warnings as
 | 0 | Every entry was removed. |
 | 1 | Nothing was removed. |
 
+## `pantry manifest init`
+
+```
+pantry manifest init [--file PATH]
+```
+
+Writes a manifest, a file that lists the components you want and the
+catalogs they come from. It lists every entry in the
+[install record](installs.md#the-install-record), and changes no
+install. Pantry never writes a manifest unless you run this command.
+
+| Option | Meaning |
+|---|---|
+| `--file PATH` | Write the manifest here. The default is `$XDG_CONFIG_HOME/pantry/manifest.yaml`. Pantry creates missing folders. |
+
+Each entry is listed once, as `CATALOG/ENTRY`. An entry gets a `tools`
+list when it's in fewer tools than `pantry install` would put it in
+today. When Pantry can't read the entry's catalog, or the catalog no
+longer has the entry, it gets a `tools` list when it isn't in every tool
+Pantry finds. A CLI never gets one.
+
+Each catalog an entry comes from is listed with its `url` and `ref`, or
+its `path`, from the
+[subscriptions file](subscriptions.md#the-subscriptions-file).
+
+Pantry also records each install it lists as coming from the manifest,
+in `$XDG_STATE_HOME/pantry/manifest-installs.yaml`. It does so with
+`--file` as well.
+
+Pantry never replaces a file. To start over, move the old manifest away
+first.
+
+### Output
+
+One line on standard output:
+
+```
+wrote /home/you/.config/pantry/manifest.yaml: 2 components from 1 catalog
+```
+
+The manifest, for a skill in every tool, and another in Codex only:
+
+```yaml
+# The components you want, written by pantry manifest init.
+format: 1
+catalogs:
+  mine:
+    path: /home/you/my-catalog
+components:
+  - name: mine/plain
+    tools: [codex]
+  - mine/tldr
+```
+
+Notes go to standard error. A catalog with a `path` gets this one:
+
+```
+note: catalog mine is the folder /home/you/my-catalog, so this manifest won't work on another machine
+```
+
+An install that the manifest can't list stays installed, and isn't
+recorded as coming from the manifest. Each gets one of these:
+
+- `note: left out CATALOG/ENTRY, because you no longer follow the catalog CATALOG`
+- `note: left out CATALOG/ENTRY, because OTHER/ENTRY has the same entry name`.
+  A manifest can hold only one of them, and Pantry lists the one whose
+  catalog name sorts first.
+- `note: left out CATALOG/ENTRY, because the catalogs CATALOG and OTHER are in the same place`.
+  A manifest identifies a catalog by where it is, not by your name for it.
+
+When it writes nothing, Pantry prints why on standard error:
+
+- `error: PATH already exists, so Pantry didn't write a manifest`
+- `error: the manifest would have problems, so Pantry didn't write it:`,
+  followed by the problems. This happens when the install record holds a
+  name that isn't valid.
+- the problems in the subscriptions file
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The manifest was written. |
+| 1 | A file already exists at the path, the subscriptions file has problems, or the manifest couldn't be written. |
+
 ## `pantry status`
 
 ```
@@ -1497,6 +1583,8 @@ The notice never changes a command's own output or exit code.
 | `$XDG_STATE_HOME/pantry/manifest-installs.yaml` | which installs came from the manifest | `install` and `uninstall` | `install` and `uninstall`, when you have a manifest |
 | `$XDG_CACHE_HOME/pantry/sources/` | upstream repositories and folders fetched for entries with a `source` | `install`, `store`, `drift`, and `watch` | `install`, `store`, `drift`, and `watch` |
 | `$XDG_CACHE_HOME/pantry/update-check.json` | the time of the last [update check](#update-notice) and the version it found | every command except `self update` | every command except `self update`, at most once a day |
+| `$XDG_CONFIG_HOME/pantry/manifest.yaml` | the manifest: the components you want | nothing | `manifest init` creates it. |
+| `$XDG_STATE_HOME/pantry/manifest-installs.yaml` | which installs came from the manifest | `manifest init` | `manifest init` |
 | Each tool's skills, agents, and hooks folders | installed skills, agents, and hooks, as [Installs](installs.md#where-skills-go) describes | `install`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 | `$XDG_DATA_HOME/pantry/cli/ENTRY/` and `$PANTRY_BIN_DIR/ENTRY` | an installed CLI and its command, as [Installs](installs.md#where-skills-go) describes | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` |
 | `$CODEX_HOME/hooks.json` | Codex's hooks, yours and Pantry's | `install`, `status`, `upgrade`, and `uninstall` | `install`, `upgrade`, and `uninstall` add or remove Pantry's groups. |

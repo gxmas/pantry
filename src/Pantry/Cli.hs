@@ -29,8 +29,9 @@ import Pantry.Catalog (Component (..), ComponentType (..), Located (..), Status,
 import Pantry.Entries
 import Pantry.Hook (HookProblem, hookProblemText)
 import Pantry.Install
-import Pantry.Manifest (manifestFile)
+import Pantry.Manifest (Manifest (..), ManifestCatalog (..), manifestFile)
 import Pantry.ManifestEdit (ManifestResult (..), manifestAfterInstall, manifestAfterUninstall)
+import Pantry.ManifestInit
 import Pantry.SelfUpdate (Version, currentVersion, detectInstallMethod, detectPlatform, parseVersion, settingsFromEnvironment)
 import Pantry.SelfUpdate.Command (UpdateEnv (..), UpdateRequest (..), renderOutcome, renderProblem, selfUpdate)
 import Pantry.UpdateNotice (withUpdateNotice)
@@ -78,6 +79,8 @@ data Command
     Drift (Maybe Text) FilePath
   | -- | Check entries for upstream changes: entry or all, @--dir@.
     Watch (Maybe Text) FilePath
+  | -- | Write a manifest that lists every install: @--file@.
+    ManifestInit (Maybe FilePath)
   | -- | Replace this binary with a newer release: @--check@, @--version@.
     SelfUpdate Bool (Maybe Version)
   deriving stock (Eq, Show)
@@ -110,6 +113,7 @@ noticeAllowed = \case
   Store {} -> True
   Drift {} -> True
   Watch {} -> True
+  ManifestInit {} -> True
 
 -- | Whether standard output and standard error get colors.
 data Out = Out
@@ -273,6 +277,21 @@ run out = \case
             ([], Nothing) -> (putLine out) "no upstream changes"
             _ -> pure ()
           else exitFailure
+  ManifestInit file -> do
+    dirs <- defaultDirs
+    env <- getEnv
+    path <- maybe manifestFile pure file
+    initManifest dirs env path >>= \case
+      Left problem -> (errText out) (renderInitProblem path problem) >> exitFailure
+      Right (InitResult written leftOut) -> do
+        let count n one many' = plural (length n) one many'
+        (putLine out) ("wrote " <> Text.pack path <> ": " <> count (manifestComponents written) "component" "components" <> " from " <> count (manifestCatalogs written) "catalog" "catalogs")
+        mapM_ (errLine out) $
+          [ "note: catalog " <> mcName c <> " is the folder " <> Text.pack dir <> ", so this manifest won't work on another machine"
+          | c <- manifestCatalogs written
+          , LocalPath dir <- [mcLocation c]
+          ]
+            <> map renderLeftOut leftOut
   SelfUpdate True (Just _) -> failText "use --check or --version, not both"
   SelfUpdate check wanted -> do
     let request = if check then CheckOnly else UpdateTo wanted
@@ -374,6 +393,20 @@ renderMaintainProblem = \case
   S.SourceFailed p -> Text.lines (renderInstallProblem p)
   S.PathNotAdded name folder ->
     ["error: copied " <> name <> " to " <> Text.pack folder <> ", but couldn't add its path to catalog.yaml; add this line to the entry: path: " <> Text.pack folder]
+
+-- | Renders why @pantry manifest init@ wrote nothing at this path.
+renderInitProblem :: FilePath -> InitProblem -> Text
+renderInitProblem path = \case
+  ManifestExists -> "error: " <> Text.pack path <> " already exists, so Pantry didn't write a manifest\n"
+  InitLoadFailed err -> renderError err
+  InitInvalid ds -> "error: the manifest would have problems, so Pantry didn't write it:\n" <> renderDiagnostics ds
+
+-- | Renders the note for an install the new manifest doesn't list.
+renderLeftOut :: LeftOut -> Text
+renderLeftOut = \case
+  CatalogNotFollowed n c -> "note: left out " <> n <> ", because you no longer follow the catalog " <> c
+  SameEntryName n other -> "note: left out " <> n <> ", because " <> other <> " has the same entry name"
+  SamePlace n c other -> "note: left out " <> n <> ", because the catalogs " <> c <> " and " <> other <> " are in the same place"
 
 -- | A count and the words that follow it, singular for 1.
 plural :: Int -> Text -> Text -> Text
@@ -705,6 +738,20 @@ commands =
           ( info
               (Watch <$> optional (strArgument (metavar "ENTRY" <> help "An entry with a source.commit; none checks them all")) <*> dirOption)
               (progDesc "Show which entries upstream has changed since their commit.")
+          )
+        <> command
+          "manifest"
+          ( info
+              ( hsubparser
+                  ( command
+                      "init"
+                      ( info
+                          (ManifestInit <$> optional (strOption (long "file" <> metavar "PATH" <> help "Write the manifest here instead of the default place")))
+                          (progDesc "Write a manifest that lists everything installed.")
+                      )
+                  )
+              )
+              (progDesc "Manage the list of components you want.")
           )
         <> command
           "self"
