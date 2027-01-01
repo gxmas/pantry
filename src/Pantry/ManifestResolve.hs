@@ -25,8 +25,8 @@ data CatalogMatch
   | -- | The user doesn't follow it: a free local name to add it under, and
     -- its location.
     ToFollow Text Location
-  | -- | The user follows it at another ref: the local name, the manifest's
-    -- ref, and the subscription's ref.
+  | -- | The manifest names a ref, and the user follows another: the local
+    -- name, the manifest's ref, and the subscription's ref.
     RefConflict Text (Maybe Text) (Maybe Text)
   deriving stock (Eq, Show)
 
@@ -87,15 +87,18 @@ matchCatalogs subs cats =
           | otherwise = mcName c
 
 -- | The subscription for a location, if there is one. When several have the
--- location, one with the same ref wins.
+-- location, one with the same ref wins. A manifest that names no ref accepts
+-- the ref the user follows.
 followedMatch :: [Subscription] -> Location -> Maybe CatalogMatch
 followedMatch subs loc = case find ((== ref) . locationRef . subscriptionLocation) candidates of
   Just s -> Just (Followed (subscriptionName s))
-  Nothing -> conflict <$> listToMaybe candidates
+  Nothing -> other <$> listToMaybe candidates
   where
     ref = locationRef loc
     candidates = filter (sameLocation loc . subscriptionLocation) subs
-    conflict s = RefConflict (subscriptionName s) ref (locationRef (subscriptionLocation s))
+    other s = case ref of
+      Nothing -> Followed (subscriptionName s)
+      Just _ -> RefConflict (subscriptionName s) ref (locationRef (subscriptionLocation s))
 
 -- | Groups catalogs with the same location and ref, so each is followed
 -- once: the first of each group, and the others.

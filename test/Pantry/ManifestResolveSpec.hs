@@ -78,11 +78,13 @@ spec = do
       usable `shouldBe` [ResolvedComponent (component 10 "fine" "thing") "ok"]
       conflicted `shouldBe` [ResolvedComponent (component 11 "team" "thing") "gx"]
 
-    it "counts a missing ref as different from a named one" $ do
-      -- SPEC GAP: no ref means the default branch, and only git knows which
-      -- branch that is, so "no ref" and "main" are reported as a conflict.
+    it "accepts the followed ref when the manifest names none" $ do
       matchesOf [Subscription "gx" (GitUrl url (Just "main"))] [("team", git url)]
-        `shouldBe` [("team", RefConflict "gx" Nothing (Just "main"))]
+        `shouldBe` [("team", Followed "gx")]
+
+    it "reports a named ref when the subscription names none" $ do
+      -- SPEC GAP: only git knows the default branch, so this is a conflict
+      -- even when the default branch is the one the manifest names.
       matchesOf [Subscription "gx" (git url)] [("team", GitUrl url (Just "main"))]
         `shouldBe` [("team", RefConflict "gx" (Just "main") Nothing)]
 

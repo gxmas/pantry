@@ -1,9 +1,10 @@
 ---
 status: ready
 repos:
-  pantry: { path: ../.., base: main }
+  pantry: { path: ../.., base: backlog-and-manifest }
 settings:
   max_agents: 4
+  budgets: { cost_usd: 25 }
 ---
 Add a user's manifest of the components they want, and `pantry sync`, to
 Pantry, a Haskell CLI.

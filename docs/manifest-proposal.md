@@ -65,7 +65,9 @@ the user follows, whatever the user named it.
 
 - A `path` catalog is allowed. `sync` warns that the manifest won't work
   on another machine.
-- When the URL matches a followed catalog but the `ref` differs, `sync`
+- When the manifest gives no `ref`, it accepts the one the user follows.
+  A catalog the user doesn't follow yet is followed at its default branch.
+- When the manifest gives a `ref` and the followed catalog's differs, `sync`
   reports the conflict and changes nothing for that catalog.
 
 ### The manifest sits on top of the subscriptions file
